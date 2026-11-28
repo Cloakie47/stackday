@@ -48,6 +48,13 @@ export async function canBatchAtomically(
   }
 }
 
+/**
+ * Wallets with a run in progress, shared by every useTx on the page (lower case). Two cards, or a page
+ * and the chat, can never ask the same wallet to send at the same time. Taken before the first await
+ * and released in finally, so a double click cannot slip past it and an error cannot leave it locked.
+ */
+const sending = new Set<string>();
+
 export function useTx() {
   const { address } = useAccount();
   const publicClient = usePublicClient();
@@ -57,6 +64,10 @@ export function useTx() {
   const [state, setState] = useState<TxState>({ busy: false });
   // The hashes of the last run, readable right after `run` resolves (state updates land later).
   const lastHashes = useRef<`0x${string}`[]>([]);
+  // True from the first line of `run` to its end. State lands a render later, too late for a double click.
+  const running = useRef(false);
+  // The last run may have put something on the chain (a step went out, or a batch was signed).
+  const sent = useRef(false);
 
   const run = useCallback(
     async (calls: Call[], doneMessage = "Done.") => {
@@ -64,6 +75,16 @@ export function useTx() {
         setState({ busy: false, error: "Connect your wallet first." });
         return false;
       }
+      // A second click on the same button: ignored, the first one is still going.
+      if (running.current) return false;
+      const key = address.toLowerCase();
+      if (sending.has(key)) {
+        setState({ busy: false, error: "Another transaction is waiting in your wallet. Finish or reject it first. If your wallet shows nothing, refresh the page." });
+        return false;
+      }
+      running.current = true;
+      sending.add(key);
+      sent.current = false;
       let hash: `0x${string}` | undefined;
       const hashes: `0x${string}`[] = [];
       lastHashes.current = hashes;
@@ -75,9 +96,11 @@ export function useTx() {
             forceAtomic: true,
             calls: calls.map((c) => ({ to: c.address, abi: c.abi as Abi, functionName: c.functionName, args: c.args ?? [] })),
           });
+          sent.current = true;
           const result = await walletClient.waitForCallsStatus({ id, timeout: 180_000 });
           hash = result.receipts?.at(-1)?.transactionHash;
           for (const r of result.receipts ?? []) if (r.transactionHash && !hashes.includes(r.transactionHash)) hashes.push(r.transactionHash);
+          if (result.status === "failure") sent.current = false; // all or nothing: nothing was applied
           if (result.status !== "success") throw new Error("The batch failed on-chain. Nothing in it was applied.");
           await queryClient.invalidateQueries();
           setState({ busy: false, hash, hashes, done: doneMessage });
@@ -101,6 +124,7 @@ export function useTx() {
             args: request.args,
             gas: (gas * 16n) / 10n,
           });
+          sent.current = true;
           hashes.push(hash);
           const receipt = await publicClient.waitForTransactionReceipt({ hash });
           if (receipt.status !== "success") throw new Error(`"${call.label}" failed on-chain.`);
@@ -111,6 +135,9 @@ export function useTx() {
       } catch (e) {
         setState({ busy: false, error: explainTxError(e), hash, hashes });
         return false;
+      } finally {
+        sending.delete(key);
+        running.current = false;
       }
     },
     [address, publicClient, writeContractAsync, walletClient, queryClient],
@@ -135,5 +162,7 @@ export function useTx() {
   const reset = useCallback(() => setState({ busy: false }), []);
   /** Every transaction hash of the last run, in order. */
   const hashesOfLastRun = useCallback(() => [...lastHashes.current], []);
-  return { state, run, withApproval, reset, hashesOfLastRun };
+  /** After a failed run: true when something may have reached the chain, so sending again could repeat it. */
+  const maybeSent = useCallback(() => sent.current, []);
+  return { state, run, withApproval, reset, hashesOfLastRun, maybeSent };
 }
