@@ -180,7 +180,10 @@ function WeeklyApproval() {
               Risk review: {w.data.report.review.removedClaims} claims removed, {w.data.report.review.sentBack} sections sent back.
               {w.data.report.review.notes.length > 0 && ` Notes: ${w.data.report.review.notes.join(" ")}`}
             </p>
-            {!w.data.report.review.approved && done !== weekOf && (
+            {!w.data.report.assets.some((a) => a.status === "ok") && (
+              <Notice tone="warn">This report has no reading for any asset, so it cannot be approved. The notes above say what failed.</Notice>
+            )}
+            {!w.data.report.review.approved && done !== weekOf && w.data.report.assets.some((a) => a.status === "ok") && (
               <div>
                 <Button disabled={busy} onClick={() => approve(weekOf, w.data.report.runId)}>
                   {busy ? "Publishing" : "Approve and publish"}

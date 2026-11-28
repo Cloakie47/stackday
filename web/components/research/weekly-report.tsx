@@ -220,6 +220,14 @@ export function ScorecardTable({ card, only }: { card: Scorecard; only?: string 
 function Report({ r, sample }: { r: WeeklyReport; sample: boolean }) {
   const facts = allFacts(r);
   const by = new Map(r.assets.map((a) => [a.assetId, a]));
+  // A run that finished no reading has nothing to show: one plain line instead of six empty cards.
+  if (!r.assets.some((a) => a.status === "ok"))
+    return (
+      <Notice tone="warn">
+        The report for the week of {fmtDate(r.weekOf)} could not be completed, so there are no views or ideas for that week. A new report is
+        prepared every Monday.
+      </Notice>
+    );
   return (
     <>
       {!r.review.approved && (

@@ -158,6 +158,10 @@ export async function approveReply(store: ResearchStore | null, wallet: string |
   if (typeof b.weekOf !== "string" || !DATE.test(b.weekOf)) return { status: 400, body: { error: "weekOf must be YYYY-MM-DD." } };
   if (typeof b.runId !== "string" || !RUN_ID.test(b.runId)) return { status: 400, body: { error: "runId of the report you read is required." } };
   if (!store) return { status: 503, body: { error: "The account database is not connected yet." } };
+  // A report with no finished reading says nothing to readers, so it can never be published.
+  const found = await store.weekly(b.weekOf);
+  if (found?.report.runId === b.runId && !found.report.assets.some((a) => a.status === "ok"))
+    return { status: 409, body: { error: "This report has no reading for any asset, so it cannot be approved." } };
   const ok = await store.approveWeekly(b.weekOf, b.runId, wallet);
   return ok ? { status: 200, body: { ok: true } } : { status: 404, body: { error: "No report for that week and run." } };
 }
