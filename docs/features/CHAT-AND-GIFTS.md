@@ -100,7 +100,21 @@ The message box also takes short commands, answered in code in the browser with 
 
 Code: `web/components/chat/composer.tsx` (message box and lists), `web/components/chat/info-cards.tsx` (info cards), `web/lib/chat/commands.ts` (parsing).
 
-### 1.5b What the model is sent
+### 1.5b Commands and plain words
+
+Every message goes through `interpret()` (`web/lib/chat/commands.ts`) before anything else. The words are read by `web/lib/chat/grammar.ts`, and only a message that is not an action may go to the model.
+
+- **Same order, with or without the slash,** in any order of amount, asset and recipient: `/send $NVDA 1$ to @maria` and "send 1$ NVDA to @maria". There are also `/weekly` (recurring buy) and `/cancel-plan`.
+- **Fixed word lists.** Every word must be a piece (asset, amount, recipient, and so on) or on that command's list of small words. An unknown word is refused after a slash, and otherwise the message is not treated as an order. Words such as "get" or "pay" act only when every piece is there.
+- **Not an order:** questions, "don't", "if", "when", reports, quotes, several sentences and pasted text. Polite openings such as "can you please" are fine.
+- **Recipients** are only a whole 0x address, a Stackday ID or an @name, and exactly one. A bare word never makes a card: "Did you mean @maria?". Gifts go to an ID or @name only.
+- **Amounts.** "$", usd, dollars, bucks and USDC are dollars. A number right before an asset ("0.5 NVDA") is tokens where the action takes tokens. A number after it with no unit ("sell NVDA 250") is asked: dollars or tokens? Buys, recurring buys, borrow, repay, earn and gifts take dollars only. "All", "half" and percents work for sell, lock, unlock and withdraw; "all" also for repay and stop earning. A send needs an exact amount.
+- **Recurring buys** run weekly, every 2 weeks or every 4 weeks, for 4, 12, 26 or 52 weeks. "Buy ... every week" is one.
+- **A send comes from** the vault or the wallet by itself ("auto") unless the person says which.
+- **One question at a time.** A missing piece is asked for and the answer kept for 10 minutes, for that wallet only. An address, ID or @name on its own asks what to send. An error repeats the question, "cancel" drops it and a new order replaces it. "Yes" never confirms anything: only the button on the card does.
+- **Never the model:** a message that starts with "/", and one that holds an address or Stackday ID together with an action word.
+
+### 1.5c What the model is sent
 
 The app answers commands and plain orders in code first. Only what is left goes to `POST /api/chat`.
 
@@ -109,7 +123,7 @@ The app answers commands and plain orders in code first. Only what is left goes 
 - **Cards** are kept as an action and an outcome from a fixed list (shown, signed, closed, expired, refused). The server writes the sentence, for example "[App: the send card was signed]". An unknown value refuses the request, and a message that imitates such a line is changed so it no longer looks like one.
 - **Portfolio** is a second system block after the cached instructions, never part of the person's message. No usernames or gift text are in it. If the chain could not be read it says so, never zero.
 - **Addresses** never reach the model. In the latest message one becomes a marker; earlier ones read "(address hidden by the app)", and earlier IDs and @names "(person hidden by the app)".
-- **Sends and gifts** the model asks for need the recipient and a plain order in the person's latest message.
+- **Sends and gifts** the model asks for need exactly one recipient, a send or gift word and a plain order in the person's latest message. An address, ID or @name on its own is not enough.
 - **Answers** come back as `answer`, `card` or `failed`. Failed ones never enter the history.
 - **Errors** say the true thing: out of credit, not set up, busy, overloaded, too slow, the minute limit, the daily limit, or a limit counter that cannot be reached. Error text from the API is never shown.
 

@@ -128,7 +128,7 @@ test("the portfolio text holds no address, no username and no gift text", () => 
 test("kind: answer, card and failed", async () => {
   const kind = async (h: ChatTurn[], s: Awaited<ReturnType<CreateFn>>[]) => (await run(h, s)).r.kind;
   assert.equal(await kind([u("hi")], [say("hello")]), "answer");
-  assert.equal(await kind([u("buy")], [msg([toolUse("buy", { asset: "mNVDA", usdc: "5" })])]), "card");
+  assert.equal(await kind([u("buy $5 of NVDA")], [msg([toolUse("buy", { asset: "mNVDA", usdc: "5" })])]), "card");
   assert.equal(await kind([u("x")], [msg([{ type: "text", text: "no" }], "refusal")]), "failed");
   assert.equal(await kind([u("x")], [say("")]), "failed");
   assert.equal(await kind([u("x")], [msg([{ type: "text", text: "cut" }], "max_tokens")]), "answer");
@@ -224,7 +224,30 @@ test("a recipient from earlier turns never makes a card", async () => {
   }
 });
 
+test("a bare address, ID or name is only an answer to a question: the model cannot make a send or gift of it", async () => {
+  // A's orderLike only rules messages out, so it lets these three through.
+  for (const [text, to] of [[ADDR, { kind: "typed_address" }], ["SD-7KQ2M9XA", { kind: "id", id: "SD-7KQ2M9XA" }], ["@maria", { kind: "id", id: "maria" }], ["to @maria", { kind: "id", id: "maria" }], ["@send_it", { kind: "id", id: "send_it" }]] as const) {
+    const { r } = await run([u("send 5 USDC"), a("Who is it for?"), u(text)], [msg([send(to)])]);
+    assert.equal(r.intent, undefined, text);
+    assert.equal(r.text, NOT_AN_ORDER, text);
+  }
+  const gift = toolUse("gift", { recipient_id: "maria", usdc: "5", box: "my_mix" });
+  assert.equal((await run([u("@maria")], [msg([gift])])).r.intent, undefined);
+  assert.equal((await run([u("gift @maria 5 USDC")], [msg([gift])])).r.kind, "card");
+});
+
+test("the refusal is true for a missing recipient, more than one, and a message that is not a plain order", () => {
+  for (const w of ["plain order", "exactly one", "Stackday ID", "@username", "0x address", "Nothing was prepared", "send 1$ SPCX to @name"]) assert.ok(RECIPIENT_NOT_TYPED.includes(w), w);
+});
+
 // ---- 4. prompt
+
+test("the prompt: where a send comes from, names with @, and the plan commands", () => {
+  assert.match(SYSTEM, /from is "auto" unless the person said wallet or vault/);
+  assert.match(SYSTEM, /a name must be typed with the @/);
+  assert.match(SYSTEM, /\/weekly/);
+  assert.match(SYSTEM, /\/cancel-plan/);
+});
 
 test("the prompt: shorter, the one-message form, outcomes and the safety rules", () => {
   assert.match(SYSTEM, /send 1\$ SPCX to @name/);

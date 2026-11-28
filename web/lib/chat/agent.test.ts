@@ -143,7 +143,7 @@ test("instructions hidden in a gift message or earlier untrusted answer never re
 
 test("only one card per answer: the first valid action wins", async () => {
   const m = fakeModel([() => msg([use("buy", { asset: "mAAPL", usdc: "5" }), use("buy", { asset: "mNVDA", usdc: "5" })])]);
-  const r = await runChat({ history: user("buy apple and nvidia"), read: read(), create: m.create });
+  const r = await runChat({ history: user("buy $5 of apple and nvidia"), read: read(), create: m.create });
   assert.deepEqual(r.intent, { action: "buy", params: { asset: "mAAPL", usdc: "5" } });
 });
 
