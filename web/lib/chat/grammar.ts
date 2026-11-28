@@ -4,7 +4,7 @@ import { UID_RE } from "./intent.ts";
 import { bareWord } from "./recipient.ts";
 
 /**
- * The words people use for an action, read into pieces (package of lib/chat/commands.ts). Fixed lists
+ * The words people use for an action, read into pieces (used by lib/chat/commands.ts). Fixed lists
  * only: a command acts only when every word of it is a piece (asset, amount, recipient, ...) or on that
  * command's own list of fillers. Anything else is refused, so a sentence that merely contains an order
  * never becomes one.
@@ -61,7 +61,7 @@ export function assetAt(t: readonly string[], i: number): { symbol: string; word
 
 // ---- Verbs ----------------------------------------------------------------------------------------
 
-type Verb = { cmd: Cmd; re: RegExp; weak?: boolean; strip?: RegExp };
+type Verb = { cmd: Cmd; re: RegExp; weak?: boolean };
 /** Tried in order on the lower-case message. A weak verb acts only when every piece is there. */
 const VERBS: Verb[] = [
   { cmd: "cancel_plan", re: /^(?:stop|cancel|end|delete|remove)\s(?=.*\b(?:plan|plans|recurring|weekly|monthly)\b)/ },
@@ -127,7 +127,7 @@ const FILL: Partial<Record<Cmd, string[]>> = {
   gift: "gift box boxes with holding containing for shares share stock".split(" "),
 };
 /** Extra words an answer to a question may carry ("make it $5", "the NVDA one", "it's @maria"). */
-const ANSWER = "make it about it's its that's is one id worth send gift buy sell use try pay address ok okay sure yes for please instead".split(" ");
+const ANSWER = "make it about it's its that's is one id worth send gift buy sell use try pay address id username name ok okay sure yes for please instead".split(" ");
 /** Where these commands already take the money from or to: said or not, it changes nothing. */
 const FROM_VAULT: ReadonlySet<Cmd> = new Set(["sell", "withdraw", "lock"]);
 const FROM_WALLET: ReadonlySet<Cmd> = new Set(["buy", "weekly", "repay", "gift"]);
