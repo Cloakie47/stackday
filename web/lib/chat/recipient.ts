@@ -1,6 +1,8 @@
 import { getAddress, isAddress } from "viem";
 import type { Address } from "../contracts.ts";
+import { verbOf } from "./grammar.ts";
 import type { Intent } from "./intent.ts";
+import { statedProblem } from "./stated.ts";
 
 /**
  * Who a gift or a send goes to (docs/features/CHAT-AND-GIFTS.md, 1.3). Pure helpers shared by the
@@ -54,16 +56,26 @@ const NOT_ORDER =
   /\b(?:don't|dont|doesn't|didn't|won't|wouldn't|can't|cannot|not|never|no|none|nothing|nobody|anyone|anything|anybody|except|unless|until|if|when|whenever|while|once|before|after|because|since|tomorrow|yesterday|later|tonight|next|should|would|could|might|maybe|perhaps|may|what|why|how|who|whom|whose|which|where|whether|or|then|but|and|rather|avoid|refuse|refrain|said|says|say|told|wants|wanted|want|was|were|used to|already|going to|thinking|think|sent|bought|sold|paid|gave|repaid|supposed|pretend|imagine|suppose|example|article|summary)\b/i;
 
 /**
- * True when a message can be read as one plain order: not a question, a negation, a condition, a quote,
+ * True when nothing in a message speaks against reading it as one plain order or answer: not a question, a negation, a condition, a quote,
  * a report of something, several sentences, or pasted text. It only ever rules things out.
  */
-export function orderLike(text: string): boolean {
+export function plainWords(text: string): boolean {
   const s = cleanText(text);
   if (!s || s.length > 300 || /[?"`]|(^|\s)'|(^|\n)\s*>|[^\x20-\x7e\n]/.test(s)) return false;
   // Names and addresses are not words of the sentence ("@no_one"). "to:" is not a sentence break.
   const body = stripTail(stripLead(s)).replace(/(^|\s)@\w+/g, "$1x").replace(/0x[0-9a-f]+|sd-\w+/gi, "x").replace(/\bto:\s/gi, "to ");
   if (/^(?:is|are|was|were|do|does|did|can|could|may|will|has|have|had|am)\b/i.test(body)) return false;
   return !NOT_ORDER.test(body) && !/[.!:;]\s+\S/.test(body);
+}
+
+/**
+ * True when a message is one plain order: plain words (above) that start with an action verb and say
+ * something after it. A recipient, an amount or an asset on its own is an answer, not an order.
+ */
+export function orderLike(text: string): boolean {
+  if (!plainWords(text)) return false;
+  const v = verbOf(stripTail(stripLead(cleanText(text))).replace(/^\/\s*/, ""));
+  return !!v && !!v.rest && !["balance", "positions", "help"].includes(v.cmd);
 }
 
 /** One word without the punctuation around it. */
@@ -101,12 +113,13 @@ export const hasTypedAddress = (text: string) => addressesIn(text).length > 0;
 const SCHEDULED = /\b(?:every|each|weekly|monthly|daily|yearly|on (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
 
 /**
- * A gift or send the model asked for must name the one recipient the person typed, in that form, in
- * their latest message, and that message must read as a plain order. Null when the intent passes, or
- * has no recipient.
+ * Why an intent the MODEL proposed must be refused, given the person's latest message; null when it may
+ * become a card. Every action: it must not contradict what the message states (stated.ts).
+ * A gift or send must also name the one recipient the person typed, in that form, in
+ * their latest message, and that message must itself be the order: a fitting verb, the amount, the asset.
  */
 export function recipientProblem(intent: Intent, latest: string): string | null {
-  if (intent.action !== "gift" && intent.action !== "send") return null;
+  if (intent.action !== "gift" && intent.action !== "send") return statedProblem(intent, latest);
   const typed = explicitRecipients(latest);
   const all = new Set([...typed.address, ...typed.id, ...addressesIn(latest).map((a) => a.toLowerCase())]);
   const id = intent.action === "gift" ? intent.params.recipient_id : intent.params.to.kind === "id" ? intent.params.to.id : null;
@@ -114,7 +127,7 @@ export function recipientProblem(intent: Intent, latest: string): string | null 
   if (id === null && typed.address.length !== 1) return "typed_address send without exactly one address in the latest user message";
   if (all.size !== 1) return "more than one recipient in the latest user message";
   if (!orderLike(latest) || SCHEDULED.test(latest)) return "the latest user message is not a plain order";
-  return null;
+  return statedProblem(intent, latest);
 }
 
 export type Resolved = { ok: true; address: Address } | { ok: false; reason: string };

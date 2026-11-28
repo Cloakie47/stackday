@@ -1,7 +1,7 @@
 import { ASSETS } from "../contracts.ts";
-import { symbolOfTicker, TICKER_ALIASES } from "./info.ts";
 import { UID_RE } from "./intent.ts";
 import { bareWord } from "./recipient.ts";
+import { symbolOfTicker, TICKER_ALIASES } from "./tickers.ts";
 
 /**
  * The words people use for an action, read into pieces (used by lib/chat/commands.ts). Fixed lists
@@ -141,7 +141,7 @@ const CUR = /^(?:usd|usdc|\$usdc|dollars?|bucks?|\$)$/i;
 const TOKENS = /^(?:tokens?|shares?|coins?)$/i;
 const WORDS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(" ");
 const TENS: Record<string, number> = { thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
-const numberWord = (w: string) => TENS[w] ?? (WORDS.indexOf(w) > 0 ? WORDS.indexOf(w) : undefined);
+export const numberWord = (w: string) => TENS[w] ?? (WORDS.indexOf(w) > 0 ? WORDS.indexOf(w) : undefined);
 const NUM = /^(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d+)?$/;
 
 /** A plain number as written ("1,000.50", ".5") to a decimal, or a refusal. */
@@ -414,7 +414,7 @@ export function scheduleAt(t: readonly string[], i: number): { every: Every; wor
 }
 
 /** "12 weeks", "3 months", "a year" starting at word `i`. */
-function weeksAt(t: readonly string[], i: number): { weeks: number; words: number } | null {
+export function weeksAt(t: readonly string[], i: number): { weeks: number; words: number } | null {
   const a = t[i].toLowerCase();
   const b = (t[i + 1] ?? "").toLowerCase();
   const n = /^\d{1,2}$/.test(a) ? Number(a) : a === "a" || a === "one" ? 1 : numberWord(a);

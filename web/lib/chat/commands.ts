@@ -3,9 +3,10 @@ import { assetValue, fmtAsset, parseAmount } from "../format.ts";
 import { assetBySymbol, type PositionLike } from "./buildCalls.ts";
 import { commandChip, type Chip } from "./chips.ts";
 import { ACTION_WORD, Bad, hasSchedule, ORDINARY, read, Unknown, verbOf, wordsOf, type Amount, type Cmd, type Pieces, type Reading, type Recipient } from "./grammar.ts";
-import { borrowMaxView, helpView, symbolOfTicker as symbolOf, TICKER_ALIASES, tickerOf as tickerOfSymbol, tickerView, balanceView, positionsView, type InfoContext } from "./info.ts";
+import { borrowMaxView, helpView, tickerView, balanceView, positionsView, type InfoContext } from "./info.ts";
 import { CARD_CAP_USDC, parseAction, SEND_CAP_UNITS, SEND_CAP_USDC, type Intent } from "./intent.ts";
-import { addressesIn, bareWord, cleanText, explicitRecipients, orderLike, stripLead, stripTail, typedAddress } from "./recipient.ts";
+import { addressesIn, bareWord, cleanText, explicitRecipients, orderLike, plainWords, stripLead, stripTail, typedAddress } from "./recipient.ts";
+import { symbolOfTicker as symbolOf, TICKER_ALIASES, tickerOf as tickerOfSymbol } from "./tickers.ts";
 
 /**
  * Every chat message goes through interpret() once, before anything else (docs/features/CHAT-AND-GIFTS.md).
@@ -414,7 +415,7 @@ function order(body: string, slash: boolean, st: State): (Interpreted & { cmd: C
     const two = twoRecipients(body);
     if (two) return fail(two);
   }
-  if (!orderLike(body)) return slash ? fail(`Type one plain order per message. ${usageLine(cmd)}`, [HELP]) : null;
+  if (!plainWords(body)) return slash ? fail(`Type one plain order per message. ${usageLine(cmd)}`, [HELP]) : null;
   let reading: Reading;
   try {
     reading = read(cmd, rest);
@@ -458,7 +459,7 @@ function answer(d: Draft, s: string, st: State): Interpreted | null {
   if (nonAscii(body)) return s.length <= 80 || person ? again(d, st, "Plain letters and numbers only, please.") : null;
   const two = twoRecipients(body);
   if (two) return again(d, st, two);
-  if (!orderLike(body)) return person ? again(d, st) : null;
+  if (!plainWords(body)) return person ? again(d, st) : null;
   let r: Reading;
   try {
     r = read(cmd, body, { had, answer: true });
@@ -556,7 +557,7 @@ function run(s: string, d: Draft | null, st: State): Interpreted {
   if (nonAscii(body) && /^(?:send|gift|transfer)\b/i.test(body)) return { result: error("Plain letters and numbers only, please. Nothing was prepared."), draft: null };
 
   // An address, ID or @name on its own, with no open question.
-  if (!verbOf(body) && !quoted && !nonAscii(body) && orderLike(s) && !twoRecipients(body) && (explicitRecipients(body).address.length || explicitRecipients(body).id.length)) {
+  if (!verbOf(body) && !quoted && !nonAscii(body) && plainWords(s) && !twoRecipients(body) && (explicitRecipients(body).address.length || explicitRecipients(body).id.length)) {
     try {
       const { p, found } = read("send", body, { answer: true });
       if (found.length === 1 && p.to) return finish("send", p, st);
@@ -582,7 +583,7 @@ export function interpret(text: string, draft: Draft | null, ctx: CommandContext
   if (out.result === null && holdsRecipient(s) && (ACTION_WORD.test(s) || s.startsWith("/"))) {
     const two = twoRecipients(s);
     let message = two ?? EXPLAIN;
-    if (!two && orderLike(s)) {
+    if (!two && plainWords(s)) {
       const v = verbOf(stripTail(stripLead(s)));
       try {
         if (v) read(v.cmd, v.rest);
