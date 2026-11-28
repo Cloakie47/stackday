@@ -103,7 +103,8 @@ export const sendSchema = z.strictObject({
   asset: assetOrUsdcSchema,
   amount: decimal,
   unit: z.enum(["tokens", "usdc"]),
-  from: z.enum(["wallet", "vault"]),
+  /** "auto": wherever there is enough of it, the vault first (buildCalls.ts send). */
+  from: z.enum(["wallet", "vault", "auto"]).default("auto"),
 });
 
 export const ACTION_SCHEMAS = {

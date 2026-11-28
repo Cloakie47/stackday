@@ -106,13 +106,13 @@ export const ACTION_TOOLS: (ToolDef & { name: ActionName })[] = [
   },
   {
     name: "gift",
-    description: `Prepare a stock gift box for another Stackday user, named by the Stackday ID (SD-XXXXXXXX) or username the person typed in their message. Never an address. box one_stock needs asset. The USDC waits in the gift box until they open it. ${PREPARE}`,
+    description: `Prepare a stock gift box for another Stackday user, named by the Stackday ID (SD-XXXXXXXX) or @username the person typed in their message (recipient_id without the @). Never an address. box one_stock needs asset. The USDC waits in the gift box until they open it. ${PREPARE}`,
     strict: true,
     input_schema: obj({ recipient_id: { type: "string" }, usdc, box: { type: "string", enum: [...GIFT_BOXES] }, asset }, ["asset"]),
   },
   {
     name: "send",
-    description: `Prepare sending USDC or an asset to someone else, at most ${SEND_CAP_USDC} test USDC in value. to is {kind:"id", id} with the Stackday ID or username the person typed in this message, or {kind:"typed_address"} when the person typed a 0x address in this message (you never write the address; the app reads it from their message). from is "wallet" or "vault" (use "wallet" for USDC unless they said vault; "vault" for assets). Sends cannot be undone. ${PREPARE}`,
+    description: `Prepare sending USDC or an asset to someone else, at most ${SEND_CAP_USDC} test USDC in value. to is {kind:"id", id} with the Stackday ID or @username the person typed in this message (id without the @), or {kind:"typed_address"} when the person typed a 0x address in this message (you never write the address; the app reads it from their message). from is "auto" unless the person said wallet or vault. Sends cannot be undone. ${PREPARE}`,
     strict: true,
     input_schema: obj({
       to: {
@@ -121,7 +121,7 @@ export const ACTION_TOOLS: (ToolDef & { name: ActionName })[] = [
       asset: assetOrUsdc,
       amount: { type: "string", description: 'A plain decimal, for example "5".' },
       unit: { type: "string", enum: ["tokens", "usdc"] },
-      from: { type: "string", enum: ["wallet", "vault"] },
+      from: { type: "string", enum: ["auto", "wallet", "vault"] },
     }),
   },
 ];

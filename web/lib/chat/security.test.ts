@@ -132,7 +132,7 @@ test("recipientProblem covers every gift and send form, and nothing else", () =>
     assert.ok(r.ok, name);
     return (r as { intent: Intent }).intent;
   };
-  assert.equal(recipientProblem(p("send", sendId("SD-7KQ2M9XA")), "to sd-7kq2m9xa"), null);
+  assert.equal(recipientProblem(p("send", sendId("SD-7KQ2M9XA")), "send 5 USDC to sd-7kq2m9xa"), null);
   assert.ok(recipientProblem(p("send", sendId("SD-7KQ2M9XA")), "to SD-7KQ2M9XB"));
   assert.ok(recipientProblem(p("send", { to: { kind: "typed_address" }, asset: "USDC", amount: "1", unit: "usdc", from: "wallet" }), "to [an address]"));
   assert.equal(recipientProblem(p("buy", { asset: "mNVDA", usdc: "1" }), ""), null);

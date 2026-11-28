@@ -129,3 +129,8 @@ test("parseIntent (the browser check) refuses extra top-level fields", () => {
   assert.equal(parseIntent("buy").ok, false);
   assert.equal(parseIntent(null).ok, false);
 });
+
+test("send: from is wallet, vault or auto, and auto when it is not said", () => {
+  const r = parseAction("send", { to: { kind: "id", id: "maria" }, asset: "USDC", amount: "5", unit: "usdc" });
+  assert.ok(r.ok && r.intent.action === "send" && r.intent.params.from === "auto");
+});

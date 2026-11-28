@@ -1,4 +1,5 @@
 import { ASSETS } from "../contracts.ts";
+import type { BuildResult } from "./buildCalls.ts";
 import type { Intent } from "./intent.ts";
 
 /**
@@ -12,7 +13,9 @@ const nameOf = (symbol: string) => ASSETS.find((a) => a.symbol === symbol)?.name
 const RISK = { low: "Low", mid: "Mid", high: "High" } as const;
 const CHECK = "Check the numbers on the card. Nothing happens until you confirm in your wallet.";
 
-export function leadIn(intent: Intent): string {
+/** Pass the built card when it is known: a refusal is never announced as a card. */
+export function leadIn(intent: Intent, result?: Pick<BuildResult, "ok"> | null): string {
+  if (result && !result.ok) return "I could not prepare that card. The reason is below, and nothing was sent.";
   switch (intent.action) {
     case "buy":
       return `Here is a card to buy ${nameOf(intent.params.asset)}. ${CHECK}`;
