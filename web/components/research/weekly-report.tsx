@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Badge, Card, Notice, PageHeader, Skeleton, SplitBar, cx, splitColor } from "@/components/ui";
 import type { ExampleSplit, Fact, Scorecard, WeeklyAssetSection, WeeklyReport } from "@/lib/research/types";
-import { VIEW_LABEL } from "@/lib/research/types";
+import { BRIER_TIP, VIEW_LABEL, showableBrier } from "@/lib/research/types";
 import { UNIVERSE, universeAsset } from "@/lib/research/universe";
 import {
   AiLabel,
@@ -40,8 +40,11 @@ const REFUSAL: Record<string, string> = {
  * and the market facts are also listed under that qualified id.
  */
 export function allFacts(r: WeeklyReport): Fact[] {
-  const qualified = r.assets.flatMap((a) => [...a.facts, ...r.market.facts].map((f) => ({ ...f, id: `${a.assetId}:${f.id}` })));
-  return [...r.market.facts, ...r.assets.flatMap((a) => a.facts), ...qualified];
+  // Asset and market news are both numbered news.0, news.1, ... and CitedFacts keeps the last fact
+  // with an id: a qualified id ("mPAXG:news.1") means the section's own fact, and a plain id (market
+  // text) means the market fact, so each one is listed last where it must win.
+  const qualified = r.assets.flatMap((a) => [...r.market.facts, ...a.facts].map((f) => ({ ...f, id: `${a.assetId}:${f.id}` })));
+  return [...r.assets.flatMap((a) => a.facts), ...r.market.facts, ...qualified];
 }
 
 function AssetCard({ assetId, s, at }: { assetId: string; s?: WeeklyAssetSection; at: string }) {
@@ -146,6 +149,26 @@ export function Calibration({ rows }: { rows: Scorecard["calibration"] }) {
   );
 }
 
+/**
+ * "Brier score (lower is better)" with its call count and a short tip. Renders nothing unless the
+ * figure is complete and rests on at least BRIER_MIN_CALLS scored calls (older reports have none).
+ */
+export function BrierLine({ figure, scope }: { figure: unknown; scope: string }) {
+  if (!showableBrier(figure)) return null;
+  return (
+    <div className="mt-4 rounded-xl border border-line-soft bg-popover px-3.5 py-2.5">
+      <div className="flex items-center justify-between gap-2 text-[13px]">
+        <span className="font-medium">Brier score (lower is better)</span>
+        <span className="tabular-nums">{figure.score.toFixed(2)}</span>
+      </div>
+      <p className="mt-1.5 text-xs text-muted">
+        {scope}, {figure.calls} scored weekly calls.
+      </p>
+      <p className="mt-1 text-xs leading-relaxed text-muted">{BRIER_TIP}</p>
+    </div>
+  );
+}
+
 export function ScorecardTable({ card, only }: { card: Scorecard; only?: string }) {
   const rows = only ? card.rows.filter((r) => r.assetId === only) : card.rows;
   if (rows.length === 0) return <p className="text-[13px] text-muted">No call to score for this week.</p>;
@@ -197,6 +220,14 @@ export function ScorecardTable({ card, only }: { card: Scorecard; only?: string 
 function Report({ r, sample }: { r: WeeklyReport; sample: boolean }) {
   const facts = allFacts(r);
   const by = new Map(r.assets.map((a) => [a.assetId, a]));
+  // A run that finished no reading has nothing to show: one plain line instead of six empty cards.
+  if (!r.assets.some((a) => a.status === "ok"))
+    return (
+      <Notice tone="warn">
+        The report for the week of {fmtDate(r.weekOf)} could not be completed, so there are no views or ideas for that week. A new report is
+        prepared every Monday.
+      </Notice>
+    );
   return (
     <>
       {!r.review.approved && (
@@ -286,6 +317,40 @@ function Report({ r, sample }: { r: WeeklyReport; sample: boolean }) {
         )}
       </Card>
 
+      {/* Reports approved before this section existed have no list: the card is left out. */}
+      {r.wrongAbout && r.wrongAbout.length > 0 && (
+        <Card
+          title="What could we be wrong about?"
+          badge={<AiLabel />}
+          tip="The things most likely to make this week's views wrong, written after the views were final. Each one cites its facts and names the assets it affects."
+        >
+          <ol className="divide-y divide-line-soft">
+            {r.wrongAbout.map((w, i) => (
+              <li key={i} className="py-3 first:pt-0 last:pb-0">
+                <div className="flex items-start gap-2.5">
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-press text-xs font-semibold tabular-nums">{i + 1}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13px] leading-relaxed text-ink">{w.text}</p>
+                    {w.assetIds.length > 0 && (
+                      <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                        <span>Affects</span>
+                        {w.assetIds.map((id) => (
+                          <Link key={id} href={`/research/${id}`} className="inline-flex items-center gap-1 text-ink-soft hover:text-ink hover:underline">
+                            <ResearchAssetIcon assetId={id} size={16} />
+                            {assetName(id)}
+                          </Link>
+                        ))}
+                      </p>
+                    )}
+                    <CitedFacts ids={w.factIds} facts={facts} />
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </Card>
+      )}
+
       <Card
         title={r.scorecard ? `Last week's scorecard, week of ${fmtDate(r.scorecard.weekOf)}` : "Last week's scorecard"}
         badge={<DataLabel />}
@@ -298,6 +363,7 @@ function Report({ r, sample }: { r: WeeklyReport; sample: boolean }) {
               <h3 className="mb-1 text-[13px] font-semibold text-ink">Calibration so far</h3>
               <p className="mb-3 text-xs text-muted">How often calls at each conviction level came true. Higher conviction should come true more often.</p>
               <Calibration rows={r.scorecard.calibration} />
+              <BrierLine figure={r.scorecard.brier} scope="Bull, base and bear probabilities of recent reports, all assets" />
             </div>
           </>
         ) : (

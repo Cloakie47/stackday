@@ -2,7 +2,6 @@
 
 import { PriceChart } from "@/components/price-chart";
 import { AssetSelect } from "@/components/asset-select";
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useReadContracts } from "wagmi";
 import { useViewer } from "@/components/providers";
@@ -14,6 +13,7 @@ import { assetForUsdc, fmtAsset, fmtPct, fmtPrice, fmtUsdc, intervalLabel, parse
 import { usePortfolio, type Position } from "@/lib/usePortfolio";
 import { useTx, type Call } from "@/lib/useTx";
 import { BRAND } from "@/lib/brand";
+import { guideHref } from "@/lib/guide";
 import { DEFAULT_SLOT, SLOT_DAYS, nextSlot, slotLabel } from "@/lib/slots";
 
 function AssetPicker({ positions, value, onChange }: { positions: Position[]; value: string; onChange: (s: string) => void }) {
@@ -73,10 +73,12 @@ export default function InvestPage() {
   const rate = exchangeOut && exchangeOut > 0n ? (amount * 10n ** BigInt(asset.decimals) * 100n) / exchangeOut : undefined; // USDC per token, 8 decimals
 
   async function buyOnce() {
-    const calls: Call[] = [
-      ...(await tx.withApproval(ADDR.usdc, ADDR.router, amount, `Allow ${BRAND.name} to take the USDC`)),
-      investCall(asset, amount, min(amount)),
-    ];
+    const label = `Allow ${BRAND.name} to take the USDC`;
+    // Recurring plans spend the same router allowance: with a plan running, add this buy on top of it
+    // instead of setting the allowance to the buy amount, which would cut the plan short.
+    const unlimited = p.routerAllowance > 2n ** 200n;
+    const approval = unlimited ? [] : plans.length > 0 ? [approveMoreCall(p.routerAllowance, amount, label)] : await tx.withApproval(ADDR.usdc, ADDR.router, amount, label);
+    const calls: Call[] = [...approval, investCall(asset, amount, min(amount))];
     if (await tx.run(calls, `Bought. The ${asset.name} is in your vault.`)) setAmt("");
   }
 
@@ -155,7 +157,7 @@ export default function InvestPage() {
       <PageHeader
         title="Invest"
         lead="Buy into your own vault, once or on a schedule."
-        aside={<Link href="/docs#individuals" className="text-xs font-semibold text-ink hover:text-brand-ink">How investing works</Link>}
+        aside={<a href={guideHref("individuals")} className="text-xs font-semibold text-ink hover:text-brand-ink">How investing works</a>}
       />
 
       {!me && <Notice>Connect a wallet to invest.</Notice>}
