@@ -35,8 +35,8 @@ import { forModel } from "./shim-history"; // SHIM: "@/lib/chat/history"
  * person's own message). `userText` is what the person typed for it, for the engine.
  */
 type Pending = { intent: Intent; id: number; msgId: number; userText: string };
-/** What went wrong, and the one thing that helps: try again, refresh the page, or nothing. */
-type ChatError = { text: string; refusal?: boolean; retry?: string; refresh?: boolean };
+/** What went wrong, and the one thing that helps: try again, refresh the page, or sign in. */
+type ChatError = { text: string; refusal?: boolean; retry?: string; refresh?: boolean; signIn?: boolean };
 /** The question the person is answering, for one wallet. It survives closing the panel. */
 type DraftBox = { wallet?: string; draft: Draft | null };
 /** Text put back in the box, kept over a page refresh. */
@@ -400,7 +400,7 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
         setInput((typed) => typed || userText);
         if (asked.outcome === "refresh") return setError({ text: "Stackday was updated.", refresh: true });
         if (asked.outcome === "sign_in") {
-          setError({ text: asked.message });
+          setError({ text: asked.message, signIn: true });
           void queryClient.invalidateQueries({ queryKey: ["session"] });
           return;
         }
@@ -612,11 +612,15 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
   const errorBox = error && (
     <div className="rounded-xl bg-danger-soft px-3 py-2 text-xs text-danger">
       <p>{error.text}</p>
-      {(error.retry || error.refresh) && (
+      {(error.retry || error.refresh || error.signIn) && (
         <div className="mt-2">
           {error.refresh ? (
             <Button size="sm" variant="secondary" onClick={refreshPage}>
               Refresh
+            </Button>
+          ) : error.signIn ? (
+            <Button size="sm" variant="secondary" disabled={session.busy} onClick={() => void session.signIn().then((ok) => ok && setError(undefined))}>
+              Sign in
             </Button>
           ) : (
             // What is in the box now, so an edited message is the one tried again.
