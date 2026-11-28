@@ -184,7 +184,7 @@ export function borrowInsteadChip(plan: Pick<Plan, "action" | "borrowInstead"> |
     id: "borrow_instead",
     kind: "action",
     label: `Or borrow ${amount} USDC instead`,
-    text: `Borrow ${amount} USDC against my ${asset.name} at mid risk instead of selling`,
+    text: `/borrow $${asset.symbol.replace(/^m/, "")} ${amount}$ mid`,
   };
 }
 /** Error ladder: the first failure says what went wrong; later ones say it again differently and offer choices. */

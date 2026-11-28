@@ -281,7 +281,7 @@ test("earn: vault USDC first, approve only the shortfall from the wallet, then v
   assertOnlyMine(fresh.calls);
   refused(buildPlan({ action: "earn", params: { usdc: "10" } }, ctx({ yieldAdapter: "0x0000000000000000000000000000000000000000" })), /not available/);
   refused(buildPlan({ action: "earn", params: { usdc: "10" } }, ctx()), /not available/);
-  refused(buildPlan({ action: "earn", params: { usdc: "10" } }, ctx({ yieldAdapter: YIELD, walletUsdc: usd(1) })), /from your wallet/);
+  refused(buildPlan({ action: "earn", params: { usdc: "10" } }, ctx({ yieldAdapter: YIELD, walletUsdc: usd(1) })), /needs 10\.00 USDC\. Your vault has 0\.00 USDC idle and your wallet has 1\.00 USDC/);
 });
 
 test("stop earning: all sends MAX to my wallet; a part is checked against the balance less the fee owed", () => {
@@ -394,7 +394,7 @@ test("send by ID: USDC to their wallet (from wallet or vault), an asset into the
   refused(buildPlan(intent({}), ctx({ recipient: { ...maria, typed: true } })), /changed/);
   // The send limit is named first, before the balance, so the person learns the limit.
   refused(buildPlan(intent({ amount: "2000" }), ctx({ recipient: maria, walletUsdc: usd(1) })), /at most 100/);
-  refused(buildPlan(intent({ amount: "50" }), ctx({ recipient: maria, walletUsdc: usd(1) })), /wallet has 1\.00 USDC\./);
+  refused(buildPlan(intent({ amount: "50" }), ctx({ recipient: maria, walletUsdc: usd(1) })), /wallet has 1\.00 USDC and your vault has 0\.00 USDC idle/);
 });
 
 test("send to a typed address: the token goes straight there, with the confirm suffix and the leaves-Stackday note", () => {
@@ -417,4 +417,38 @@ test("allowlist: only the one resolved recipient is accepted as an extra address
   assert.equal(checkCalls([call], ctx(), [MARIA]), null);
   assert.match(checkCalls([{ ...call, args: [ATTACKER, 1n] }], ctx(), [MARIA])!, /outside the allowlist/);
   assert.match(checkCalls([{ ...call, address: MARIA }], ctx(), [MARIA])!, /call to an address outside/);
+});
+
+test("send auto: the vault if it alone has enough free, else the wallet, else a refusal with both amounts", () => {
+  const intent = (over: Record<string, unknown>) => ({ action: "send", params: { to: { kind: "typed_address" }, asset: "mNVDA", amount: "0.1", unit: "tokens", from: "auto", ...over } }) as Intent;
+  const typed = { ok: true as const, typed: true, wallet: TYPED };
+  const at = (o: object, over: object = {}) => ctx({ recipient: typed, positions: positions({ mNVDA: o }), ...over });
+  const from = (i: Intent, c: ReturnType<typeof ctx>) => ok(buildPlan(i, c)).rows.find((r) => r.label === "From")!.value;
+  assert.equal(from(intent({}), at({ idle: tokens(1, 8), wallet: tokens(1, 8) })), "Your vault");
+  assert.equal(from(intent({}), at({ wallet: tokens(1, 8) })), "Your wallet");
+  assert.equal(from(intent({}), at({ idle: tokens(0.05, 8), wallet: tokens(0.1, 8) })), "Your wallet");
+  assert.deepEqual(ok(buildPlan(intent({}), at({ wallet: tokens(1, 8) }))).calls.map((c) => [c.functionName, c.args]), [["transfer", [TYPED, tokens(0.1, 8)]]]);
+  assert.deepEqual(ok(buildPlan(intent({}), at({ idle: tokens(1, 8) }))).calls.map((c) => c.functionName), ["withdraw"]);
+  refused(buildPlan(intent({}), at({ idle: tokens(0.06, 8), wallet: tokens(0.06, 8) })), /wallet has 0\.06 mNVDA and your vault has 0\.06 mNVDA free/);
+  refused(buildPlan(intent({}), at({})), /no NVIDIA in your wallet or your vault/);
+  refused(buildPlan(intent({}), at({ collateral: tokens(1, 8), debt: usd(10) })), /Another 1 mNVDA is locked for your loan/);
+  // Said explicitly, it never falls back to the other one, and says what both hold.
+  refused(buildPlan(intent({ from: "vault" }), at({ wallet: tokens(1, 8) })), /in your vault\. Your wallet has 1 mNVDA and your vault has 0 mNVDA free/);
+  refused(buildPlan(intent({ from: "wallet" }), at({ idle: tokens(1, 8) })), /in your wallet\./);
+  // No vault yet: the wallet.
+  assert.equal(from(intent({}), at({ idle: tokens(1, 8), wallet: tokens(1, 8) }, { vault: undefined })), "Your wallet");
+  // USDC, and the cap valued by price.
+  const usdc = intent({ asset: "USDC", amount: "5", unit: "usdc" });
+  assert.equal(from(usdc, ctx({ recipient: typed, vaultUsdc: usd(5) })), "Your vault");
+  assert.equal(from(usdc, ctx({ recipient: typed, vaultUsdc: usd(4) })), "Your wallet");
+  refused(buildPlan(usdc, ctx({ recipient: typed, vaultUsdc: usd(4), walletUsdc: usd(4) })), /wallet has 4\.00 USDC and your vault has 4\.00 USDC idle/);
+  refused(buildPlan(intent({ amount: "1" }), at({ idle: tokens(9, 8) })), /at most 100/);
+});
+
+test("refusals say what is in the wallet and the vault", () => {
+  const q = { deskSpreadBps: 50n, deskReserve: usd(10_000), oracleOut: 1000n };
+  const sell = (amount: string, unit: string) => ({ action: "sell", params: { asset: "mNVDA", amount, unit } }) as Intent;
+  refused(buildPlan(sell("100", "percent"), ctx({ quotes: q, positions: positions({ mNVDA: { wallet: tokens(2, 8) } }) })), /no NVIDIA in your vault\. Your wallet has 2 mNVDA/);
+  refused(buildPlan(sell("3", "tokens"), ctx({ quotes: q, positions: positions({ mNVDA: { idle: tokens(1, 8), wallet: tokens(2, 8) } }) })), /You have 1 mNVDA in your vault, less than 3 mNVDA\. Your wallet has 2 mNVDA/);
+  refused(buildPlan({ action: "buy", params: { asset: "mNVDA", usdc: "10" } }, ctx({ quotes: q, walletUsdc: usd(5), vaultUsdc: usd(7) })), /wallet has 5\.00 USDC.*vault has 7\.00 USDC idle/);
 });

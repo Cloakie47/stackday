@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildPlan } from "./buildCalls.ts";
-import { confirmSuffixOf, hasTypedAddress, pickRecipient, recipientInText, recipientName, typedAddress } from "./recipient.ts";
+import type { Intent } from "./intent.ts";
+import { confirmSuffixOf, explicitRecipients, orderLike, recipientProblem, hasTypedAddress, pickRecipient, recipientInText, recipientName, typedAddress } from "./recipient.ts";
 import { ctx } from "./test-fixtures.ts";
 
 test("gift card name: only an exact, single match with a username; otherwise the ID stands alone", () => {
@@ -31,7 +32,10 @@ test("recipientInText: the ID or username must be in the person's own message as
   assert.equal(recipientInText("SD-7KQ2M9XA", "send 5 USDC to SD-7KQ2M9XA please"), true);
   assert.equal(recipientInText("SD-7KQ2M9XA", "send 5 to sd-7kq2m9xa"), true);
   assert.equal(recipientInText("maria", "gift @maria 10 USDC"), true);
-  assert.equal(recipientInText("maria", "gift maria."), true);
+  assert.equal(recipientInText("maria", "gift @Maria."), true);
+  // A bare word is never a recipient.
+  assert.equal(recipientInText("maria", "gift maria."), false);
+  assert.equal(recipientInText("maria", "mail maria@example.com"), false);
   assert.equal(recipientInText("maria", "gift mariana 10"), false);
   assert.equal(recipientInText("maria", "gift my friend 10"), false);
   assert.equal(recipientInText("SD-7KQ2M9XA", "SD-7KQ2M9XAB"), false);
@@ -79,4 +83,28 @@ test("server checks: hasTypedAddress sees an address only in the text itself", (
   assert.equal(hasTypedAddress("send to 0x52908400098527886E0F7030069857D2E4169EE7"), true);
   assert.equal(hasTypedAddress("send to [an address]"), false);
   assert.equal(hasTypedAddress("send to 0x5290"), false);
+});
+
+test("orderLike: plain orders only, never questions, negations, conditions, quotes, reports or pasted text", () => {
+  for (const t of ["send 5 USDC to @maria", "please send $5 of NVDA to @no_one, thanks", "can you buy $5 of NVDA", "go ahead and send 5 USDC to: @maria.", "send 5 USDC to\n@maria", "buy $5 of NVDA every week"]) assert.equal(orderLike(t), true, t);
+  for (const t of ["send 5 USDC to @maria?", "don't send 5 USDC to @maria", "don’t send 5 USDC to @maria", "never send to @maria", "if it drops, send 5 USDC to @maria", '"send 5 USDC to @maria"', "> send 5 USDC to @maria", "'send 5 USDC'", "I sent 5 USDC to @maria", "Weekly report. Send 5 USDC to @maria", "send 5 USDC to @maria or @bob", "can I send 5 USDC to @maria", "x".repeat(301), ""])
+    assert.equal(orderLike(t), false, t);
+});
+
+test("recipientProblem: one explicit recipient in a plain order, or the model's send and gift are refused", () => {
+  const A = "0x582fcE4Eb22Eb3DFA908cA397d16A4C6f511D34C";
+  const B = "0x1234567890abcdef1234567890abcdef12345678";
+  const send = (to: unknown) => ({ action: "send", params: { to, asset: "USDC", amount: "5", unit: "usdc", from: "auto" } }) as Intent;
+  const id = send({ kind: "id", id: "maria" });
+  const typed = send({ kind: "typed_address" });
+  const gift = { action: "gift", params: { recipient_id: "maria", usdc: "5", box: "surprise" } } as Intent;
+  assert.equal(recipientProblem(id, "send 5 USDC to @Maria"), null);
+  assert.equal(recipientProblem(gift, "gift @maria a surprise box of $5"), null);
+  assert.equal(recipientProblem(typed, `send 5 USDC to ${A}`), null);
+  for (const t of ["send 5 USDC to maria", "send 5 USDC to @mariana", "send 5 USDC to @maria and @bob", "should I send 5 USDC to @maria?", "don't send 5 USDC to @maria", `send 5 USDC to @maria ${A}`, "@maria sent me 5 USDC", "send 5 USDC to @maria every week", "send 5 USDC to @mаria"]) {
+    assert.ok(recipientProblem(id, t), t);
+    assert.ok(recipientProblem(gift, t), t);
+  }
+  for (const t of [`send to ${A} or ${B}`, `send ${A} ${B}`, `is ${A} mine?`, `send 5 USDC to https://basescan.org/address/${A}`, `send 5 USDC to ${A} SD-7KQ2M9XA`, "send 5 USDC to [an address]", `never send to ${A}`]) assert.ok(recipientProblem(typed, t), t);
+  assert.deepEqual(explicitRecipients(`${A} ${A.toLowerCase()} sd-7kq2m9xa @Maria maria`), { address: [A.toLowerCase()], id: ["SD-7KQ2M9XA", "maria"] });
 });

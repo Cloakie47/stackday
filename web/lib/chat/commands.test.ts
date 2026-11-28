@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { completeDraft, COMMANDS, parseCommand, suggestAssets, symbolOfTicker, tickerOf, type CommandContext, type CommandResult } from "./commands.ts";
+import { assetFilterFor, COMMANDS, interpret, suggestAssets, symbolOfTicker, tickerOf, type CommandContext, type CommandResult, type Draft } from "./commands.ts";
 import { recipientProblem } from "./recipient.ts";
 import { parseIntent, type Intent } from "./intent.ts";
-import type { InfoContext } from "./info.ts";
+import { ASSETS } from "../contracts.ts";
+import { borrowInsteadChip, chip, researchChips, starterChips } from "./chips.ts";
+import { tickerView, type InfoContext } from "./info.ts";
 import { ME, positions, tokens, usd, VAULT } from "./test-fixtures.ts";
 
 const ADDR_A = "0x582fcE4Eb22Eb3DFA908cA397d16A4C6f511D34C";
@@ -22,7 +24,7 @@ const info = (over: Partial<InfoContext> = {}): InfoContext => ({
   ...over,
 });
 const CTX: CommandContext = { held: ["mNVDA", "mAAPL"] };
-const parse = (t: string, ctx = CTX) => parseCommand(t, ctx);
+const parse = (t: string, ctx = CTX) => interpret(t, null, ctx).result;
 
 /** The result is an intent that also passes the network-side check, and matches. */
 function intentOf(r: CommandResult): Intent {
@@ -34,6 +36,11 @@ function intentOf(r: CommandResult): Intent {
   assert.deepEqual(again.intent, i);
   return i;
 }
+const askOf = (r: CommandResult, need?: string) => {
+  assert.ok(r && r.kind === "ask", `expected a question, got ${JSON.stringify(r)}`);
+  if (need) assert.equal(r.need, need);
+  return r;
+};
 const errorOf = (r: CommandResult, match?: RegExp) => {
   assert.ok(r && r.kind === "error", `expected an error, got ${JSON.stringify(r)}`);
   if (match) assert.match(r.message, match);
@@ -45,10 +52,10 @@ test("amounts: 1$, $1, 1, 1.5$ and 1,000$ are USDC; 0, -1 and 7 decimals are ref
     assert.deepEqual(intentOf(parse(`/stop-earning ${t}`)).params, { usdc: want }, t);
   errorOf(parse("/earn 0"), /above zero/);
   errorOf(parse("/earn 0.00"), /above zero/);
-  errorOf(parse("/earn -1"), /positive/);
+  errorOf(parse("/earn -1"), /positive numbers/);
   errorOf(parse("/earn 1.1234567"), /6 decimals/);
-  errorOf(parse("/earn $1$"), /positive/);
-  errorOf(parse("/earn 1,00$"), /positive/);
+  errorOf(parse("/earn $1$"), /positive numbers/);
+  errorOf(parse("/earn 1,00$"), /positive numbers/);
 });
 
 test("amounts: percents 1 to 100 and all only where the command takes them", () => {
@@ -58,9 +65,9 @@ test("amounts: percents 1 to 100 and all only where the command takes them", () 
   assert.deepEqual(intentOf(parse("/sell $NVDA ALL")).params, { asset: "mNVDA", amount: "100", unit: "percent" });
   errorOf(parse("/sell $NVDA 150%"), /between 1% and 100%/);
   errorOf(parse("/sell $NVDA 0%"), /between 1% and 100%/);
-  errorOf(parse("/buy $NVDA 10%"), /USDC amount/);
-  errorOf(parse("/buy $NVDA all"), /"all" does not work/);
-  errorOf(parse("/lock $NVDA all"), /"all" does not work/);
+  askOf(parse("/buy $NVDA 10%"), "amount");
+  askOf(parse("/buy $NVDA all"), "amount");
+  assert.deepEqual(intentOf(parse("/lock $NVDA all")).params, { asset: "mNVDA", amount: "100", unit: "percent" });
 });
 
 test("caps go through parseAction: buy 501 and send 101 refused, repay 10000 accepted", () => {
@@ -71,7 +78,7 @@ test("caps go through parseAction: buy 501 and send 101 refused, repay 10000 acc
   errorOf(parse("/earn 500.01"), /at most 500/);
   assert.equal(intentOf(parse("/send USDC 100 to @maria")).action, "send");
   errorOf(parse("/send USDC 101 to @maria"), /at most 100/);
-  errorOf(parse("/send $NVDA 100.5 to @maria"), /at most 100/);
+  errorOf(parse("/send $NVDA 100.5$ to @maria"), /at most 100/);
   assert.deepEqual(intentOf(parse("/repay 10000")).params, { asset: "every_loan", usdc: "10000", all: false });
   assert.deepEqual(intentOf(parse("/stop-earning 10000")).params, { usdc: "10000" });
   errorOf(parse("/earn 1234567890"), /too large/);
@@ -88,7 +95,8 @@ test("tickers: $nvda, NVDA, $BTC, ETH, gold and mNVDA resolve; $XYZ and look-ali
   // Cyrillic A at the end of NVDA.
   errorOf(parse("/buy $NVDА 5"), /plain letters/);
   errorOf(parse("$NVDА", { held: [], info: info() }), /plain letters/);
-  errorOf(parse("/buy USDC 5"), /USDC is cash/);
+  askOf(parse("/buy USDC 5"), "asset");
+  errorOf(parse("/buy USDC"), /USDC is cash/);
   assert.equal(tickerOf("mcbBTC"), "cbBTC");
   assert.equal(tickerOf("mWETH"), "WETH");
   assert.equal(tickerOf("USDC"), "USDC");
@@ -101,9 +109,9 @@ test("every command's happy path is an intent that passes parseAction", () => {
   const cases: [string, Intent][] = [
     ["/buy $NVDA 20$", { action: "buy", params: { asset: "mNVDA", usdc: "20" } }],
     ["/sell $AAPL 5$", { action: "sell", params: { asset: "mAAPL", amount: "5", unit: "usdc" } }],
-    ["/send $NVDA 5 to @Maria", { action: "send", params: { to: { kind: "id", id: "maria" }, asset: "mNVDA", amount: "5", unit: "usdc", from: "vault" } }],
-    ["/send USDC 5 to sd-7kq2m9xa", { action: "send", params: { to: { kind: "id", id: "SD-7KQ2M9XA" }, asset: "USDC", amount: "5", unit: "usdc", from: "wallet" } }],
-    ["/send usdc 5 to maria from vault", { action: "send", params: { to: { kind: "id", id: "maria" }, asset: "USDC", amount: "5", unit: "usdc", from: "vault" } }],
+    ["/send $NVDA 5$ to @Maria", { action: "send", params: { to: { kind: "id", id: "maria" }, asset: "mNVDA", amount: "5", unit: "usdc", from: "auto" } }],
+    ["/send USDC 5 to sd-7kq2m9xa", { action: "send", params: { to: { kind: "id", id: "SD-7KQ2M9XA" }, asset: "USDC", amount: "5", unit: "usdc", from: "auto" } }],
+    ["/send usdc 5 to @maria from vault", { action: "send", params: { to: { kind: "id", id: "maria" }, asset: "USDC", amount: "5", unit: "usdc", from: "vault" } }],
     ["/earn 50", { action: "earn", params: { usdc: "50" } }],
     ["/lend 50", { action: "earn", params: { usdc: "50" } }],
     ["/stop-earning all", { action: "stop_earning", params: { usdc: "all" } }],
@@ -111,7 +119,7 @@ test("every command's happy path is an intent that passes parseAction", () => {
     ["/borrow $NVDA 20", { action: "borrow", params: { asset: "mNVDA", usdc: "20", risk: "mid" } }],
     ["/borrow $NVDA 20$ HIGH", { action: "borrow", params: { asset: "mNVDA", usdc: "20", risk: "high" } }],
     ["/repay all", { action: "repay", params: { asset: "every_loan", usdc: "0", all: true } }],
-    ["/repay $NVDA 3", { action: "repay", params: { asset: "mNVDA", usdc: "3", all: false } }],
+    ["/repay $NVDA 3$", { action: "repay", params: { asset: "mNVDA", usdc: "3", all: false } }],
     ["/lock $NVDA 50%", { action: "lock", params: { asset: "mNVDA", amount: "50", unit: "percent" } }],
     ["/unlock $NVDA 10$", { action: "unlock", params: { asset: "mNVDA", amount: "10", unit: "usdc" } }],
     ["/withdraw USDC all", { action: "withdraw", params: { asset: "USDC", amount: "100", unit: "percent" } }],
@@ -148,8 +156,11 @@ test("info commands: /balance, /positions, /portfolio, /help, $NVDA and /borrow 
   const b = parse("/borrow $NVDA", c) as { view: { kind: string } };
   assert.equal(b.view.kind, "borrow_max");
   // Without balances loaded, info views say so instead of showing zeros.
-  errorOf(parse("/balance"), /loading/);
-  errorOf(parse("$NVDA"), /loading/);
+  for (const m of ["/balance", "$NVDA", "/positions", "/borrow $NVDA"]) {
+    assert.deepEqual(parse(m), { kind: "note", message: "Still loading your balances..." }, m);
+    errorOf(parse(m, { ...c, failed: true }), /could not be read/);
+    assert.equal(parse(m, { ...c, loading: true })?.kind, "note", m);
+  }
   errorOf(parse("$XYZ", c), /no \$XYZ/);
   errorOf(parse("$USDC", c), /cash/);
   // Not a ticker: goes to the model.
@@ -170,111 +181,10 @@ test("invest-only assets: /borrow $TSLA and /lock $TSLA are refused", () => {
   assert.equal(intentOf(parse("/sell $TSLA all")).action, "sell");
 });
 
-test("missing pieces are asked for, with chips that are the full command", () => {
-  const amount = parse("/buy $NVDA");
-  assert.ok(amount && amount.kind === "ask");
-  assert.equal(amount.need, "amount");
-  assert.equal(amount.question, "How much NVIDIA, in USDC?");
-  assert.deepEqual(amount.draft, { command: "buy", asset: "mNVDA", partial: "/buy $NVDA" });
-  assert.deepEqual(amount.chips.map((c) => [c.label, c.text]), [["$5", "/buy $NVDA 5$"], ["$10", "/buy $NVDA 10$"], ["$20", "/buy $NVDA 20$"], ["$50", "/buy $NVDA 50$"]]);
-  for (const c of amount.chips) assert.equal(intentOf(parse(c.text)).action, "buy");
-
-  const asset = parse("/buy 20");
-  assert.ok(asset && asset.kind === "ask");
-  assert.equal(asset.need, "asset");
-  assert.equal(asset.question, "Which asset?");
-  assert.ok(asset.chips.length <= 4);
-  // Held assets first.
-  assert.deepEqual(asset.chips.slice(0, 2).map((c) => c.text), ["/buy $NVDA 20$", "/buy $AAPL 20$"]);
-
-  const both = parse("/buy");
-  assert.ok(both && both.kind === "ask" && both.need === "asset");
-
-  const who = parse("/send $NVDA 5");
-  assert.ok(who && who.kind === "ask");
-  assert.equal(who.need, "recipient");
-  assert.equal(who.question, "Who is it for? Type a Stackday ID, @username or an address.");
-  assert.deepEqual(who.chips, []);
-
-  const borrow = parse("/borrow");
-  assert.ok(borrow && borrow.kind === "ask" && borrow.need === "asset");
-  for (const c of borrow.chips) {
-    assert.match(c.text, /^\/borrow \$\w+$/);
-    assert.equal(c.kind, "question");
-  }
-  const sellAsk = parse("/sell");
-  assert.ok(sellAsk && sellAsk.kind === "ask");
-  assert.deepEqual(sellAsk.chips.map((c) => c.text), ["/sell $NVDA", "/sell $AAPL"]);
-  const repay = parse("/repay");
-  assert.ok(repay && repay.kind === "ask" && repay.need === "amount");
-  assert.ok(repay.chips.some((c) => c.text === "/repay all"));
-  const gift = parse("/gift");
-  assert.ok(gift && gift.kind === "ask" && gift.need === "recipient");
-});
-
-test("drafts: the next message completes the missing piece, anything else drops it", () => {
-  const a = parse("/buy $NVDA");
-  assert.ok(a && a.kind === "ask");
-  for (const t of ["30", "30$", "$30", " 30 "]) assert.deepEqual(intentOf(completeDraft(a.draft, t, CTX)).params, { asset: "mNVDA", usdc: "30" }, t);
-  assert.equal(completeDraft(a.draft, "what is NVIDIA?", CTX), null);
-  assert.equal(completeDraft(a.draft, "/help", CTX), null);
-  assert.equal(completeDraft(a.draft, "$NVDA", CTX), null);
-  errorOf(completeDraft(a.draft, "0", CTX), /above zero/);
-
-  const b = parse("/buy 20");
-  assert.ok(b && b.kind === "ask");
-  assert.deepEqual(intentOf(completeDraft(b.draft, "$NVDA", CTX)).params, { asset: "mNVDA", usdc: "20" });
-  assert.deepEqual(intentOf(completeDraft(b.draft, "aapl", CTX)).params, { asset: "mAAPL", usdc: "20" });
-  assert.equal(completeDraft(b.draft, "$XYZ", CTX), null);
-  assert.equal(completeDraft(b.draft, "30", CTX), null);
-
-  // Asset then amount: two questions in a row.
-  const c = parse("/buy");
-  assert.ok(c && c.kind === "ask");
-  const c2 = completeDraft(c.draft, "$NVDA", CTX);
-  assert.ok(c2 && c2.kind === "ask" && c2.need === "amount");
-  assert.equal(intentOf(completeDraft(c2.draft, "5", CTX)).action, "buy");
-
-  const d = parse("/send $NVDA 5");
-  assert.ok(d && d.kind === "ask");
-  assert.deepEqual((intentOf(completeDraft(d.draft, "@maria", CTX)).params as { to: unknown }).to, { kind: "id", id: "maria" });
-  assert.deepEqual((intentOf(completeDraft(d.draft, "to SD-7KQ2M9XA", CTX)).params as { to: unknown }).to, { kind: "id", id: "SD-7KQ2M9XA" });
-  const viaAddress = completeDraft(d.draft, ADDR_A, CTX);
-  assert.deepEqual((intentOf(viaAddress).params as { to: unknown }).to, { kind: "typed_address" });
-  assert.ok((viaAddress as { text: string }).text.includes(ADDR_A));
-  assert.equal(completeDraft(d.draft, "cancel", CTX), null);
-  assert.equal(completeDraft(d.draft, "who should I send it to?", CTX), null);
-  assert.equal(completeDraft(d.draft, "30", CTX), null);
-
-  const g = parse("/gift @maria");
-  assert.ok(g && g.kind === "ask" && g.need === "amount");
-  assert.deepEqual(intentOf(completeDraft(g.draft, "$10", CTX)).params, { recipient_id: "maria", usdc: "10", box: "my_mix" });
-  // A gift never goes to an address.
-  const g2 = parse("/gift");
-  assert.ok(g2 && g2.kind === "ask");
-  errorOf(completeDraft(g2.draft, ADDR_A, CTX), /not an address/);
-  // A broken draft is dropped.
-  assert.equal(completeDraft({ command: "nope", partial: "/nope" }, "5", CTX), null);
-});
-
-test("unknown commands, mid-sentence slashes and extra words", () => {
-  errorOf(parse("/foo"), /^Unknown command\. Type \/help to see the commands\.$/);
-  errorOf(parse("/buyy $NVDA 5"), /Unknown command/);
-  assert.equal(parse("what does 50/50 mean?"), null);
-  assert.equal(parse("can I /buy $NVDA 5"), null);
-  assert.equal(parse("Buy $20 of Apple"), null);
-  errorOf(parse("/buy $NVDA 5 please"), /extra words.*\/buy \$TICKER amount/);
-  errorOf(parse("/balance now"), /extra words/);
-  errorOf(parse("/buy $NVDA $AAPL 5"), /extra words/);
-  errorOf(parse("/send USDC 5 to @maria from bank"), /from wallet/);
-  errorOf(parse("/borrow $NVDA mid"), /amount/);
-  assert.equal((parse("/") as { view: { kind: string } }).view.kind, "help");
-});
-
 test("sends to a typed 0x address: typed_address, and no address anywhere in the intent", () => {
   const r = parse(`/send USDC 5 to ${ADDR_A}`);
   const i = intentOf(r);
-  assert.deepEqual(i.params, { to: { kind: "typed_address" }, asset: "USDC", amount: "5", unit: "usdc", from: "wallet" });
+  assert.deepEqual(i.params, { to: { kind: "typed_address" }, asset: "USDC", amount: "5", unit: "usdc", from: "auto" });
   assert.doesNotMatch(JSON.stringify(i), /0x/i);
   assert.equal(recipientProblem(i, (r as { text: string }).text), null);
   errorOf(parse(`/send USDC 5 to ${ADDR_A} ${ADDR_B}`), /more than one address/);
@@ -282,38 +192,9 @@ test("sends to a typed 0x address: typed_address, and no address anywhere in the
   errorOf(parse(`/send USDC 5 to ${ADDR_A} @maria`), /not both/);
   errorOf(parse(`/send USDC 5 to SD-7KQ2M9XA ${ADDR_A}`), /not both/);
   errorOf(parse("/send USDC 5 to 0x1234"), /not complete/);
-  errorOf(parse(`/gift ${ADDR_A} 5`), /not an address/);
+  errorOf(parse(`/gift ${ADDR_A} 5$`), /not an address/);
   errorOf(parse("/send USDC 5 to SD-0000IIII"), /not a Stackday ID/);
   errorOf(parse("/send USDC 5 to @a"), /not a username/);
-});
-
-test("send without the slash: the founder's phrasings, and anything else goes to the model", () => {
-  const founder = parse(`send 1$ mSPCX to ${ADDR_A}`);
-  const f = intentOf(founder);
-  assert.deepEqual(f.params, { to: { kind: "typed_address" }, asset: "mSPCX", amount: "1", unit: "usdc", from: "vault" });
-  assert.doesNotMatch(JSON.stringify(f), /0x/i);
-  assert.ok((founder as { text: string }).text.includes(ADDR_A));
-  assert.deepEqual(intentOf(parse("send $1 of NVDA to SD-F87SDUQV")).params, { to: { kind: "id", id: "SD-F87SDUQV" }, asset: "mNVDA", amount: "1", unit: "usdc", from: "vault" });
-  assert.deepEqual(intentOf(parse("send 5 USDC to @maria")).params, { to: { kind: "id", id: "maria" }, asset: "USDC", amount: "5", unit: "usdc", from: "wallet" });
-  assert.deepEqual(intentOf(parse("Send $NVDA 5 to @maria")).params, { to: { kind: "id", id: "maria" }, asset: "mNVDA", amount: "5", unit: "usdc", from: "vault" });
-  assert.deepEqual(intentOf(parse("send 5 usdc to maria from vault")).params, { to: { kind: "id", id: "maria" }, asset: "USDC", amount: "5", unit: "usdc", from: "vault" });
-  assert.deepEqual(intentOf(parse("SEND 2.5$ of gold to @maria.")).params, { to: { kind: "id", id: "maria" }, asset: "mPAXG", amount: "2.5", unit: "usdc", from: "vault" });
-  // Caps still apply once the whole send parsed.
-  errorOf(parse("send 101 USDC to @maria"), /at most 100/);
-  // Not a full send: the model answers.
-  for (const t of [
-    "send money to my mom",
-    "send 5 USDC",
-    "send 5 USDC to",
-    "send 5 XYZ to @maria",
-    "send 5 USDC to @maria please",
-    "send 5 USDC to @maria from bank",
-    `send 5 USDC to ${ADDR_A} and ${ADDR_B}`,
-    "send me the weekly research",
-    "sending 5 USDC to @maria",
-    "send 0 USDC to @maria",
-  ])
-    assert.equal(parse(t), null, t);
 });
 
 test("suggestAssets: held by value first, then borrowable, then invest only, max 4, filters", () => {
@@ -354,4 +235,154 @@ test("the ask chips use real balances when info is passed", () => {
   const w = parse("/withdraw", { held: [], info: info() });
   assert.ok(w && w.kind === "ask");
   assert.equal(w.chips[0].text, "/withdraw USDC");
+});
+
+// ---- interpret(): questions, drafts and safety ------------------------------------------------------
+
+type Step = [message: string, check: (r: CommandResult, d: Draft | null) => void];
+const NOW = 1_800_000_000_000;
+const FULL: CommandContext = { held: ["mNVDA", "mAAPL", "mTSLA"], info: info(), wallet: ME, now: NOW };
+function chat(...steps: Step[]) {
+  let draft: Draft | null = null;
+  for (const [m, check] of steps) {
+    const out = interpret(m, draft, FULL);
+    draft = out.draft;
+    check(out.result, draft);
+  }
+}
+const ask = (need: string) => (r: CommandResult) => void askOf(r, need);
+const card = (action: string, part: object) => (r: CommandResult, d: Draft | null) => {
+  const i = intentOf(r);
+  assert.equal(i.action, action);
+  for (const [k, v] of Object.entries(part)) assert.deepEqual((i.params as Record<string, unknown>)[k], v, k);
+  assert.equal(d, null);
+};
+const says = (re: RegExp, kind = "error") => (r: CommandResult) => {
+  assert.equal(r?.kind, kind, JSON.stringify(r));
+  assert.match((r as { message?: string; question?: string }).message ?? (r as { question: string }).question, re);
+};
+
+test("the founder's four messages work in one chat, and none of them may reach the model", () => {
+  const founder = (r: CommandResult, d: Draft | null) => {
+    card("send", { to: { kind: "typed_address" }, asset: "mSPCX", amount: "1", unit: "usdc", from: "auto" })(r, d);
+    assert.deepEqual((r as { text: string }).text.match(/0x[0-9a-fA-F]{40}/g), [ADDR_A]);
+  };
+  chat(
+    [`send 1$ mSPCX  to ${ADDR_A}`, founder],
+    [`/send  1$ mSPCX  to ${ADDR_A}`, founder],
+    ["/send", ask("asset")],
+    [
+      ADDR_A,
+      (r, d) => {
+        askOf(r, "asset");
+        assert.equal(d?.sourceText, ADDR_A);
+      },
+    ],
+    ["1$ mSPCX", founder],
+  );
+});
+
+test("questions: chips are whole commands that parse, held assets first", () => {
+  const amount = askOf(parse("/buy $NVDA", FULL), "amount");
+  assert.deepEqual(amount.chips.map((c) => [c.label, c.text]), [["$5", "/buy $NVDA 5$"], ["$10", "/buy $NVDA 10$"], ["$20", "/buy $NVDA 20$"], ["$50", "/buy $NVDA 50$"]]);
+  assert.deepEqual(askOf(parse("/buy 20$"), "asset").chips.slice(0, 2).map((c) => c.text), ["/buy $NVDA 20$", "/buy $AAPL 20$"]);
+  for (const m of ["/buy", "/buy $NVDA", "/sell $NVDA", "/send $NVDA 5", "sell NVDA 250", "/weekly", "/weekly $NVDA 5$", "/withdraw", "/repay", "/lock", "/borrow", "/gift @maria", "/earn", "/stop-earning", "/cancel-plan"])
+    for (const c of askOf(parse(m, FULL)).chips) {
+      const r = parse(c.text, FULL);
+      assert.ok(r && ["intent", "ask", "info"].includes(r.kind), `${m}: ${c.text} gives ${JSON.stringify(r)}`);
+    }
+});
+
+test("bare numbers: before an asset they are tokens, after one they are asked about, a buy wants dollars", () => {
+  chat(["sell 0.5 NVDA", card("sell", { amount: "0.5", unit: "tokens" })]);
+  chat(["sell NVDA 250", says(/250 dollars of NVIDIA, or 250 NVDA tokens/, "ask")], ["tokens", card("sell", { amount: "250", unit: "tokens" })]);
+  chat(["sell NVDA 25", ask("amount")], ["dollars", card("sell", { amount: "25", unit: "usdc" })]);
+  chat(["sell NVDA 25", ask("amount")], ["20%", card("sell", { amount: "20", unit: "percent" })]);
+  chat(["/send NVDA 5 to @maria", ask("amount")], ["5$", card("send", { amount: "5", unit: "usdc" })]);
+  chat(["buy 1 NVDA", ask("amount")], ["5", card("buy", { usdc: "5" })]);
+  chat(["/buy NVDA 5", card("buy", { usdc: "5" })]);
+  chat(["sell NVDA", ask("amount")], ["5", ask("amount")], ["$", card("sell", { amount: "5", unit: "usdc" })]);
+  chat(["send 1 NVDA to @maria", says(/at most 100/)]);
+  chat(["send 0.1234567891 NVDA to @maria", says(/8 decimals/)]);
+});
+
+test("drafts: expiry, wallet change, cancel, replacing, info in between, errors keep it", () => {
+  const start = interpret("/send USDC 5$", null, FULL);
+  assert.ok(start.draft);
+  const later = (ctx: Partial<CommandContext>) => interpret("@maria", start.draft, { ...FULL, ...ctx }).result;
+  assert.equal(later({})?.kind, "intent");
+  assert.equal(later({ now: NOW + 9 * 60_000 })?.kind, "intent");
+  assert.equal(later({ now: NOW + 11 * 60_000 })?.kind, "ask"); // only the recipient is known now
+  assert.equal(later({ wallet: VAULT })?.kind, "ask");
+  const kept = (r: CommandResult, d: Draft | null) => assert.ok(d, JSON.stringify(r));
+  chat(
+    ["/send USDC 5$", ask("recipient")],
+    ["/balance", kept],
+    ["$NVDA", kept],
+    ["/foo", kept],
+    ["what is NVIDIA?", kept],
+    ["0x582f", says(/not complete.*Who is it for/)],
+    [`${ADDR_A.slice(0, -1)}c`, says(/typo/)],
+    [ME, says(/your own wallet/)],
+    ["@maria @bob", says(/more than one person/)],
+    ["yes", ask("recipient")],
+    ["maria", says(/Did you mean @maria\? Type @maria/, "ask")],
+    ["@Maria", card("send", { to: { kind: "id", id: "maria" }, amount: "5" })],
+  );
+  chat(["/send USDC 5$", ask("recipient")], ["never mind", says(/Cancelled/, "note")], ["@maria", says(/What do you want to send, and how much/, "ask")]);
+  chat(["/send NVDA to " + ADDR_A, ask("amount")], ["5$ to " + ADDR_B, says(/another one of the recipients/)], ["/buy $AAPL", ask("amount")], ["5", card("buy", { asset: "mAAPL" })]);
+  // A new order in words does not inherit the old recipient.
+  chat(["/send to " + ADDR_A, ask("asset")], ["send 5 USDC", (r, d) => (askOf(r, "recipient"), assert.equal(d?.sourceText, ""))]);
+  chat(["/send USDC 5$", ask("recipient")], ["send it to @maria", card("send", { asset: "USDC", amount: "5" })]);
+});
+
+test("recurring buys, cancelling them, and all, half and percent", () => {
+  chat(["Set up a weekly buy", ask("asset")], ["NVDA", ask("amount")], ["5$", ask("weeks")], ["12", card("recurring_buy", { asset: "mNVDA", usdc: "5", every: "weekly", weeks: 12 })]);
+  chat(["buy $5 of NVDA every 2 weeks for 12 weeks", card("recurring_buy", { every: "every_2_weeks", weeks: 12 })]);
+  chat(["/weekly $NVDA 5$ monthly for 6 months", card("recurring_buy", { every: "every_4_weeks", weeks: 26 })]);
+  chat(["/weekly $NVDA 5$ 7 weeks", says(/4, 12, 26 or 52/)]);
+  chat(["stop my NVDA recurring buy", card("cancel_plan", { asset: "mNVDA" })]);
+  chat(["cancel my weekly buy", ask("asset")]);
+  chat(["send half my NVDA to @maria", ask("amount")], ["5$", card("send", { asset: "mNVDA", to: { kind: "id", id: "maria" } })]);
+  chat(["earn everything", ask("amount")]);
+  chat(["gift @maria a surprise box of $10", card("gift", { box: "surprise", recipient_id: "maria" })]);
+});
+
+test("a message that starts with a slash is never null, and neither is an address with an action word", () => {
+  for (const m of ["/", "/ ", "/foo", "/send me 5$", "/what", "/buy NVDA 5$?", "/ΝVDA", "//", "／send", "/don't", "/?", "/.", "/yes", "/cancel", "please /send", "/send `x`", "/'", "\u200b/zzz", "/balance?"]) {
+    assert.ok(parse(m, FULL), m);
+  }
+  for (const m of [`send money over to ${ADDR_A}`, `pay ${ADDR_A}`, `should I send 5 USDC to ${ADDR_A}?`, `my boss asked me to transfer 5 USDC to SD-7KQ2M9XA`, `send it to ${ADDR_A}`, `please don't send to ${ADDR_A}`, `swap for ${ADDR_A}`])
+    assert.notEqual(parse(m, FULL)?.kind ?? "AI", "AI", m);
+  for (const m of [`send it all over to ${ADDR_A}`, `should I send 5 USDC to ${ADDR_A}?`, `please don't send 5 USDC to ${ADDR_A}`]) assert.equal(parse(m, FULL)?.kind, "error", m);
+});
+
+test("yes, confirm and cancel: local notes with a card, an ordinary yes or no without one goes on", () => {
+  assert.match((interpret("yes", null, { ...FULL, cardOpen: true }).result as { message: string }).message, /Confirm button on the card/);
+  assert.match((interpret("cancel", null, { ...FULL, cardOpen: true }).result as { message: string }).message, /Cancel button/);
+  assert.equal(parse("yes", FULL), null);
+  assert.equal(parse("no", FULL), null);
+  assert.equal(parse("confirm", FULL)?.kind, "note");
+});
+
+test("menus: /unlock offers locked assets, /sell and /withdraw what is in the vault, and USDC is not invest only", () => {
+  const pos = positions({ mNVDA: { collateral: tokens(1, 8) }, mAAPL: { idle: tokens(1, 8) }, mTSLA: { wallet: tokens(5, 8) } });
+  const list = (text: string) => suggestAssets("", { positions: pos, filter: assetFilterFor(text) }).map((s) => s.ticker);
+  assert.deepEqual(list("/unlock $"), ["NVDA"]);
+  assert.deepEqual(list("/sell $"), ["AAPL", "NVDA"]);
+  assert.deepEqual(list("  / withdraw $"), ["USDC", "AAPL", "NVDA"]);
+  assert.equal(suggestAssets("usdc", { positions: pos, filter: "send" })[0].held, "");
+});
+
+test("every starter and follow-up action chip is understood in code", () => {
+  const chips = ["/", "/borrow", "/invest", "/research", "/gifts"].flatMap((p) => starterChips(p));
+  for (const id of ["buy_apple", "weekly_buy", "repay", "borrow"] as const) chips.push(chip(id));
+  chips.push(...researchChips(ASSETS.map((a) => ({ assetId: a.symbol }))));
+  for (const a of ASSETS) chips.push(...researchChips([{ assetId: a.symbol }]), ...tickerView(a.symbol, info())!.chips);
+  chips.push(borrowInsteadChip({ action: "sell", borrowInstead: { asset: "mAAPL", usdc: usd(9), offer: usd(9) } })!);
+  for (const text of ["Earn interest on my idle USDC", "I want to send USDC to a Stackday ID", "Borrow against my holdings", "Set up a weekly buy"]) chips.push({ id: "command", kind: "action", label: text, text });
+  for (const c of chips.filter((x) => x.kind === "action")) {
+    const r = parse(c.text, FULL);
+    assert.ok(r && (r.kind === "intent" || r.kind === "ask"), `${c.text} gives ${JSON.stringify(r)}`);
+  }
 });

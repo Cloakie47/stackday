@@ -74,7 +74,7 @@ test("borrow instead: only on a sell with a borrow amount above zero, worded as 
   assert.equal(c.id, "borrow_instead");
   assert.equal(c.kind, "action");
   assert.match(c.label, /^Or borrow \d+\.\d{2} USDC instead$/);
-  assert.match(c.text, /^Borrow \d+\.\d{2} USDC against my Apple at mid risk instead of selling$/);
+  assert.match(c.text, /^\/borrow \$AAPL \d+\.\d{2}\$ mid$/);
   assert.doesNotMatch(`${c.label} ${c.text}`, /should|recommend|better/i);
   const amountOf = (chip: Chip) => chip.label.match(/(\d+\.\d{2})/)![1];
   // Round trip: the borrow card the chip asks for (Mid risk, as its text says) is not refused for the amount.

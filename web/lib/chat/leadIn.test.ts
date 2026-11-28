@@ -88,3 +88,10 @@ test("lead-in: lock and unlock cards get their own sentence, with no amount from
   assert.match(unlock, /unlock Apple in your vault/);
   for (const s of [lock, unlock]) assert.doesNotMatch(s, /50/);
 });
+
+test("lead-in: a refusal is never announced as a card", () => {
+  for (const intent of INTENTS) {
+    assert.doesNotMatch(leadIn(intent, { ok: false }), /here is a card/i);
+    assert.match(leadIn(intent, { ok: true }), /^Here is a card/);
+  }
+});
