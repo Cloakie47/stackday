@@ -13,7 +13,7 @@ import { addressesIn } from "./recipient.ts";
  * extra word is an error that shows the usage), and every action it describes becomes an intent that
  * goes through the same parseAction() as a model's tool call, so caps, the asset allowlist and
  * normalization are identical. The intent then becomes a card the person checks and signs, as usual.
- * A missing asset, amount or recipient is asked for (a Draft the next message can complete).
+ * A missing asset, amount or recipient is asked for (a LegacyDraft the next message can complete).
  *
  * A message that is exactly a ticker ("$NVDA") shows that asset. A message starting with the word
  * "send" that fully matches the send grammar is a send command too; anything else goes to the model.
@@ -23,8 +23,8 @@ import { addressesIn } from "./recipient.ts";
  */
 
 export type { PositionLike };
-export type Need = "amount" | "asset" | "recipient";
-export type Draft = { command: string; asset?: string /* app symbol e.g. mNVDA */; partial: string /* the typed command so far */ };
+export type Need = "amount" | "asset" | "recipient" | "weeks";
+type LegacyDraft = { command: string; asset?: string /* app symbol e.g. mNVDA */; partial: string /* the typed command so far */ };
 export type CommandMeta = { name: string; aliases: string[]; usage: string; description: string; example: string };
 export type AssetSuggestion = { symbol: string /* mNVDA */; ticker: string /* NVDA */; name: string; held: string | null /* "0.12 held" */; borrowable: boolean; icon: string };
 export type InfoView =
@@ -39,17 +39,32 @@ export type InfoView =
   | { kind: "ticker"; ticker: string; symbol: string; name: string; price: string | null; wallet: string; vault: string; locked: string; value: string; borrowable: boolean; chips: Chip[] }
   | { kind: "borrow_max"; ticker: string; symbol: string; name: string; levels: { risk: "low" | "mid" | "high"; max: string; chip: Chip | null; note?: string }[]; reason?: string }
   | { kind: "help"; commands: CommandMeta[] };
-export type CommandResult =
+type LegacyResult =
   /**
    * `text` is the whole command (as typed, or completed from a draft). Use it as the person's own
    * typed text for the card (usePlan userText): a typed_address send reads its address from it.
    */
   | { kind: "intent"; intent: Intent; text?: string }
   | { kind: "info"; view: InfoView }
-  | { kind: "ask"; draft: Draft; need: Need; question: string; chips: Chip[] }
+  | { kind: "ask"; draft: LegacyDraft; need: Need; question: string; chips: Chip[] }
   | { kind: "error"; message: string }
   | null; // not a command: send to the model as usual
-export type CommandContext = { held: string[] /* app symbols the person holds */; info?: InfoContext };
+export type CommandContext = { held: string[] /* app symbols the person holds */; info?: InfoContext; loading?: boolean; failed?: boolean /* chain read failed */; cardOpen?: boolean; wallet?: string; now?: number };
+/** An open question: the next message may answer it. `pieces` is opaque; `sourceText` held the recipient address. */
+export type Draft = { command: string; pieces: object; sourceText: string; wallet?: string; at: number; misses: number };
+export type CommandResult =
+  | { kind: "intent"; intent: Intent; text: string /* pass to usePlan as userText */ }
+  | { kind: "info"; view: InfoView }
+  | { kind: "ask"; need: Need; question: string; chips: Chip[] }
+  | { kind: "note"; message: string; chips?: Chip[] }
+  | { kind: "error"; message: string; chips?: Chip[] }
+  | null;
+/** STUB: replaced by the real interpreter in the next commits. */
+export function interpret(text: string, draft: Draft | null, ctx: CommandContext): { result: CommandResult; draft: Draft | null } {
+  void text, void ctx;
+  return { result: null, draft };
+}
+export const orderLike = (text: string): boolean => !/[?"`]/.test(text);
 
 // ---- Grammar --------------------------------------------------------------------------------------
 
@@ -317,8 +332,8 @@ const FILTER: Partial<Record<Cmd, "all" | "borrowable" | "held" | "send">> = {
 /** Kind of a chip for these pieces: /borrow without an amount only shows information. */
 const chipKind = (p: Pieces): Chip["kind"] => (p.cmd === "borrow" && !p.amount ? "question" : "action");
 
-function ask(p: Pieces, need: Need, ctx: CommandContext): CommandResult {
-  const draft: Draft = { command: p.cmd, ...(p.asset ? { asset: p.asset } : {}), partial: render(p) };
+function ask(p: Pieces, need: Need, ctx: CommandContext): LegacyResult {
+  const draft: LegacyDraft = { command: p.cmd, ...(p.asset ? { asset: p.asset } : {}), partial: render(p) };
   if (need === "recipient") {
     const question = p.cmd === "gift" ? "Who is it for? Type a Stackday ID or @username." : "Who is it for? Type a Stackday ID, @username or an address.";
     return { kind: "ask", draft, need, question, chips: [] };
@@ -340,12 +355,12 @@ function ask(p: Pieces, need: Need, ctx: CommandContext): CommandResult {
   return { kind: "ask", draft, need, question, chips };
 }
 
-const needInfo = (): CommandResult => ({ kind: "error", message: "Your balances are still loading. Try again in a moment." });
+const needInfo = (): LegacyResult => ({ kind: "error", message: "Your balances are still loading. Try again in a moment." });
 
 const CAPPED: ReadonlySet<Cmd> = new Set(["buy", "borrow", "gift", "earn"]);
 
 /** Pieces to an intent, through parseAction (the same checks as the model's tool calls). */
-function toIntent(p: Pieces): CommandResult {
+function toIntent(p: Pieces): LegacyResult {
   const a = p.asset && p.asset !== "USDC" ? assetBySymbol(p.asset) : undefined;
   if (a && !a.borrowable && (p.cmd === "borrow" || p.cmd === "lock" || p.cmd === "unlock" || p.cmd === "repay")) {
     const what = p.cmd === "borrow" ? "borrow against it" : p.cmd === "lock" ? "lock it as collateral" : p.cmd === "unlock" ? "unlock it" : "repay a loan on it";
@@ -398,7 +413,7 @@ function toIntent(p: Pieces): CommandResult {
 }
 
 /** Pieces that parsed: ask for what is missing, show info, or build the intent. */
-function finish(p: Pieces, missing: Need[], ctx: CommandContext): CommandResult {
+function finish(p: Pieces, missing: Need[], ctx: CommandContext): LegacyResult {
   if (missing.length) return ask(p, missing[0], ctx);
   if (p.cmd === "help") return { kind: "info", view: helpView(COMMANDS) };
   if (p.cmd === "balance") return ctx.info ? { kind: "info", view: balanceView(ctx.info) } : needInfo();
@@ -421,7 +436,7 @@ function addressProblem(text: string): string | null {
   return null;
 }
 
-function run(text: string, ctx: CommandContext): CommandResult {
+function run(text: string, ctx: CommandContext): LegacyResult {
   const tokens = text.trim().split(/\s+/);
   const head = tokens.shift()!;
   if (head === "/") return { kind: "info", view: helpView(COMMANDS) };
@@ -481,7 +496,7 @@ function naturalSend(text: string): string | null {
  * The one entry point for a typed message. Null when it is not a command (send it to the model).
  * Pass `ctx.info` (infoContext) so /balance, /positions, /borrow $X and $X can be shown.
  */
-export function parseCommand(text: string, ctx: CommandContext): CommandResult {
+export function parseCommand(text: string, ctx: CommandContext): LegacyResult {
   const s = text.trim();
   if (s.startsWith("/")) return run(s, ctx);
   if (/^send\s/i.test(s)) {
@@ -509,7 +524,7 @@ export function parseCommand(text: string, ctx: CommandContext): CommandResult {
  * amount like 30, 30$ or $30; an asset like $NVDA; the recipient). Null otherwise: the draft is then
  * dropped, and the message goes through parseCommand as usual.
  */
-export function completeDraft(draft: Draft, text: string, ctx: CommandContext): CommandResult {
+export function completeDraft(draft: LegacyDraft, text: string, ctx: CommandContext): LegacyResult {
   const s = text.trim();
   if (!s || s.startsWith("/") || /\s/.test(s.replace(/^to\s+/i, ""))) return null;
   const cmd = CMDS.find((c) => c === draft.command);
