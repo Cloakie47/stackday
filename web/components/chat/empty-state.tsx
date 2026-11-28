@@ -30,7 +30,7 @@ const TILES: Tile[] = [
     blurb: "Buy once or on a schedule",
     icon: svg(<path d="M3 17l6-6 4 4 8-8M15 7h6v6" />),
     chips: [
-      { label: "Buy $20 of Apple", text: "Buy $20 of Apple", kind: "action" },
+      { label: "Buy $20 of Apple", text: "/buy $AAPL 20$", kind: "action" },
       { label: "Set up a weekly buy", text: "Set up a weekly buy", kind: "action" },
     ],
     command: { label: "/buy $AAPL 20$", text: "/buy $AAPL 20$" },
@@ -47,7 +47,7 @@ const TILES: Tile[] = [
     ),
     chips: [
       { label: "How is my loan?", text: "How is my loan?", kind: "question" },
-      { label: "Borrow against my holdings", text: "Borrow against my holdings", kind: "action" },
+      { label: "Borrow against my holdings", text: "/borrow", kind: "action" },
     ],
     command: { label: "/borrow $NVDA", text: "/borrow $NVDA" },
   },
@@ -62,7 +62,7 @@ const TILES: Tile[] = [
       </>,
     ),
     chips: [
-      { label: "Earn on my idle USDC", text: "Earn interest on my idle USDC", kind: "action" },
+      { label: "Earn on my idle USDC", text: "/earn", kind: "action" },
       { label: "How does earning work?", text: "How does earning interest work?", kind: "question" },
     ],
     command: { label: "/lend 10$", text: "/lend 10$" },
@@ -73,7 +73,7 @@ const TILES: Tile[] = [
     blurb: "By Stackday ID, address or gift box",
     icon: svg(<path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />),
     chips: [
-      { label: "Send to a Stackday ID", text: "I want to send USDC to a Stackday ID", kind: "action" },
+      { label: "Send to a Stackday ID", text: "/send USDC", kind: "action" },
       { label: "How do gift boxes work?", text: "How do gift boxes work?", kind: "question" },
     ],
     command: { label: "/send USDC 5$ to SD-…", text: "/send USDC 5$ to SD-", insert: true },

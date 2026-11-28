@@ -187,12 +187,30 @@ export function usePortfolio(user: Address | undefined) {
     })
     .filter((s): s is Schedule => !!s);
 
+  // A balance that could not be read arrives as a failed entry and shows as zero above, so say so. Only
+  // the reads every balance depends on: a frozen price feed or an invest-only asset is not a failure.
+  const bad = (data: readonly { status?: string }[] | undefined, i: number) => data?.[i]?.status === "failure";
+  const failed =
+    !!user &&
+    (base.isError ||
+      detail.isError ||
+      bad(base.data, 0) ||
+      bad(base.data, 6) ||
+      (hasVault && (bad(detail.data, vo + 1) || bad(detail.data, vo + 2))) ||
+      ASSETS.some((a, n) => {
+        const o = n * PER;
+        if (bad(detail.data, o + 4)) return true;
+        return hasVault && (bad(detail.data, o + 3) || (a.borrowable && (bad(detail.data, o + 5) || bad(detail.data, o + 6))));
+      }));
+
   const plan = r<readonly [readonly Address[], readonly number[]]>(base.data, 3);
   const emergencyRule = r<readonly [Address, number, bigint]>(base.data, 4);
 
   return {
     user,
     loading: base.isLoading || detail.isLoading,
+    /** Some balances could not be read from the chain: the zeros in here may not be true. */
+    failed,
     vault: hasVault ? vault! : undefined,
     predictedVault,
     positions,

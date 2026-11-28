@@ -62,6 +62,9 @@ export function BalanceCard({ view }: { view: Extract<InfoView, { kind: "balance
 }
 
 export function PositionsCard({ view }: { view: Extract<InfoView, { kind: "positions" }> }) {
+  // SHIM: package A adds `wallet` to a holding. Then use view.holdings directly. The column shows only if it is there.
+  const holdings: (Extract<InfoView, { kind: "positions" }>["holdings"][number] & { wallet?: string })[] = view.holdings;
+  const showWallet = holdings.some((h) => h.wallet !== undefined);
   return (
     <Shell title="Your positions" badge={<Testnet />}>
       {view.holdings.length === 0 ? (
@@ -74,8 +77,13 @@ export function PositionsCard({ view }: { view: Extract<InfoView, { kind: "posit
               <th scope="col" className="py-1 text-left font-medium">
                 Asset
               </th>
+              {showWallet && (
+                <th scope="col" className="py-1 text-right font-medium">
+                  Wallet
+                </th>
+              )}
               <th scope="col" className="py-1 text-right font-medium">
-                Free
+                {showWallet ? "Vault" : "Free"}
               </th>
               <th scope="col" className="py-1 text-right font-medium">
                 Locked
@@ -86,12 +94,13 @@ export function PositionsCard({ view }: { view: Extract<InfoView, { kind: "posit
             </tr>
           </thead>
           <tbody>
-            {view.holdings.map((h) => (
+            {holdings.map((h) => (
               <tr key={h.ticker} className="border-t border-line-soft">
                 <th scope="row" className="py-1.5 text-left font-normal">
                   <span className="font-mono font-semibold text-ink">${h.ticker}</span>
                   <span className="block truncate text-[11px] text-muted">{h.name}</span>
                 </th>
+                {showWallet && <td className="py-1.5 text-right tabular-nums text-ink">{h.wallet ?? ""}</td>}
                 <td className="py-1.5 text-right tabular-nums text-ink">{h.free}</td>
                 <td className="py-1.5 text-right tabular-nums text-ink">{h.locked}</td>
                 <td className="py-1.5 text-right tabular-nums text-ink">{h.value}</td>

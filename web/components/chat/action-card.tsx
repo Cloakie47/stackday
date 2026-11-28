@@ -186,6 +186,12 @@ export function ActionCard({
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [finished, setFinished] = useState(false);
   const [typed, setTyped] = useState("");
+  // Set before any await: a second click on Confirm does nothing, whatever has rendered by then.
+  const confirming = useRef(false);
+  const [starting, setStarting] = useState(false);
+  // The last try failed after something may already have reached the chain: Confirm would repeat it.
+  const [unsure, setUnsure] = useState(false);
+  const busy = tx.state.busy || starting;
   const suffixId = useId();
   const steps = result.ok ? result.calls.length : 0;
   const oneSignature = useOneSignature(steps);
@@ -201,8 +207,8 @@ export function ActionCard({
   const giftName = giftId && people.data ? recipientName(giftId, people.data.people) : null;
 
   useEffect(() => {
-    onBusyChange?.(tx.state.busy);
-  }, [tx.state.busy, onBusyChange]);
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
   // If the card goes away mid-flow (the dock swaps it for its receipt), the panel is not left "busy".
   const busyChange = useRef(onBusyChange);
   useEffect(() => {
@@ -255,9 +261,18 @@ export function ActionCard({
     plan.calls.length === 0 ? null : !multi || oneSignature ? "1 signature" : oneSignature === null ? "Checking your wallet..." : `${plan.calls.length} steps`;
 
   async function confirm() {
+    if (confirming.current || finished || unsure) return;
     if (Math.floor(Date.now() / 1000) >= plan.expiresAt || !confirmAllowed(check) || !suffixOk) return;
+    confirming.current = true;
+    onBusyChange?.(true);
+    setStarting(true);
     const ok = await tx.run(plan.calls, plan.doneMessage);
-    if (!ok) return;
+    setStarting(false);
+    if (!ok) {
+      setUnsure(tx.maybeSent());
+      confirming.current = false;
+      return;
+    }
     setFinished(true);
     if (plan.registerKeeper) {
       // Let the trigger bot know, so future buys run on time (as the Invest page does). Optional.
@@ -377,7 +392,12 @@ export function ActionCard({
         ) : (
           <>
             {expired && <p className="mt-3 text-xs text-warn">This card expired, so its numbers may be out of date.</p>}
-            {check && !expired && !tx.state.busy && <PrecheckNote check={check} onRefresh={onRefresh} />}
+            {unsure && !busy && (
+              <p className="mt-3 text-xs leading-relaxed text-warn" role="alert">
+                Part of this may already have gone through. Check your wallet&apos;s activity, then refresh the numbers before you try again.
+              </p>
+            )}
+            {check && !expired && !busy && !unsure && <PrecheckNote check={check} onRefresh={onRefresh} />}
             {plan.calls.length > 0 && <p className="mt-2 text-[11.5px] text-muted">Once confirmed on chain, it cannot be undone.</p>}
           </>
         )}
@@ -389,18 +409,18 @@ export function ActionCard({
         <div className="sticky bottom-0 z-[1] flex items-center justify-between gap-2 rounded-b-2xl border-t border-line-soft bg-popover px-3.5 py-2.5">
           {/* The countdown is not announced every second; only the change to expired is (below). */}
           <span className="min-w-0 text-xs tabular-nums text-muted" aria-hidden>
-            {expired ? "Expired" : `Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`}
+            {busy ? "" : expired ? "Expired" : `Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`}
           </span>
           <div className="flex shrink-0 gap-2">
-            <Button size="sm" variant="ghost" disabled={tx.state.busy} onClick={() => onClose(expired ? "expired" : "cancelled")}>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => onClose(expired ? "expired" : "cancelled")}>
               {expired ? "Close" : "Cancel"}
             </Button>
-            {expired && onRefresh ? (
+            {(expired || unsure) && !busy && onRefresh ? (
               <Button size="sm" onClick={onRefresh}>
                 Refresh numbers
               </Button>
             ) : (
-              <Button size="sm" disabled={expired || tx.state.busy || plan.calls.length === 0 || !confirmAllowed(check) || !suffixOk} onClick={confirm}>
+              <Button size="sm" disabled={expired || busy || unsure || plan.calls.length === 0 || !confirmAllowed(check) || !suffixOk} onClick={confirm}>
                 Confirm in wallet
               </Button>
             )}

@@ -1,95 +1,72 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useViewer } from "@/components/providers";
-import { cx } from "@/components/ui";
-import type { ChatTurn, ResearchNote } from "@/lib/chat/agent";
+import { Button, cx } from "@/components/ui";
 import { parseIntent, type Intent } from "@/lib/chat/intent";
 import { borrowInsteadChip, errorStep, followUpChips, type Chip } from "@/lib/chat/chips";
+import { heldSymbols, infoContext } from "@/lib/chat/info";
 import { leadIn } from "@/lib/chat/leadIn";
 import { usePlan } from "@/lib/chat/usePlan";
 import { useSession } from "@/lib/useAccount";
 import { usePortfolio } from "@/lib/usePortfolio";
 import { ActionCard, ActionCardSkeleton } from "./action-card";
+import { askServer } from "./ask";
 import { ChipRow, type StarterChip } from "./chips";
-import { completeDraft, parseCommand, type CommandResult, type Draft, type InfoView } from "@/lib/chat/commands";
-import { heldSymbols, infoContext } from "@/lib/chat/info";
 import { Composer } from "./composer";
-import { InfoCard } from "./info-cards";
+import { cardNote, clearChat, leftAs, loadHistory, msg, receiptsOf, refuseCard, saveHistory, settleCard, visible, withReceipt, type Msg } from "./dock-state";
 import { EmptyState, type EmptyMode } from "./empty-state";
-import { ActivityList, ReceiptCard, type ChatReceipt } from "./receipt-card";
+import { InfoCard } from "./info-cards";
+import { ActivityList, ReceiptCard } from "./receipt-card";
+import { interpret, type Draft } from "./shim-commands"; // SHIM: "@/lib/chat/commands"
+import { forModel } from "./shim-history"; // SHIM: "@/lib/chat/history"
 
 /**
  * The chat assistant dock on every app page: a floating button that opens a panel (a bottom sheet on
- * phones). History stays on this device only (localStorage, per wallet). The assistant answers and
- * prepares one card at a time; nothing is signed or sent without the person confirming in their wallet.
+ * phones). History stays on this device only (localStorage, per wallet; dock-state.ts). Every message is
+ * first read in code (interpret): commands, answers to a question, look-ups. Only what is none of these
+ * goes to the assistant, which answers or prepares one card at a time. Nothing is signed or sent without
+ * the person confirming in their wallet.
  */
 
 /**
- * A chat message. A `receipt` is a finished action kept on this device only, never sent to the model.
- * A `local` message is a command answered in code (an info card, a question, an error) and the command
- * that asked for it: never sent to the model, and not kept after the panel closes (its numbers go stale).
+ * The card on screen. `msgId` is the message it sits under (the sentence written for it, right after the
+ * person's own message). `userText` is what the person typed for it, for the engine.
  */
-type Msg = ChatTurn & {
-  research?: ResearchNote[];
-  receipt?: ChatReceipt;
-  local?: boolean;
-  info?: InfoView;
-  /** Chips under a local question or error (a draft's answers, or /help). */
-  chips?: StarterChip[];
-  /** A command error, drawn in the neutral refusal style. */
-  failed?: boolean;
-};
-/**
- * The card on screen. `anchor` is the index of the message it sits under (the sentence written for it,
- * right after the person's own message). `userText` is what the person typed for it, for the engine.
- */
-type Pending = { intent: Intent; id: number; anchor: number; userText: string };
-/** A card that left the conversation without a receipt, kept as one quiet line in its place. */
-type ClosedCard = { anchor: number; note: string };
-type ChatError = { text: string; refusal?: boolean };
+type Pending = { intent: Intent; id: number; msgId: number; userText: string };
+/** What went wrong, and the one thing that helps: try again, refresh the page, or nothing. */
+type ChatError = { text: string; refusal?: boolean; retry?: string; refresh?: boolean };
+/** The question the person is answering, for one wallet. It survives closing the panel. */
+type DraftBox = { wallet?: string; draft: Draft | null };
+/** Text put back in the box, kept over a page refresh. */
+const INPUT_KEY = "stackday-chat-input";
 
 /** What Tab can land on inside the panel. */
 const FOCUSABLE = 'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
-const storeKey = (address: string) => `stackday-chat:${address.toLowerCase()}`;
-const MAX_KEPT = 40;
-const MAX_RECEIPTS = 100;
-
-/** The last messages, plus every older receipt (up to 100), so the Activity list outlives the chat. */
-function trimmed(msgs: Msg[]): Msg[] {
-  const recent = msgs.slice(-MAX_KEPT);
-  const older = msgs.slice(0, -MAX_KEPT).filter((m) => m.receipt);
-  return [...older.slice(-MAX_RECEIPTS), ...recent];
-}
-
-function loadHistory(address: string): Msg[] {
-  try {
-    const raw = localStorage.getItem(storeKey(address));
-    const parsed = raw ? (JSON.parse(raw) as Msg[]) : [];
-    return Array.isArray(parsed) ? trimmed(parsed.filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.text === "string")) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveHistory(address: string, msgs: Msg[]) {
-  try {
-    localStorage.setItem(storeKey(address), JSON.stringify(trimmed(msgs.filter((m) => !m.local))));
-  } catch {
-    // private window or storage blocked: the chat still works, it just is not kept
-  }
-}
-
 /** The /help chip under a command error. */
 const HELP_CHIP: StarterChip = { label: "/help", text: "/help", kind: "question" };
+const LOADING = "Still loading your balances...";
+const UNREAD = "Could not read your balances.";
 
+/** The text saved before a page refresh, once. */
+function savedInput(): string {
+  try {
+    const t = sessionStorage.getItem(INPUT_KEY) ?? "";
+    sessionStorage.removeItem(INPUT_KEY);
+    return t;
+  } catch {
+    return "";
+  }
+}
 
 export function ChatDock() {
   const [open, setOpen] = useState(false);
   const launcher = useRef<HTMLButtonElement>(null);
   // Focus goes back to the "Ask" button when the panel closes (it remounts on close).
   const refocus = useRef(false);
+  const draftRef = useRef<DraftBox>({ draft: null });
   useEffect(() => {
     if (open || !refocus.current) return;
     refocus.current = false;
@@ -98,6 +75,7 @@ export function ChatDock() {
   if (open)
     return (
       <ChatPanel
+        draftRef={draftRef}
         onClose={() => {
           refocus.current = true;
           setOpen(false);
@@ -159,31 +137,40 @@ function TypingDots() {
  * The open panel. It mounts only when opened, so its chain reads never start while a page is still
  * hydrating, and closing it drops any pending card (a card never outlives the panel it was shown in).
  */
-function ChatPanel({ onClose }: { onClose: () => void }) {
+function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefObject<DraftBox> }) {
   const viewer = useViewer();
   const me = viewer.canAct ? viewer.address : undefined;
   const session = useSession();
   const p = usePortfolio(me);
+  const queryClient = useQueryClient();
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [loadedFor, setLoadedFor] = useState<string>();
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(savedInput);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<ChatError>();
   const [pending, setPending] = useState<Pending | null>(null);
-  const [closed, setClosed] = useState<ClosedCard[]>([]);
+  // A message that arrived before the balances did: kept here, answered as soon as they are in.
+  const [held, setHeld] = useState<string | null>(null);
   // While a card's wallet steps run, the panel stays open and no new card can replace it.
   const [signing, setSigning] = useState(false);
-  const [view, setView] = useState<"chat" | "activity">("chat");
-  // The receipt takes the card's place: no separate "Done" message, the receipt card says it.
-  const addReceipt = useCallback((r: ChatReceipt) => {
-    setMsgs((m) => [...m, { role: "assistant", text: r.headline ?? r.title, receipt: r }]);
+  const signingNow = useRef(false);
+  const onBusyChange = useCallback((busy: boolean) => {
+    signingNow.current = busy;
+    setSigning(busy);
   }, []);
+  const closePanel = useRef<() => void>(() => {});
+  const [view, setView] = useState<"chat" | "activity">("chat");
   // A wallet signature in progress (card steps or the sign-in message) keeps the panel open.
   const walletBusy = signing || session.busy;
   const close = useCallback(() => {
-    if (!walletBusy) onClose();
-  }, [walletBusy, onClose]);
-  const { result: plan, check } = usePlan(pending?.intent ?? null, pending?.id ?? 0, p, me, pending?.userText);
+    if (walletBusy || signingNow.current) return;
+    closePanel.current();
+  }, [walletBusy]);
+  // A card is never built from balances that could not be read. Once built it stays as it is.
+  const [builtId, setBuiltId] = useState(0);
+  const unread = !!pending && p.failed && builtId !== pending.id;
+  const { result: plan, check } = usePlan(pending && !unread ? pending.intent : null, pending?.id ?? 0, p, me, pending?.userText);
+  if (pending && plan && builtId !== pending.id) setBuiltId(pending.id);
   // Follow-up chips for the last answer (from code, see lib/chat/chips.ts), and the card that finished.
   const [chips, setChips] = useState<Chip[]>([]);
   const [doneCard, setDoneCard] = useState<number | null>(null);
@@ -192,17 +179,22 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const nextId = useRef(1);
   const failures = useRef(0);
-  // A command that asked one question ("Which asset?"): the next message answers it.
-  const draft = useRef<Draft | null>(null);
+  // One message at a time, known at once (state is a render late for a second Enter in the same moment).
+  const asking = useRef(false);
+  // Goes up when the conversation changes under a request (Clear, another wallet): its answer is dropped.
+  const turn = useRef(0);
 
   // History belongs to one wallet on this device.
   if (me && loadedFor !== me) {
     setLoadedFor(me);
     setMsgs(loadHistory(me));
     setPending(null);
-    setClosed([]);
+    setHeld(null);
+    setSending(false);
+    setError(undefined);
     setChips([]);
   }
+  const shown = visible(msgs);
 
   // On a sell card: "Or borrow X USDC instead", from the card's own numbers. An option, not advice.
   const borrowChip = pending && plan?.ok && doneCard !== pending.id && !signing ? borrowInsteadChip(plan) : null;
@@ -211,11 +203,23 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
     if (me && loadedFor === me) saveHistory(me, msgs);
   }, [me, loadedFor, msgs]);
 
+  // The wallet changed: its open question and any answer on its way belong to the other one.
+  const live = useRef<{ me?: string; mounted: boolean }>({ mounted: false });
+  useEffect(() => {
+    live.current = { me, mounted: true };
+    if (me && draftRef.current.wallet !== me) draftRef.current = { wallet: me, draft: null };
+    turn.current += 1;
+    asking.current = false;
+    return () => {
+      live.current = { me: undefined, mounted: false };
+    };
+  }, [me, draftRef]);
+
   // Follow the newest message; the empty state stays at its top so the greeting is seen first.
   useEffect(() => {
-    if (msgs.length === 0 && !sending) return;
+    if (visible(msgs).length === 0 && !sending && !held) return;
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
-  }, [msgs, plan, check, sending]);
+  }, [msgs, plan, check, sending, held, error]);
 
   // Initial focus once, when the panel opens: the message box if there is one, else the panel itself.
   useEffect(() => {
@@ -295,104 +299,181 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
     el.style.transform = "";
   }
 
-  /** The card on screen leaves the conversation without a receipt: one quiet line stays in its place. */
-  const pendingRef = useRef(pending);
+  const now = useRef({ pending, plan });
   useEffect(() => {
-    pendingRef.current = pending;
+    now.current = { pending, plan };
   });
-  const fold = useCallback((cur: Pending | null, note: string) => {
-    if (cur) setClosed((c) => [...c.filter((x) => x.anchor !== cur.anchor), { anchor: cur.anchor, note }]);
+  /** What the card on screen becomes when it leaves without a receipt: one quiet line stays in its place. */
+  const settled = useCallback((list: Msg[], note?: string): Msg[] => {
+    const { pending: card, plan: built } = now.current;
+    if (!card) return list;
+    return settleCard(list, card.msgId, leftAs(built?.ok ? built.expiresAt : undefined, Date.now()), note);
   }, []);
-  const retire = useCallback(
-    (note: string) => {
-      fold(pendingRef.current, note);
-      setPending(null);
-    },
-    [fold],
-  );
+  useEffect(() => {
+    closePanel.current = () => {
+      // Saved here: the panel is gone before its own save runs.
+      if (me && loadedFor === me) saveHistory(me, settled(msgs));
+      onClose();
+    };
+  });
+
+  // A card that cannot be made: the reason takes the place of the sentence that announced it.
+  if (pending && plan && !plan.ok) {
+    setMsgs(refuseCard(msgs, pending.msgId, plan.reason));
+    setPending(null);
+  }
+
+  // When a card is done (signed, closed, refused), typing goes on where it was.
+  const hadCard = useRef(false);
+  useEffect(() => {
+    if (hadCard.current && !pending) inputRef.current?.focus();
+    hadCard.current = !!pending;
+  }, [pending]);
 
   const send = useCallback(
-    async (text: string) => {
-      const clean = text.trim();
-      if (!clean || sending || signing || !me || !session.signedIn) return;
-      const userText = clean.slice(0, 2000);
+    async (text: string, waited = false) => {
+      const userText = text.trim().slice(0, 2000);
+      if (!userText || asking.current || signingNow.current || (held !== null && !waited) || !me || !session.signedIn) return;
       setInput("");
       setError(undefined);
       setChips([]);
 
-      // Commands are answered in code first: no network call, no model.
-      const ctx = { held: heldSymbols(p.positions), info: me && !p.loading ? infoContext(p, me) : undefined };
-      const open = draft.current;
-      draft.current = null;
-      let r: CommandResult = open ? completeDraft(open, userText, ctx) : null;
-      if (r === null) r = parseCommand(userText, ctx);
-      if (r) {
-        const result = r;
-        if (result.kind === "intent") {
-          // Exactly what a card turn from the server does, without the server.
-          const anchor = msgs.length + 1;
-          setMsgs((m) => [...m, { role: "user", text: userText }, { role: "assistant", text: leadIn(result.intent) }]);
-          setChips(followUpChips({ action: result.intent.action, tools: [] }, clean));
-          fold(pendingRef.current, "Replaced by a newer card");
-          setPending({ intent: result.intent, id: nextId.current++, anchor, userText: result.text ?? userText });
-          return;
-        }
-        const ask: Msg = { role: "user", text: userText, local: true };
-        let reply: Msg;
-        if (result.kind === "info") reply = { role: "assistant", text: "", local: true, info: result.view };
-        else if (result.kind === "ask") {
-          draft.current = result.draft;
-          reply = { role: "assistant", text: result.question, local: true, chips: result.chips };
-        } else reply = { role: "assistant", text: result.message, local: true, failed: true, chips: [HELP_CHIP] };
-        setMsgs((m) => [...m, ask, reply]);
+      // Every message is read in code first: no network call, no model.
+      const box = draftRef.current.wallet === me ? draftRef.current : { wallet: me, draft: null };
+      const { result, draft } = interpret(userText, box.draft, {
+        held: heldSymbols(p.positions),
+        info: !p.loading && !p.failed ? infoContext(p, me) : undefined,
+        loading: p.loading,
+        failed: p.failed,
+        cardOpen: !!pending,
+        wallet: me,
+        now: Date.now(),
+      });
+      // The answer needs balances that are still on their way: the message waits for them, right here.
+      // (Anything that does not need them, a question for the assistant included, goes on at once.)
+      if (p.loading && (result?.kind === "note" || result?.kind === "intent")) {
+        setHeld(userText);
+        return;
+      }
+      draftRef.current = { wallet: me, draft };
+      // Nothing can be prepared from balances that could not be read: say so, and keep the message.
+      const unreadable = p.failed && (result?.kind === "intent" || (result?.kind === "error" && /balances could not be read|could not read your balances/i.test(result.message)));
+      if (unreadable) {
+        draftRef.current = box;
+        setInput(userText);
+        setError({ text: result.kind === "error" ? result.message : UNREAD, retry: userText });
         return;
       }
 
-      const next: Msg[] = [...msgs, { role: "user", text: userText }];
-      setMsgs(next);
+      /** A new card: the sentence for it, the follow-up chips, and the old card folded into one line. */
+      const openCard = (intent: Intent, forEngine: string, next: Chip[], own?: Msg) => {
+        const said = msg({ role: "assistant", text: leadIn(intent), card: { action: intent.action, outcome: "shown" } });
+        setMsgs((m) => [...settled(m, "Replaced by a newer card"), ...(own ? [own] : []), said]);
+        setChips(next);
+        setPending({ intent, id: nextId.current++, msgId: said.id, userText: forEngine });
+      };
+
+      if (result) {
+        const own = msg({ role: "user", text: userText, local: true });
+        if (result.kind === "intent") return openCard(result.intent, result.text, followUpChips({ action: result.intent.action, tools: [] }, userText), own);
+        let reply: Msg;
+        if (result.kind === "info") reply = msg({ role: "assistant", text: "", local: true, info: result.view });
+        else if (result.kind === "ask") reply = msg({ role: "assistant", text: result.question, local: true, chips: result.chips });
+        else if (result.kind === "note") reply = msg({ role: "assistant", text: result.message, local: true, chips: result.chips });
+        else reply = msg({ role: "assistant", text: result.message, local: true, failed: true, problem: true, chips: result.chips?.length ? result.chips : [HELP_CHIP] });
+        setMsgs((m) => [...m, own, reply]);
+        return;
+      }
+
+      const own = msg({ role: "user", text: userText });
+      setMsgs((m) => [...m, own]);
+      asking.current = true;
       setSending(true);
-      try {
-        const res = await fetch("/api/chat", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ messages: next.filter((m) => !m.receipt && !m.local).slice(-20).map(({ role, text, untrusted }) => ({ role, text: text.slice(0, 4000), ...(untrusted ? { untrusted } : {}) })) }),
-        });
-        const body = (await res.json().catch(() => ({}))) as { text?: string; intent?: unknown; untrusted?: boolean; research?: ResearchNote[]; tools?: unknown; wallet?: string; error?: string };
-        if (!res.ok) throw new Error(body.error ?? "The assistant could not answer.");
-        // The answer is about the signed-in wallet; a card must be for that same connected wallet.
-        if (body.wallet && body.wallet.toLowerCase() !== me.toLowerCase()) throw new Error("You are signed in with a different wallet. Sign in again with this one.");
-        failures.current = 0;
-        // Untrusted text never chooses an action: the server already refuses that, and so does the browser.
-        const checked = body.intent ? (body.untrusted ? ({ ok: false } as const) : parseIntent(body.intent)) : null;
-        // Follow-up chips are picked in code from the fixed catalogue (lib/chat/chips.ts), never from the reply.
-        const tools = Array.isArray(body.tools) ? body.tools.filter((t): t is string => typeof t === "string") : [];
-        setChips(followUpChips({ action: checked?.ok ? checked.intent.action : undefined, tools, untrusted: !!body.untrusted, research: body.research }, clean));
-        if (checked?.ok) {
-          // A card turn: the model's own text is not shown. Code writes the sentence above the card, so
-          // only the card (built in code) carries numbers. The card sits right under that sentence.
-          const anchor = next.length;
-          setMsgs((m) => [...m, { role: "assistant", text: leadIn(checked.intent) }]);
-          // One pending card at a time: a new one replaces the old one, which folds into one line.
-          fold(pendingRef.current, "Replaced by a newer card");
-          setPending({ intent: checked.intent, id: nextId.current++, anchor, userText });
-        } else if (checked) {
-          setError({ text: "The assistant suggested an action that is not allowed, so it was dropped.", refusal: true });
-        } else {
-          const reply: Msg = { role: "assistant", text: body.text || "", untrusted: !!body.untrusted, research: body.research?.length ? body.research : undefined };
-          if (reply.text || reply.research) setMsgs((m) => [...m, reply]);
+      const mine = turn.current;
+      const asked = await askServer(forModel([...msgs, own]), me);
+      if (turn.current !== mine) return;
+      asking.current = false;
+      setSending(false);
+      if (asked.outcome !== "reply") {
+        // Not answered: the message goes back into the box, and out of the conversation.
+        setMsgs((m) => m.filter((x) => x.id !== own.id));
+        setInput((typed) => typed || userText);
+        if (asked.outcome === "refresh") return setError({ text: "Stackday was updated.", refresh: true });
+        if (asked.outcome === "sign_in") {
+          setError({ text: asked.message });
+          void queryClient.invalidateQueries({ queryKey: ["session"] });
+          return;
         }
-      } catch (e) {
         // Error ladder: the second failure in a row is worded differently and offers question chips.
         failures.current += 1;
-        const step = errorStep(failures.current, e instanceof Error ? e.message : "The assistant could not answer.");
-        setError({ text: step.text });
+        const step = errorStep(failures.current, asked.message);
+        setError({ text: step.text, retry: userText });
         setChips(step.chips);
-      } finally {
-        setSending(false);
+        return;
       }
+      failures.current = 0;
+      const { reply } = asked;
+      // Untrusted text never chooses an action: the server already refuses that, and so does the browser.
+      const checked = reply.intent ? (reply.untrusted ? ({ ok: false } as const) : parseIntent(reply.intent)) : null;
+      // Follow-up chips are picked in code from the fixed catalogue (lib/chat/chips.ts), never from the reply.
+      const next = followUpChips({ action: checked?.ok ? checked.intent.action : undefined, tools: reply.tools, untrusted: reply.untrusted, research: reply.research }, userText);
+      if (checked?.ok) {
+        // A card turn: the model's own text is not shown. Code writes the sentence above the card, so
+        // only the card (built in code) carries numbers. One card at a time: a new one replaces the old.
+        openCard(checked.intent, userText, next);
+        return;
+      }
+      setChips(next);
+      if (checked) {
+        setMsgs((m) => [...m, msg({ role: "assistant", text: "The assistant suggested an action that is not allowed, so it was dropped.", failed: true, problem: true })]);
+        return;
+      }
+      if (!reply.text && !reply.research) return;
+      const failed = reply.kind === "failed";
+      setMsgs((m) => [...m, msg({ role: "assistant", text: reply.text, untrusted: reply.untrusted, research: reply.research, ...(failed ? { failed } : {}) })]);
     },
-    [msgs, sending, signing, me, fold, session.signedIn, p],
+    [msgs, held, me, session.signedIn, p, pending, draftRef, settled, queryClient],
   );
+
+  // The balances are in (or could not be read): the waiting message is answered now.
+  const sendRef = useRef(send);
+  useEffect(() => {
+    sendRef.current = send;
+  });
+  useEffect(() => {
+    if (held === null || p.loading) return;
+    const id = setTimeout(() => {
+      setHeld(null);
+      void sendRef.current(held, true);
+    }, 0);
+    return () => clearTimeout(id);
+  }, [held, p.loading]);
+  /** Reads the balances again, then tries the waiting message once more. */
+  const [rereading, setRereading] = useState(false);
+  async function reread() {
+    setRereading(true);
+    try {
+      await queryClient.refetchQueries({ queryKey: ["readContracts"], type: "active" });
+    } finally {
+      setRereading(false);
+    }
+  }
+  async function retry(text: string) {
+    if (p.failed) await reread();
+    // One render later, so the message is read with the fresh balances.
+    setTimeout(() => {
+      setInput("");
+      void sendRef.current(text);
+    }, 50);
+  }
+  function refreshPage() {
+    try {
+      sessionStorage.setItem(INPUT_KEY, input);
+    } catch {
+      // storage blocked: the text is still in the box to copy before refreshing
+    }
+    window.location.reload();
+  }
 
   /** Puts text in the message box (a help example, a starter that still needs a Stackday ID). */
   function insert(text: string) {
@@ -411,7 +492,7 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
    * pre-check. No /api/chat request and no model call.
    */
   function refreshCard() {
-    if (signing) return;
+    if (signingNow.current) return;
     // The pressed button goes away with the old card: keep focus in the panel (not the input, which
     // would open the phone keyboard).
     panelRef.current?.focus();
@@ -426,15 +507,21 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
   }
 
   function clear() {
-    if (signing) return;
-    // Clearing the conversation keeps the receipts: they are the record of what was signed.
-    setMsgs((m) => m.filter((x) => x.receipt));
+    if (signingNow.current) return;
+    // Clearing the conversation keeps the receipts (they are the record of what was signed), in Activity.
+    setMsgs(clearChat);
     setPending(null);
-    setClosed([]);
+    setHeld(null);
     setError(undefined);
     setChips([]);
-    draft.current = null;
+    setInput("");
+    draftRef.current = { wallet: me, draft: null };
     failures.current = 0;
+    // An answer still on its way belongs to the conversation that was cleared.
+    turn.current += 1;
+    asking.current = false;
+    setSending(false);
+    inputRef.current?.focus();
   }
 
   const canChat = !!me && session.signedIn;
@@ -449,10 +536,26 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
         : { kind: "ready" };
   const tall = !!pending && view === "chat" && canChat;
 
-  /** The card (or its skeleton, or its folded line) under message `i`. */
-  function cardAt(i: number) {
-    if (pending && pending.anchor === i && me) {
+  /** The card (or its skeleton, or its folded line) under message `m`. */
+  function cardAt(m: Msg) {
+    if (pending && pending.msgId === m.id && me) {
+      if (unread)
+        return (
+          <div className="rounded-2xl border border-line bg-popover p-3.5" role="alert">
+            <p className="text-[13px] font-medium text-ink">{UNREAD}</p>
+            <p className="mt-0.5 text-[12.5px] text-muted">The network did not answer, so the card cannot be prepared yet.</p>
+            <div className="mt-2 flex justify-end gap-2">
+              <Button size="sm" variant="ghost" onClick={() => leave()}>
+                Cancel
+              </Button>
+              <Button size="sm" disabled={rereading} onClick={() => void reread()}>
+                Retry
+              </Button>
+            </div>
+          </div>
+        );
       // Its own live region is off: the countdown is never read out; the card announces its own changes.
+      const cardMe = me;
       return (
         <div aria-live="off" className="animate-[var(--animate-pop)]">
           {plan ? (
@@ -462,14 +565,19 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
               check={check}
               me={me}
               onRefresh={refreshCard}
-              onBusyChange={setSigning}
+              onBusyChange={onBusyChange}
               onReceipt={(r) => {
-                addReceipt(r);
+                if (!live.current.mounted || live.current.me !== cardMe) {
+                  // The wallet changed or the page was left while it ran: the receipt goes to its own wallet.
+                  saveHistory(cardMe, withReceipt(loadHistory(cardMe), r));
+                  return;
+                }
+                setMsgs((list) => withReceipt(settleCard(list, m.id, "signed", ""), r));
                 setDoneCard(pending.id);
-                setSigning(false);
+                onBusyChange(false);
                 setPending(null);
               }}
-              onClose={(outcome) => retire(outcome === "expired" ? "Card expired" : outcome === "done" ? "Done" : "Card closed")}
+              onClose={leave}
             />
           ) : (
             <ActionCardSkeleton />
@@ -477,16 +585,50 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
         </div>
       );
     }
-    const gone = closed.find((c) => c.anchor === i);
-    if (gone)
-      return (
-        <p className="flex items-center gap-2 pl-1 text-[11.5px] text-muted">
-          <span aria-hidden className="h-px w-4 bg-line" />
-          {gone.note}
-        </p>
-      );
-    return null;
+    const note = cardNote(m);
+    if (!note) return null;
+    return (
+      <p className="flex items-center gap-2 pl-1 text-[11.5px] text-muted">
+        <span aria-hidden className="h-px w-4 bg-line" />
+        {note}
+      </p>
+    );
   }
+
+  /** The card is closed by the person: it folds into one line, and typing goes on where it was. */
+  function leave() {
+    setMsgs((m) => settled(m));
+    setPending(null);
+  }
+
+  /** "I can't do that here.", then why. */
+  const refusalBox = (text: string) => (
+    <div className="max-w-[92%] rounded-2xl rounded-bl-md border border-line-soft bg-sunken px-3 py-2 text-[13px] leading-relaxed text-ink" role="note">
+      <div className="font-semibold">I can&apos;t do that here.</div>
+      <div className="mt-0.5 text-ink-soft">{text}</div>
+    </div>
+  );
+  /** What went wrong, with the button that helps. */
+  const errorBox = error && (
+    <div className="rounded-xl bg-danger-soft px-3 py-2 text-xs text-danger">
+      <p>{error.text}</p>
+      {(error.retry || error.refresh) && (
+        <div className="mt-2">
+          {error.refresh ? (
+            <Button size="sm" variant="secondary" onClick={refreshPage}>
+              Refresh
+            </Button>
+          ) : (
+            // What is in the box now, so an edited message is the one tried again.
+            <Button size="sm" variant="secondary" disabled={sending || signing || rereading || held !== null} onClick={() => void retry(input.trim() || error.retry!)}>
+              Retry
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+  const busy = sending || signing || held !== null;
 
   return (
     <>
@@ -533,7 +675,7 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
                 <path d="M12 7v5l3 2" />
               </IconButton>
             )}
-            {msgs.some((m) => !m.receipt) && view === "chat" && (
+            {(shown.length > 0 || error || held !== null) && canChat && view === "chat" && (
               <IconButton label="Clear the conversation" onClick={clear} disabled={signing}>
                 <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />
               </IconButton>
@@ -546,28 +688,31 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
 
         <div ref={listRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3">
           {canChat && view === "activity" ? (
-            <ActivityList receipts={msgs.filter((m) => m.receipt).map((m) => m.receipt!)} />
-          ) : !canChat || msgs.length === 0 ? (
-            <EmptyState mode={emptyMode} disabled={sending || signing} onPick={pickChip} onInsert={insert} />
+            <ActivityList receipts={receiptsOf(msgs)} />
+          ) : !canChat || (shown.length === 0 && held === null) ? (
+            <>
+              {errorBox && <div role="alert">{errorBox}</div>}
+              <EmptyState mode={emptyMode} disabled={busy || rereading} onPick={pickChip} onInsert={insert} />
+            </>
           ) : (
             <>
               {/* The conversation is a log: new messages are announced politely. */}
               <div role="log" aria-live="polite" aria-label="Conversation" className="space-y-3">
-                {msgs.map((m, i) => (
-                  <div key={i} className="space-y-2">
+                {shown.map((m, i) => (
+                  <div key={m.id} className="space-y-2">
                     <div className={m.role === "user" ? "flex justify-end" : "flex"}>
                       {m.receipt ? (
                         <div className="w-full">
                           <ReceiptCard r={m.receipt} />
                         </div>
                       ) : m.info ? (
-                        <InfoCard view={m.info} disabled={sending || signing} onPick={pickChip} onInsert={insert} />
-                      ) : m.failed ? (
-                        <div className="max-w-[92%] rounded-2xl rounded-bl-md border border-line-soft bg-sunken px-3 py-2 text-[13px] leading-relaxed text-ink">
-                          <div className="font-semibold">I can&apos;t do that here.</div>
-                          <div className="mt-0.5 text-ink-soft">{m.text}</div>
-                        </div>
-                      ) : (
+                        <InfoCard view={m.info} disabled={busy} onPick={pickChip} onInsert={insert} />
+                      ) : m.refusal ? (
+                        refusalBox(m.refusal)
+                      ) : m.problem ? (
+                        refusalBox(m.text)
+                      ) : m.card && pending?.msgId === m.id && !plan?.ok ? null : (
+                        // (A sentence that announces a card is shown only with that card.)
                         <div
                           className={
                             m.role === "user"
@@ -590,33 +735,35 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
                         </div>
                       )}
                     </div>
-                    {m.chips && m.chips.length > 0 && i === msgs.length - 1 && (
-                      <ChipRow label={m.failed ? "Help" : "Answers"} chips={m.chips} disabled={sending || signing} onPick={pickChip} />
+                    {m.chips && m.chips.length > 0 && i === shown.length - 1 && held === null && (
+                      <ChipRow label={m.problem ? "Help" : "Answers"} chips={m.chips} disabled={busy} onPick={pickChip} />
                     )}
-                    {cardAt(i)}
+                    {cardAt(m)}
                   </div>
                 ))}
               </div>
-              {borrowChip && <ChipRow label="Another option" chips={[borrowChip]} disabled={sending || signing} onPick={pickChip} />}
+              {held !== null && (
+                <div className="space-y-2">
+                  <div className="flex justify-end">
+                    <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-ink px-3 py-2 text-[13px] text-canvas">{held}</div>
+                  </div>
+                  <p className="pl-1 text-[12.5px] text-muted" role="status">
+                    {LOADING}
+                  </p>
+                </div>
+              )}
+              {borrowChip && <ChipRow label="Another option" chips={[borrowChip]} disabled={busy} onPick={pickChip} />}
               <div role="status">
                 {sending && <TypingDots />}
-                {error &&
-                  (error.refusal ? (
-                    <div className="rounded-2xl rounded-bl-md bg-warn-soft px-3 py-2 text-[13px] leading-relaxed text-warn">
-                      <div className="font-semibold">I can&apos;t do that here.</div>
-                      <div className="mt-0.5">{error.text}</div>
-                    </div>
-                  ) : (
-                    <p className="rounded-xl bg-danger-soft px-3 py-2 text-xs text-danger">{error.text}</p>
-                  ))}
+                {errorBox}
               </div>
-              {!sending && chips.length > 0 && <ChipRow label="Suggestions" chips={chips} disabled={signing} onPick={pickChip} />}
+              {!sending && held === null && chips.length > 0 && <ChipRow label="Suggestions" chips={chips} disabled={busy} onPick={pickChip} />}
             </>
           )}
         </div>
 
         {canChat && view === "chat" && (
-          <Composer value={input} onChange={setInput} onSubmit={(t) => void send(t)} busy={sending || signing} positions={p.positions} inputRef={inputRef} />
+          <Composer value={input} onChange={setInput} onSubmit={(t) => void send(t)} busy={busy || rereading} positions={p.positions} inputRef={inputRef} />
         )}
       </div>
     </>
