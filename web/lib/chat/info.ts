@@ -78,7 +78,7 @@ const usd = (v: bigint) => `${fmtUsdc(v)} USDC`;
 const tok = (v: bigint, a: Asset) => `${fmtAsset(v, a.decimals)} ${tickerOf(a.symbol)}`;
 const RISK_LABEL = { low: "Low", mid: "Mid", high: "High" } as const;
 const position = (info: InfoContext, symbol: string) => info.positions.find((p) => p.asset.symbol === symbol);
-const vaultValue = (p: PositionLike) => (p.price ? assetValue(p.idle + p.collateral, p.price, p.asset.decimals) : 0n);
+const totalValue = (p: PositionLike) => (p.price ? assetValue(p.idle + p.collateral + p.wallet, p.price, p.asset.decimals) : 0n);
 
 /** The BuildContext maxBorrowAt needs (allowances do not change how much a borrow card accepts). */
 export function buildContextOf(info: InfoContext): BuildContext {
@@ -119,13 +119,13 @@ function liquidationPrice(p: PositionLike): bigint | null {
 }
 
 /**
- * /positions: what is in the vault (free and locked, largest value first), every loan (owed includes
- * the Stackday borrow fee built up so far), USDC earning, and the total in the vault (assets at their
+ * /positions: what the person holds (wallet, and free and locked in the vault; largest value first), every loan (owed includes
+ * the Stackday borrow fee built up so far), USDC earning, and the total (assets at their
  * test price, idle USDC and earning USDC; loans are not subtracted).
  */
 export function positionsView(info: InfoContext): Extract<InfoView, { kind: "positions" }> {
-  const held = info.positions.filter((p) => p.idle + p.collateral > 0n).sort((x, y) => (vaultValue(y) > vaultValue(x) ? 1 : vaultValue(y) < vaultValue(x) ? -1 : 0));
-  const holdings = held.map((p) => ({ ticker: tickerOf(p.asset.symbol), name: p.asset.name, free: tok(p.idle, p.asset), locked: tok(p.collateral, p.asset), value: usd(vaultValue(p)) }));
+  const held = info.positions.filter((p) => p.idle + p.collateral + p.wallet > 0n).sort((x, y) => (totalValue(y) > totalValue(x) ? 1 : totalValue(y) < totalValue(x) ? -1 : 0));
+  const holdings = held.map((p) => ({ ticker: tickerOf(p.asset.symbol), name: p.asset.name, wallet: tok(p.wallet, p.asset), free: tok(p.idle, p.asset), locked: tok(p.collateral, p.asset), value: usd(totalValue(p)) }));
   const loans = info.positions
     .filter((p) => p.debt > 0n)
     .map((p) => {
@@ -133,7 +133,7 @@ export function positionsView(info: InfoContext): Extract<InfoView, { kind: "pos
       const h = healthNumber(p, p.collateral, p.debt);
       return { ticker: tickerOf(p.asset.symbol), owed: usd(p.debt + p.fee), health: h === null ? null : Math.round(h * 100) / 100, liquidationPrice: liq === null ? null : `$${fmtPrice(liq)}` };
     });
-  const assets = info.positions.reduce((s, p) => s + vaultValue(p), 0n);
+  const assets = info.positions.reduce((s, p) => s + totalValue(p), 0n);
   return { kind: "positions", holdings, loans, earning: usd(info.earning), total: usd(assets + info.vaultUsdc + info.earning) };
 }
 

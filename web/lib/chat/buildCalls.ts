@@ -180,6 +180,9 @@ export function earnFeeNow(owed: bigint, principal: bigint, updatedAt: bigint, b
   return owed + (principal * bps * (BigInt(nowSec) - updatedAt)) / (10_000n * 365n * 86_400n);
 }
 
+/** What to add to "your wallet has too little": USDC waiting in the vault, if any. */
+const idleNote = (ctx: BuildContext) => (ctx.vault && (ctx.vaultUsdc ?? 0n) > 0n ? ` Your vault has ${usd(ctx.vaultUsdc!)} idle: withdraw it to your wallet first to use it.` : "");
+
 /** Assets free to sell or withdraw from the vault: idle, plus locked only when there is no loan on it. */
 const freeInVault = (p: PositionLike) => (p.debt > 0n ? p.idle : p.idle + p.collateral);
 
@@ -199,11 +202,16 @@ function resolveAmount(params: { amount: string; unit: "percent" | "tokens" | "u
     out = assetForUsdc(want, pos.price, a.decimals);
     if (assetValue(out, pos.price, a.decimals) < want) out += 1n;
   }
-  if (out <= 0n) return `You have no free ${a.name} in your vault.`;
+  const wallet = pos.wallet > 0n ? ` Your wallet has ${amt(pos.wallet, a)}.` : "";
+  if (params.unit !== "percent" && out <= 0n) return "Enter an amount above zero.";
+  if (out <= 0n)
+    return pos.debt > 0n && pos.collateral > 0n
+      ? `You have no free ${a.name} in your vault: ${amt(pos.collateral, a)} is locked for your loan. Repay first to free it.${wallet}`
+      : `You have no ${a.name} in your vault.${wallet}`;
   if (out > free) {
     return pos.debt > 0n && pos.collateral > 0n
-      ? `Only ${amt(free, a)} is free. The rest is locked for your loan: repay first to take it out.`
-      : `You have ${amt(free, a)} in your vault.`;
+      ? `Only ${amt(free, a)} is free. The other ${amt(pos.collateral, a)} is locked for your loan: repay first to take it out.${wallet}`
+      : `You have ${amt(free, a)} in your vault, less than ${amt(out, a)}.${wallet}`;
   }
   return out;
 }
@@ -268,7 +276,7 @@ function buy(params: { asset: string; usdc: string }, ctx: BuildContext): BuildR
   if (!a) return refuse("That asset is not available.");
   const usdc = parseUsdc(params.usdc);
   if (usdc <= 0n) return refuse("Enter an amount above zero.");
-  if (usdc > ctx.walletUsdc) return refuse(`Your wallet has ${usd(ctx.walletUsdc)}, less than ${usd(usdc)}.`);
+  if (usdc > ctx.walletUsdc) return refuse(`Your wallet has ${usd(ctx.walletUsdc)}, less than ${usd(usdc)}.${idleNote(ctx)}`);
   const quote = ctx.quotes.oracleOut;
   if (!quote || quote <= 0n) return refuse(`There is no oracle price for ${a.name} right now. Try again later.`);
   const minOut = minOutAfterSlippage(quote, MAX_BUY_SLIPPAGE_BPS);
@@ -430,7 +438,7 @@ function withdrawUsdc(params: { amount: string; unit: "percent" | "tokens" | "us
     amount = (idle * bps) / 10_000n;
   } else amount = parseUsdc(params.amount);
   if (amount <= 0n) return refuse("Enter an amount above zero.");
-  if (amount > idle) return refuse(`Your vault has ${usd(idle)} idle.`);
+  if (amount > idle) return refuse(`Your vault has ${usd(idle)} idle, less than ${usd(amount)}. Your wallet has ${usd(ctx.walletUsdc)}.`);
   return finish(
     {
       action: "withdraw",
@@ -633,7 +641,7 @@ function repay(params: { asset: string; usdc: string; all: boolean }, ctx: Build
     parts = borrowable.map((p, i) => ({ asset: p.asset, usdc: split[i] }));
   }
   const total = parts.reduce((s, p) => s + p.usdc, 0n);
-  if (total > ctx.walletUsdc) return refuse(`Your wallet has ${usd(ctx.walletUsdc)}; this repayment needs ${usd(total)}.`);
+  if (total > ctx.walletUsdc) return refuse(`Your wallet has ${usd(ctx.walletUsdc)}; this repayment needs ${usd(total)}.${idleNote(ctx)}`);
   const approve = repayApprovalAmount(total, all);
   const steps = [...approvalIfNeeded(ADDR.usdc, ctx.vault, approve, ctx.vaultUsdcAllowance, "Allow your vault to take the USDC"), ...repayCalls(ctx.vault, parts, all)];
   const problem = checkCalls(steps, ctx);
@@ -768,7 +776,7 @@ function gift(params: { recipient_id: string; usdc: string; box: keyof typeof BO
 }
 
 function send(
-  params: { to: { kind: "id"; id: string } | { kind: "typed_address" }; asset: string; amount: string; unit: "tokens" | "usdc"; from: "wallet" | "vault" },
+  params: { to: { kind: "id"; id: string } | { kind: "typed_address" }; asset: string; amount: string; unit: "tokens" | "usdc"; from: "wallet" | "vault" | "auto" },
   ctx: BuildContext,
 ): BuildResult {
   const r = ctx.recipient;
@@ -788,6 +796,13 @@ function send(
   if (bad) return refuse(bad);
   if (params.from === "vault" && !ctx.vault) return refuse("You have no vault yet. Send from your wallet instead.");
 
+  // Where it comes from: what the person said, else the vault if it alone has enough free, else the wallet.
+  const source = (need: bigint, inVault: bigint, inWallet: bigint): "wallet" | "vault" | null => {
+    if (params.from !== "wallet" && ctx.vault && inVault >= need) return "vault";
+    return params.from !== "vault" && inWallet >= need ? "wallet" : null;
+  };
+  const where = params.from === "auto" ? "" : ` in your ${params.from}`;
+  let from: "wallet" | "vault" | null;
   let units: bigint;
   let value: bigint;
   let call: Call;
@@ -795,13 +810,14 @@ function send(
   if (isUsdc) {
     units = parseUsdc(params.amount);
     if (units <= 0n) return refuse("Enter an amount above zero.");
-    const have = params.from === "wallet" ? ctx.walletUsdc : (ctx.vaultUsdc ?? 0n);
     if (units > SEND_CAP_UNITS) return refuse(`A send from chat can move at most ${SEND_CAP_LABEL}. Use a smaller amount.`);
-    if (units > have) return refuse(`Your ${params.from} has ${usd(have)}${params.from === "vault" ? " idle" : ""}.`);
+    const idle = ctx.vault ? (ctx.vaultUsdc ?? 0n) : 0n;
+    from = source(units, idle, ctx.walletUsdc);
+    if (!from) return refuse(`That needs ${usd(units)}${where}. Your wallet has ${usd(ctx.walletUsdc)} and your vault has ${usd(idle)} idle.${params.from === "auto" ? " A send uses one of them, not both." : ""}`);
     value = units;
     what = usd(units);
     call =
-      params.from === "wallet"
+      from === "wallet"
         ? { label: `Send USDC to ${who}`, address: ADDR.usdc, abi: erc20Abi, functionName: "transfer", args: [dest, units] }
         : { label: `Send USDC from your vault to ${who}`, address: ctx.vault!, abi: vaultAbi, functionName: "withdraw", args: [ADDR.usdc, units, dest] };
   } else {
@@ -817,19 +833,17 @@ function send(
     }
     if (units <= 0n) return refuse("Enter an amount above zero.");
     if (assetValue(units, pos.price, asset.decimals) > SEND_CAP_UNITS) return refuse(`A send from chat can move at most ${SEND_CAP_LABEL}. Use a smaller amount.`);
-    const have = params.from === "wallet" ? pos.wallet : freeInVault(pos);
-    if (units > have)
-      return refuse(
-        params.from === "vault" && pos.debt > 0n && pos.collateral > 0n
-          ? `Only ${amt(have, asset)} is free. The rest is locked for your loan.`
-          : have === 0n
-            ? `Your ${params.from} has no ${asset.name}. Buy some first, for example: /buy $${asset.symbol.replace(/^m/, "")} 5$`
-            : `Your ${params.from} has ${amt(have, asset)}.`,
-      );
+    const free = ctx.vault ? freeInVault(pos) : 0n;
+    from = source(units, free, pos.wallet);
+    if (!from) {
+      const locked = pos.debt > 0n && pos.collateral > 0n ? ` Another ${amt(pos.collateral, asset)} is locked for your loan: repay first to free it.` : "";
+      if (pos.wallet === 0n && free === 0n && !locked) return refuse(`You have no ${asset.name} in your wallet or your vault. Buy some first, for example: /buy $${asset.symbol.replace(/^m/, "")} 5$`);
+      return refuse(`That needs ${amt(units, asset)}${where}. Your wallet has ${amt(pos.wallet, asset)} and your vault has ${amt(free, asset)} free.${locked}`);
+    }
     value = assetValue(units, pos.price, asset.decimals);
     what = `${amt(units, asset)} (${asset.name})`;
     call =
-      params.from === "wallet"
+      from === "wallet"
         ? { label: `Send ${asset.name} to ${who}`, address: asset.token, abi: erc20Abi, functionName: "transfer", args: [dest, units] }
         : { label: `Send ${asset.name} from your vault to ${who}`, address: ctx.vault!, abi: vaultAbi, functionName: "withdraw", args: [asset.token, units, dest] };
   }
@@ -855,7 +869,7 @@ function send(
         { label: "To", value: r.typed ? dest : who },
         { label: "Amount", value: what },
         ...(isUsdc ? [] : [{ label: "Worth about", value: `${usd(value)} at the test price` }]),
-        { label: "From", value: params.from === "wallet" ? "Your wallet" : "Your vault" },
+        { label: "From", value: from === "wallet" ? "Your wallet" : "Your vault" },
       ],
       fee: "None.",
       receiverLabel: r.typed ? "Goes to the address you typed" : isUsdc ? `Goes to ${who}'s wallet` : `Goes into ${who}'s own vault`,
@@ -878,7 +892,7 @@ function earn(params: { usdc: string }, ctx: BuildContext): BuildResult {
   const idle = ctx.vault ? (ctx.vaultUsdc ?? 0n) : 0n;
   const fromVault = amount < idle ? amount : idle;
   const fromWallet = amount - fromVault;
-  if (fromWallet > ctx.walletUsdc) return refuse(`That needs ${usd(fromWallet)} from your wallet, which has ${usd(ctx.walletUsdc)}.`);
+  if (fromWallet > ctx.walletUsdc) return refuse(`That needs ${usd(amount)}. Your vault has ${usd(idle)} idle and your wallet has ${usd(ctx.walletUsdc)}.`);
   const calls: Call[] = [];
   if (!ctx.vault) calls.push(createVaultCall(ctx.me));
   calls.push(...approvalIfNeeded(ADDR.usdc, vault, fromWallet, ctx.vaultUsdcAllowance, "Allow your vault to take the USDC"));
@@ -960,7 +974,7 @@ function lockOrUnlock(kind: "lock" | "unlock", params: { asset: string; amount: 
   const pos = ctx.positions.find((p) => p.asset.symbol === a.symbol);
   if (!pos?.price) return refuse(`There is no price for ${a.name} right now.`);
   const base = kind === "lock" ? pos.idle : pos.collateral;
-  if (base <= 0n) return refuse(kind === "lock" ? `You have no free ${a.name} in your vault to lock.` : `You have no ${a.name} locked.`);
+  if (base <= 0n) return refuse(kind === "lock" ? `You have no free ${a.name} in your vault to lock.${pos.collateral > 0n ? ` ${amt(pos.collateral, a)} is locked already.` : ""}${pos.wallet > 0n ? ` Your wallet has ${amt(pos.wallet, a)}.` : ""}` : `You have no ${a.name} locked.`);
   let amount: bigint;
   if (params.unit === "percent") {
     const bps = parseAmount(params.amount, 2);
@@ -974,7 +988,7 @@ function lockOrUnlock(kind: "lock" | "unlock", params: { asset: string; amount: 
     if (assetValue(amount, pos.price, a.decimals) < want) amount += 1n;
   }
   if (amount <= 0n) return refuse("Enter an amount above zero.");
-  if (amount > base) return refuse(`You have ${amt(base, a)} ${kind === "lock" ? "free" : "locked"}.`);
+  if (amount > base) return refuse(`You have ${amt(base, a)} ${kind === "lock" ? "free in your vault" : "locked"}, less than ${amt(amount, a)}.`);
   const value = assetValue(amount, pos.price, a.decimals);
   const collateralAfter = kind === "lock" ? pos.collateral + amount : pos.collateral - amount;
   const rows: Row[] = [

@@ -96,6 +96,8 @@ export function usePlan(intent: Intent | null, nonce: number, p: Portfolio, me: 
   useEffect(() => {
     latest.current = { p, userText };
   });
+  // SHIM: package B adds `failed` to usePortfolio. Until then it is undefined.
+  const failed = !!(p as { failed?: boolean }).failed;
   const ready = !!intent && !!me && !!client && !p.loading;
 
   useEffect(() => {
@@ -103,6 +105,8 @@ export function usePlan(intent: Intent | null, nonce: number, p: Portfolio, me: 
     let cancelled = false;
     const { p, userText } = latest.current;
     (async () => {
+      // Never build a card from balances that could not be read: they would look like zeros.
+      if (failed) return setBuilt({ intent, nonce, result: { ok: false, reason: "Your balances could not be read right now. Nothing was prepared. Try again in a moment." } });
       const vault = p.vault ?? p.predictedVault;
       const assetSym = "asset" in intent.params ? (intent.params.asset as string | undefined) : undefined;
       const asset = assetSym ? assetBySymbol(assetSym) : undefined;
@@ -172,7 +176,7 @@ export function usePlan(intent: Intent | null, nonce: number, p: Portfolio, me: 
     return () => {
       cancelled = true;
     };
-  }, [intent, nonce, me, client, ready]);
+  }, [intent, nonce, me, client, ready, failed]);
 
   const result = intent && built && built.intent === intent && built.nonce === nonce ? built.result : null;
   // "checking" is derived: the card exists and its own check has not come back yet.
