@@ -234,11 +234,11 @@ test("giftLinkPrefill reads the chat's gift link and drops anything it does not 
 
 test("with no split and no ranked ideas the pick uses the asset views: accumulate first, else hold, equal parts", () => {
   const assets = [
-    { assetId: "mcbBTC", view: { view: "hold" } },
-    { assetId: "mWETH", view: { view: "hold" } },
-    { assetId: "mPAXG", view: { view: "accumulate" } },
-    { assetId: "mSPX", view: { view: "accumulate" } },
-    { assetId: "mTSLA", view: { view: "accumulate" } },
+    { assetId: "mcbBTC", status: "ok", view: { view: "hold" } },
+    { assetId: "mWETH", status: "ok", view: { view: "hold" } },
+    { assetId: "mPAXG", status: "ok", view: { view: "accumulate" } },
+    { assetId: "mSPX", status: "ok", view: { view: "accumulate" } },
+    { assetId: "mTSLA", status: "ok", view: { view: "accumulate" } },
   ];
   const acc = researchPick({ ...report({ exampleSplits: [], ranked: [] }), assets }, RESEARCHED);
   assert.deepEqual(acc, { weekOf: "2026-11-23", source: "asset-views", legs: [{ assetId: "mPAXG", weightBps: 5000 }, { assetId: "mSPX", weightBps: 5000 }] });
@@ -251,4 +251,12 @@ test("with no split and no ranked ideas the pick uses the asset views: accumulat
 
   const none = assets.map((a) => ({ ...a, view: { view: "reduce" } }));
   assert.equal(researchPick({ ...report({ exampleSplits: [], ranked: [] }), assets: none }, RESEARCHED), null);
+});
+
+test("a report with no readings gives no research pick: its placeholder hold views are never used", () => {
+  const assets = RESEARCHED.map((assetId) => ({ assetId, status: "no-reading", view: { view: "hold" } }));
+  assert.equal(researchPick({ ...report({ exampleSplits: [], ranked: [] }), assets }, RESEARCHED), null);
+  // One finished reading among them is the only asset used.
+  const one = assets.map((a, i) => (i === 0 ? { ...a, status: "ok" } : a));
+  assert.deepEqual(researchPick({ ...report({ exampleSplits: [], ranked: [] }), assets: one }, RESEARCHED)?.legs, [{ assetId: RESEARCHED[0], weightBps: 10_000 }]);
 });

@@ -21,7 +21,9 @@ export async function GET() {
     return json(
       pick
         ? { pick }
-        : { pick: null, reason: `The approved report for the week of ${latest.report.weekOf} rates no asset Accumulate or Hold, so there is no research pick this week.` },
+        : !latest.report.assets.some((a) => a.status === "ok")
+          ? { pick: null, reason: `The report for the week of ${latest.report.weekOf} has no readings, so there is no research pick until the next report is approved.` }
+          : { pick: null, reason: `The approved report for the week of ${latest.report.weekOf} rates no asset Accumulate or Hold, so there is no research pick this week.` },
     );
   } catch {
     return json({ pick: null, reason: "Could not read the research right now." }, 502);

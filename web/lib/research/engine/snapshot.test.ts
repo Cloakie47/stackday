@@ -78,6 +78,12 @@ test("weekly reports are public only after approval; approve and grade are revie
   // A run id other than the report's (a version the reviewer never read) approves nothing.
   assert.equal((await approveReply(store, ME, true, { weekOf: "2026-11-23", runId: "2026-11-23-weekly-other" })).status, 404);
   assert.equal(await kind(false), "sample");
+  // A report with no reading for any asset cannot be approved, and stays unapproved.
+  const full = (await store.weekly("2026-11-23"))!.report;
+  const emptyStore = memoryStore().store;
+  await emptyStore.writeWeekly(runId, { ...full, assets: full.assets.map((a) => ({ ...a, status: "no-reading" as const })) });
+  assert.equal((await approveReply(emptyStore, ME, true, { weekOf: "2026-11-23", runId })).status, 409);
+  assert.equal((await emptyStore.weekly("2026-11-23"))?.approved, false);
   assert.deepEqual((await approveReply(store, ME, true, { weekOf: "2026-11-23", runId })).body, { ok: true });
   assert.equal(await kind(false), "live");
   assert.equal(await kind(false, "2026-11-23"), "live");
