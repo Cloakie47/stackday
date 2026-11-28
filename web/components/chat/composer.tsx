@@ -191,7 +191,7 @@ export function Composer({
                   <AssetIcon icon={s.icon} size={24} />
                   <span className="font-mono text-[13px] font-semibold text-ink">${s.ticker}</span>
                   <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-soft">{s.name}</span>
-                  <span className="shrink-0 text-[11.5px] tabular-nums text-muted">{s.held ?? (s.borrowable || s.symbol === "USDC" ? "" : "Invest only")}</span>
+                  <span className="shrink-0 text-[11.5px] tabular-nums text-muted">{s.held ?? (s.borrowable ? "" : "Invest only")}</span>
                 </li>
               ))}
         </ul>

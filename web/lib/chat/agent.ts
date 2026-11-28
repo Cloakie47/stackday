@@ -1,9 +1,8 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
-import * as commands from "./commands.ts";
 import { CARD_OUTCOMES, cleanWire, MAX_WIRE_CHARS, type CardMark, type WireMsg } from "./history.ts";
 import { ACTION_SCHEMAS, CARD_CAP_USDC, parseAction, SEND_CAP_USDC, type ActionName, type Intent, type SafeIssue } from "./intent.ts";
-import { recipientProblem } from "./recipient.ts";
+import { orderLike, recipientProblem } from "./recipient.ts";
 
 export { recipientProblem };
 import { ALL_TOOLS, ASSET_LIST, EXPLAIN_TOPICS, isActionTool, READ_TOOL_NAMES, type ExplainTopic } from "./tools.ts";
@@ -172,10 +171,6 @@ export const RECIPIENT_NOT_TYPED = `I can only send or gift to one Stackday ID, 
 export const NOT_AN_ORDER = `I only prepare a send or a gift when your message plainly asks for it. ${ONE_MESSAGE}`;
 const DECLINED = "The assistant declined to answer that. Nothing was prepared. Try asking in another way.";
 const TOO_SLOW = "Sorry, that took too long. Try a simpler question.";
-
-// SHIM: package A's commands.ts exports orderLike. Until it is merged this stricter stand-in is used.
-const standIn = (t: string) => !/[?"“”\n]|\b(?:not|never|don['’]?t|if|unless|when|should|could|would|can|why|how|what|who)\b/i.test(t);
-const orderLike = (text: string): boolean => ((commands as unknown as { orderLike?: (t: string) => boolean }).orderLike ?? standIn)(text);
 
 /** Why a send or gift may not become a card, or null. The recipient and the order are both the person's own. */
 function sendProblem(intent: Intent, latest: string): { text: string; error: string } | null {

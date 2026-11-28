@@ -1,37 +1,11 @@
 /** The message box's two menus, without React: which one is open, and what a key or a pick does. */
-import { COMMANDS, suggestAssets, type AssetSuggestion, type CommandMeta, type PositionLike } from "../../lib/chat/commands.ts";
+import { assetFilterFor, COMMANDS, suggestAssets, type AssetSuggestion, type CommandMeta, type PositionLike } from "../../lib/chat/commands.ts";
 
-type Filter = "all" | "borrowable" | "held" | "send";
 export type Popup =
   | { kind: "command"; start: number; end: number; query: string; items: CommandMeta[] }
   | { kind: "asset"; start: number; end: number; query: string; items: AssetSuggestion[] };
 
 export const bare = (name: string) => name.replace(/^\//, "").toLowerCase();
-
-/** The command the message starts with (spaces before it do not matter), aliases resolved, or undefined. */
-function commandOf(value: string): string | undefined {
-  const m = /^\s*\/(\S+)/.exec(value);
-  if (!m) return undefined;
-  const word = m[1].toLowerCase();
-  return COMMANDS.find((c) => bare(c.name) === word || c.aliases.some((a) => bare(a) === word))?.name.replace(/^\//, "");
-}
-
-/** Which assets make sense after the command typed so far. */
-function filterFor(value: string): Filter {
-  const cmd = commandOf(value);
-  if (cmd === "borrow" || cmd === "lock") return "borrowable";
-  if (cmd === "sell" || cmd === "unlock") return "held";
-  if (cmd === "send" || cmd === "withdraw") return "send";
-  return "all";
-}
-
-/** Only what the command can act on: /sell and /withdraw what is free in the vault, /unlock what is locked. */
-function usable(value: string, positions: PositionLike[]): PositionLike[] {
-  const cmd = commandOf(value);
-  if (cmd === "sell" || cmd === "withdraw") return positions.filter((p) => p.idle > 0n);
-  if (cmd === "unlock") return positions.filter((p) => p.collateral > 0n);
-  return positions;
-}
 
 /** The popup for the text before the caret, or null. */
 export function popupAt(value: string, caret: number, positions: PositionLike[]): Popup | null {
@@ -47,7 +21,7 @@ export function popupAt(value: string, caret: number, positions: PositionLike[])
   const m = /(^|\s)\$([A-Za-z][A-Za-z0-9.]*)?$/.exec(before);
   if (!m) return null;
   const query = m[2] ?? "";
-  const items = suggestAssets(query, { positions: usable(value, positions), filter: filterFor(value) }).slice(0, 4);
+  const items = suggestAssets(query, { positions, filter: assetFilterFor(value) }).slice(0, 4);
   return items.length ? { kind: "asset", start: caret - query.length - 1, end: caret, query: query.toLowerCase(), items } : null;
 }
 

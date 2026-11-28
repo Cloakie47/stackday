@@ -96,8 +96,7 @@ export function usePlan(intent: Intent | null, nonce: number, p: Portfolio, me: 
   useEffect(() => {
     latest.current = { p, userText };
   });
-  // SHIM: package B adds `failed` to usePortfolio. Until then it is undefined.
-  const failed = !!(p as { failed?: boolean }).failed;
+  const failed = p.failed;
   const ready = !!intent && !!me && !!client && !p.loading;
 
   useEffect(() => {

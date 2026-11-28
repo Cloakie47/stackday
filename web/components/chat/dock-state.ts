@@ -6,7 +6,7 @@ import type { ResearchNote } from "../../lib/chat/agent.ts";
 import type { InfoView } from "../../lib/chat/commands.ts";
 import type { ChatReceipt } from "./receipt-card.tsx";
 import type { StarterChip } from "./chips.tsx";
-import type { CardOutcome, StoredMsg } from "./shim-history.ts"; // SHIM: import from "../../lib/chat/history.ts"
+import type { CardOutcome, StoredMsg } from "../../lib/chat/history.ts";
 
 /**
  * A chat message. The contract fields (role, text, local, failed, card) are what the model may be told,

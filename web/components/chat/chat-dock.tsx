@@ -6,6 +6,8 @@ import { useViewer } from "@/components/providers";
 import { Button, cx } from "@/components/ui";
 import { parseIntent, type Intent } from "@/lib/chat/intent";
 import { borrowInsteadChip, errorStep, followUpChips, type Chip } from "@/lib/chat/chips";
+import { interpret, type Draft } from "@/lib/chat/commands";
+import { forModel } from "@/lib/chat/history";
 import { heldSymbols, infoContext } from "@/lib/chat/info";
 import { leadIn } from "@/lib/chat/leadIn";
 import { usePlan } from "@/lib/chat/usePlan";
@@ -19,8 +21,6 @@ import { cardNote, clearChat, leftAs, loadHistory, msg, receiptsOf, refuseCard, 
 import { EmptyState, type EmptyMode } from "./empty-state";
 import { InfoCard } from "./info-cards";
 import { ActivityList, ReceiptCard } from "./receipt-card";
-import { interpret, type Draft } from "./shim-commands"; // SHIM: "@/lib/chat/commands"
-import { forModel } from "./shim-history"; // SHIM: "@/lib/chat/history"
 
 /**
  * The chat assistant dock on every app page: a floating button that opens a panel (a bottom sheet on
@@ -168,8 +168,9 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
   }, [walletBusy]);
   // A card is never built from balances that could not be read. Once built it stays as it is.
   const [builtId, setBuiltId] = useState(0);
-  const unread = !!pending && p.failed && builtId !== pending.id;
-  const { result: plan, check } = usePlan(pending && !unread ? pending.intent : null, pending?.id ?? 0, p, me, pending?.userText);
+  const built = !!pending && builtId === pending.id;
+  const unread = !!pending && p.failed && !built;
+  const { result: plan, check } = usePlan(pending && !unread ? pending.intent : null, pending?.id ?? 0, built ? { ...p, loading: false, failed: false } : p, me, pending?.userText);
   if (pending && plan && builtId !== pending.id) setBuiltId(pending.id);
   // Follow-up chips for the last answer (from code, see lib/chat/chips.ts), and the card that finished.
   const [chips, setChips] = useState<Chip[]>([]);

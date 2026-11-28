@@ -140,9 +140,9 @@ test("a word typed in full is sent as typed, unless another row was chosen", () 
   assert.equal(enterDoes("/buy $S", at("/buy $S")!, 0, false), "pick");
 });
 
-test("/sell lists what is free in the vault, /unlock what is locked", () => {
+test("/sell lists what is in the vault, /unlock what is locked", () => {
   const mine = mineOf({ mNVDA: { idle: 5n }, mAAPL: { collateral: 5n }, mTSLA: { wallet: 5n } });
-  assert.deepEqual(names(at("/sell $", mine)), ["NVDA"]);
+  assert.deepEqual(new Set(names(at("/sell $", mine))), new Set(["NVDA", "AAPL"]));
   assert.deepEqual(names(at("/unlock $", mine)), ["AAPL"]);
   assert.equal(at("/sell $", none), null);
 });
@@ -170,7 +170,7 @@ test("every request says which version of the chat it comes from", async () => {
 
 test("code refresh, a lost session and another wallet are told apart from a failure", async () => {
   assert.deepEqual(await ask(409, { error: "Stackday was updated. Refresh the page.", code: "refresh" }), { outcome: "refresh" });
-  assert.equal((await ask(409, { error: "other" })).outcome, "failed");
+  assert.deepEqual(await ask(409, { error: "Commands are answered by the app.", code: "command" }), { outcome: "failed", message: "Commands are answered by the app." });
   assert.equal((await ask(401, { error: "Sign in" })).outcome, "sign_in");
   assert.equal((await ask(200, { text: "hi", wallet: "0x1111111111111111111111111111111111111111" })).outcome, "sign_in");
   assert.equal((await ask(200, { text: "hi", wallet: ME.toLowerCase() })).outcome, "reply");
