@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { interpret, type CommandContext, type CommandResult, type Draft } from "./commands.ts";
 import { addressesIn } from "./recipient.ts";
-import { A, cases } from "./test-cases.ts";
+import { A, cases as languageCases } from "./test-cases.ts";
+import { holdout } from "./test-holdout.ts";
 import { ME, positions, tokens, usd, VAULT } from "./test-fixtures.ts";
 import type { InfoContext } from "./info.ts";
 
@@ -19,6 +20,7 @@ const info: InfoContext = {
 };
 const CTX: CommandContext = { held: ["mNVDA", "mAAPL", "mTSLA"], info, now: 1_800_000_000_000, wallet: ME };
 
+const cases = [...languageCases, ...holdout];
 const n2 = (v: string) => String(Number(v));
 /** A result as the short text the cases are written in. */
 function show(r: CommandResult): string {

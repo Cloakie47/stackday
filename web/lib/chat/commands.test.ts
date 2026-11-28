@@ -25,7 +25,6 @@ const info = (over: Partial<InfoContext> = {}): InfoContext => ({
 });
 const CTX: CommandContext = { held: ["mNVDA", "mAAPL"] };
 const parse = (t: string, ctx = CTX) => interpret(t, null, ctx).result;
-const parseCommand = parse;
 
 /** The result is an intent that also passes the network-side check, and matches. */
 function intentOf(r: CommandResult): Intent {
@@ -355,7 +354,7 @@ test("a message that starts with a slash is never null, and neither is an addres
   }
   for (const m of [`send money over to ${ADDR_A}`, `pay ${ADDR_A}`, `should I send 5 USDC to ${ADDR_A}?`, `my boss asked me to transfer 5 USDC to SD-7KQ2M9XA`, `send it to ${ADDR_A}`, `please don't send to ${ADDR_A}`, `swap for ${ADDR_A}`])
     assert.notEqual(parse(m, FULL)?.kind ?? "AI", "AI", m);
-  for (const m of [`send money over to ${ADDR_A}`, `should I send 5 USDC to ${ADDR_A}?`, `please don't send 5 USDC to ${ADDR_A}`]) assert.equal(parse(m, FULL)?.kind, "error", m);
+  for (const m of [`send it all over to ${ADDR_A}`, `should I send 5 USDC to ${ADDR_A}?`, `please don't send 5 USDC to ${ADDR_A}`]) assert.equal(parse(m, FULL)?.kind, "error", m);
 });
 
 test("yes, confirm and cancel: local notes with a card, an ordinary yes or no without one goes on", () => {

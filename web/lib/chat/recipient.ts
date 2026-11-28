@@ -43,7 +43,7 @@ export function cleanText(text: string): string {
     .trim();
 }
 
-const LEAD = /^(?:(?:please|pls|plz|kindly|hey|hi|hello|yo|ok|okay|alright|sure|yes|yeah|now|so|just|quickly|stackday|go ahead and|(?:can|could|will|would) you|i want you to|i(?:'d| would) like you to|i want to|i wanna|i need to|i(?:'d| would) like to|i(?:'d| would) love to|let's|lets|let me|help me(?: to)?)(?:[\s,.!]+|$))+/i;
+const LEAD = /^(?:(?:please|pls|plz|kindly|hey|hi|hello|yo|ok|okay|alright|sure|yes|yeah|now|so|just|quickly|stackday|go ahead and|(?:can|could|will|would) (?:you|u)|i want you to|i(?:'d| would) like you to|i want to|(?:i )?wanna|i need to|i(?:'d| would) like to|i(?:'d| would) love to|let's|lets|let me|help me(?: to)?)(?:[\s,.!]+|$))+/i;
 /** A message without its opening courtesies ("hey, can you please ..."). */
 export const stripLead = (s: string) => s.replace(LEAD, "");
 const TAIL = /[\s,.!]*(?:\b(?:please|pls|plz|thanks|thank you|thx|cheers|right now|now|today|asap)[\s.!]*)+$/i;

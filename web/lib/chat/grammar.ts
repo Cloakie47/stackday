@@ -115,15 +115,15 @@ const FILL: Partial<Record<Cmd, string[]>> = {
   buy: "for into in me shares share stock stocks coin coins more with using on".split(" "),
   weekly: "for into in me shares share stock stocks buy buys purchase plan recurring of on up auto automatic order new".split(" "),
   cancel_plan: "plan plans recurring weekly monthly buy buys purchase for on".split(" "),
-  sell: "position shares share stock stocks holdings holding in tokens token coins coin for me".split(" "),
+  sell: "position shares share stock stocks holdings holding in tokens token coins coin".split(" "),
   earn: "interest on to work earn earning into idle in with usdc start money cash".split(" "),
   stop_earning: "out earning interest from back to wallet usdc money on it".split(" "),
-  borrow: "against on at risk from using with loan holdings stocks assets me position shares".split(" "),
+  borrow: "against on at risk from using with loan holdings stocks assets me position shares as collateral".split(" "),
   repay: "loan loans debt on back against towards".split(" "),
   lock: "as collateral to for in shares share stock tokens token position".split(" "),
-  unlock: "as collateral from shares share stock tokens token position".split(" "),
+  unlock: "as collateral in from shares share stock tokens token position".split(" "),
   withdraw: "to into wallet own back shares share stock tokens token position usdc from money it".split(" "),
-  send: "money cash shares share stock stocks tokens token coin coins".split(" "),
+  send: "money cash in over shares share stock stocks tokens token coin coins".split(" "),
   gift: "gift box boxes with holding containing for shares share stock".split(" "),
 };
 /** Extra words an answer to a question may carry ("make it $5", "the NVDA one", "it's @maria"). */
@@ -189,11 +189,14 @@ export function read(cmd: Cmd, rest: string, opts: { had?: Pieces; answer?: bool
   const found: (keyof Pieces)[] = [];
   const takesTo = cmd === "send" || cmd === "gift";
   let text = rest;
-  if (takesTo) text = text.replace(PERSON, " ");
+  if (takesTo) text = text.replace(PERSON, " ").replace(/\bmy (?:friend|brother|sister|mom|mum|dad|wife|husband|partner) (?=@|0x|sd-)/gi, "");
+  else text = text.replace(/\b(all|everything) (?:that )?i (?:have|own|hold)(?=\s|$)/gi, "$1");
+  if (cmd === "repay") text = text.replace(/\bin full$/i, "all");
   if (cmd === "gift") text = text.replace(/\bas an? gift\b/gi, " ").replace(/\b(?:an? )?(?:gift|stock|surprise gift) box(?:es)?\b/gi, (m) => (/surprise/i.test(m) ? "surprise" : " "));
   const t = wordsOf(text);
   const fill = new Set([...ANY, ...(FILL[cmd] ?? []), ...(opts.answer ? ANSWER : [])]);
   let hint: string | undefined;
+  let loose: string | undefined; // an unknown first word, which may be a name without its @
   let usdc = 0; // 1: as the unit of a number, 2: on its own
   let open = false; // a number with no unit, waiting for the asset right after it
   const set = <K extends keyof Pieces>(k: K, v: NonNullable<Pieces[K]>) => {
@@ -355,6 +358,8 @@ export function read(cmd: Cmd, rest: string, opts: { had?: Pieces; answer?: bool
       open = true;
       continue;
     }
+    // "one twenty" is not twenty.
+    if (l === "one" && numberWord(n)) throw new Unknown(w);
     // The unit of a number already given: "dollars" or "tokens".
     if (opts.answer && p.amount?.k === "num" && p.amount.unit === "bare" && (CUR.test(l) || TOKENS.test(l))) {
       p.amount = { ...p.amount, unit: CUR.test(l) ? "usd" : "tokens" };
@@ -366,12 +371,14 @@ export function read(cmd: Cmd, rest: string, opts: { had?: Pieces; answer?: bool
       continue;
     }
     if (takesTo && i === 0 && !opts.answer && /^[a-z0-9_]{3,20}$/.test(l) && !fill.has(l)) {
-      hint = l;
+      hint = loose = l;
       continue;
     }
     if (!fill.has(l)) throw new Unknown(w);
   }
-  // Letters-only leftovers are settled: what does USDC mean here?
+  // "gift ideas for @maria": with a real recipient there, the loose word was not a name.
+  if (loose && p.to) throw new Unknown(loose);
+  // What does USDC mean here?
   if (usdc && (cmd === "send" || cmd === "withdraw")) {
     if (p.asset && p.asset !== "USDC" && usdc === 2) bad("That has two different assets. Use just one.");
     if (!p.asset) set("asset", "USDC");

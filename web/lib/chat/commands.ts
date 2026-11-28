@@ -190,7 +190,6 @@ const draftOf = (cmd: Cmd, p: Pieces, st: State, misses = 0): Draft => ({
 
 /** Kind of a chip for these pieces: /borrow without an amount only shows information. */
 const chipKind = (cmd: Cmd, p: Pieces): Chip["kind"] => (cmd === "borrow" && !p.amount ? "question" : "action");
-const nameOf = (s: string) => (s === "USDC" ? "USDC" : (assetBySymbol(s)?.name ?? s));
 
 type Ask = Extract<CommandResult, { kind: "ask" }>;
 
@@ -430,7 +429,7 @@ function order(body: string, slash: boolean, st: State): (Interpreted & { cmd: C
   }
   const { p, hint } = reading;
   // "pay off my loan" means all of it.
-  if (cmd === "repay" && /^pay off\b/.test(low) && !p.amount) p.amount = { k: "all" };
+  if (cmd === "repay" && /^pay off\b.*\b(?:loans?|debt)$/.test(low) && !p.amount) p.amount = { k: "all" };
   if (weak && !slash && DEFS[cmd].needs.some((k) => p[k] === undefined)) return null;
   // "send help": a loose word right after the verb is only a name when the rest is a whole order.
   if (hint && !slash && !p.to && !/\bto\b/i.test(rest) && (!p.amount || (cmd === "send" && !p.asset))) return null;
@@ -557,11 +556,11 @@ function run(s: string, d: Draft | null, st: State): Interpreted {
   if (nonAscii(body) && /^(?:send|gift|transfer)\b/i.test(body)) return { result: error("Plain letters and numbers only, please. Nothing was prepared."), draft: null };
 
   // An address, ID or @name on its own, with no open question.
-  if (!quoted && !nonAscii(body) && orderLike(s) && !twoRecipients(body) && (explicitRecipients(body).address.length || explicitRecipients(body).id.length)) {
+  if (!verbOf(body) && !quoted && !nonAscii(body) && orderLike(s) && !twoRecipients(body) && (explicitRecipients(body).address.length || explicitRecipients(body).id.length)) {
     try {
       const { p, found } = read("send", body, { answer: true });
       if (found.length === 1 && p.to) return finish("send", p, st);
-      if (p.to && p.asset && p.amount && !verbOf(body)) return { result: error('Start with the word "send" if you want to send it, for example: send 5 USDC to @maria. Nothing was prepared.'), draft: null };
+      if (p.to && p.asset && p.amount) return { result: error('Start with the word "send" if you want to send it, for example: send 5 USDC to @maria. Nothing was prepared.'), draft: null };
     } catch (e) {
       if (e instanceof Bad) return { result: error(e.message), draft: null };
       if (!(e instanceof Unknown)) throw e;
