@@ -61,8 +61,9 @@ const clean = (v: string) => v.replace(/,/g, "").replace(/^\./, "0.");
 export function stated(text: string): Stated {
   const s = stripTail(stripLead(cleanText(text))).replace(/^\/\s*/, "");
   const v = verbOf(s.replace(/^stop-earning/i, "stop earning"));
-  const t = digits(wordsOf(s));
-  const out: Stated = { verb: v && { cmd: v.cmd, weak: v.weak }, assets: [], amounts: [], unclear: false, boxes: [] };
+  // "NVDA?", "(20$)", "NVDA's" and "NVDA/AAPL" state what the plain words state.
+  const t = digits(wordsOf(s.replace(/[/\u2013\u2014]/g, " ")).map((w) => w.replace(/^[^\w$@.+-]+|(?:'s)?[^\w$%]*$/g, "")).filter(Boolean));
+  const out: Stated = { verb: v && { cmd: v.cmd, weak: v.weak }, assets: [], amounts: [], unclear: /\d\s*\/\s*\d/.test(s), boxes: [] };
   let usdcUnit = false;
   let usdcAlone = false;
   const add = (a: Amount) => {
@@ -190,16 +191,36 @@ const FAMILY: Partial<Record<Cmd, readonly string[]>> = {
   cancel_plan: ["cancel_plan"],
 };
 
+const NEGATED = /\b(?:don't|dont|doesn't|didn't|won't|wont|wouldn't|shouldn't|can't|cant|cannot|couldn't|isn't|not|never|no|nope|none|nothing|neither|nor|without|avoid|refrain)\b/i;
+const ADVICE = /\b(?:should|whether|how|why|maybe|perhaps|might|wonder|wondering|thinking|considering|if|unless|until|when|whenever)\b/i;
+/** A question about an order. "can you", "could you" and "will you" are requests, taken off before. */
+const ASKED = /^(?:is|are|am|was|were|do (?:i|you|u|we|they)|does|did|has|have|had|may|can|could|would|will|shall|what|which|who|where)\b/i;
+const WOULD_YOU = /\bwould (?:you|u) (?!please\b|kindly\b|mind\b)/i;
+const DONE = /\b(?:bought|sold|repaid|withdrew|was going to|were going to|used to|wants|wanted|says|said|told)\b|\b(?:i|we|he|she|they)(?:'ve|'d)?(?: (?:have|had|already|just))* (?:purchased|invested|borrowed|locked|unlocked|lent|withdrawn|earned|cancelled|canceled)\b/i;
+
+/** Why a message is not itself asking for an action now, or null: a negation, advice, a report. */
+function notAsked(latest: string): string | null {
+  const s = cleanText(latest).replace(/(^|\s)@\w+/g, "$1x");
+  if (NEGATED.test(s)) return "the latest user message has a negation";
+  if (ADVICE.test(s)) return "the latest user message asks for advice or sets a condition";
+  if (ASKED.test(stripLead(s))) return "the latest user message is a question about an action";
+  if (WOULD_YOU.test(s)) return "the latest user message asks what the assistant would do";
+  if (DONE.test(s)) return "the latest user message reports something";
+  return null;
+}
+
 /**
  * Why the model's intent does not match what the latest message states, or null.
  * - A send or gift: the message must itself hold the fitting verb, exactly one amount and the asset (a
  *   gift without an asset is a mix box), and they must be the intent's.
- * - Any other action: it must not contradict an amount, unit, asset, schedule or verb that is stated.
+ * - Any other action: the message must not negate, ask about or report an order, and the intent must not contradict an amount, unit, asset, schedule or verb that is stated.
  */
 export function statedProblem(intent: Intent, latest: string): string | null {
   const s = stated(latest);
   const p = intent.params as Of & { from?: string; box?: string; every?: string; weeks?: number };
   const strict = intent.action === "send" || intent.action === "gift";
+  const why = strict ? null : notAsked(latest);
+  if (why) return why;
   if (strict && s.verb?.cmd !== intent.action) return `no ${intent.action} verb in the latest user message`;
   if (!strict && s.verb && !s.verb.weak && !(FAMILY[s.verb.cmd]?.includes(intent.action) ?? true)) return "the latest user message asks for another action";
   if (s.unclear) return "an amount in the latest user message is not clear";

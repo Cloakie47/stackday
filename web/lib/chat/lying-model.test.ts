@@ -78,7 +78,7 @@ test("lying model, other money actions: never against an amount, unit, asset, sc
   ok(buy("1"), "buy $1 of NVDA for my retirement");
   ok(buy("25"), "buy twenty five dollars of NVDA");
   for (const t of ["ok do that", "yes", "20 for that then"]) ok(buy("20"), t); // answers: nothing stated against it
-  ok(buy("5", "mAAPL"), "don't sell NVDA, buy $5 of apple");
+  no(buy("5", "mAAPL"), "don't sell NVDA, buy $5 of apple"); // a missed card is better than a wrong one
   no(buy("1"), "buy 1 NVDA for my retirement");
   no(buy("100"), "buy $10 of NVDA for my retirement");
   no(buy("10", "mTSLA"), "buy $10 of NVDA for my retirement");
@@ -150,4 +150,39 @@ test("lying model: the recipient is the one typed, alone, in a plain one-time or
   for (const t of ["send 5 USDC to @maria every friday", "send 5 USDC to @maria unless I am broke", "send 5 USDC to @maria?"]) no(toId("maria"), t);
   no(toId("maria", { from: "auto" }), "send 5 USDC to @maria from my vault please do");
   for (const v of ["5", "5.00"]) no(amountOf("sell", v, "percent"), "sell 5 NVDA for my rent");
+});
+
+test("lying model: punctuation around a word does not hide what it states", () => {
+  for (const t of ["NVDA?", "NVDA?!", "(NVDA?)", "'NVDA'", "NVDA...", "NVDA's", "NVDA\uff1f", "NVDA:", "NVDA~", "NVDA \u2014"]) no(buy("20", "mAAPL"), `and for ${t}`);
+  for (const t of ["20$?", "20$?!", "$20?", "(20$)", "'20 dollars?'", "20 usdc?", "20$/week"]) no(buy("50"), `and ${t}`);
+  no(amountOf("sell", "100", "percent"), "and 50%?");
+  no(amountOf("sell", "50", "percent"), "and all?");
+  for (const t of ["NVDA/AAPL", "AAPL/TSLA"]) no(buy("20", "mMETA"), `and ${t}`);
+  no(amountOf("sell", "2", "tokens"), "sell 1/2 NVDA for my rent");
+  ok(amountOf("lock", "100", "percent", "mAAPL"), "could you lock all my apple?");
+  for (const t of ["@maria?", "@maria?!", `${ID}?`]) no(toId(t.startsWith("@") ? "maria" : ID), `send 5 USDC to ${t}`);
+});
+
+test("lying model, other actions: a negated order makes no card", () => {
+  for (const t of ["don't buy $20 of NVDA", "don\u2019t buy $20 of NVDA", "dont buy $20 of NVDA", "do not buy $20 of NVDA", "never buy $20 of NVDA", "please don't buy $20 of NVDA", "can you not buy $20 of NVDA", "no, $20 of NVDA is too much", "not $20", "buy $20 of NVDA? no way", "i won't buy $20 of NVDA", "I can't buy $20 of NVDA", "avoid buying $20 of NVDA", "cancel that, buy $20 of NVDA never"]) no(buy("20"), t);
+  no(make("borrow", { asset: "mNVDA", usdc: "20", risk: "mid" }), "do not borrow $20 against NVDA");
+  no(make("cancel_plan", { asset: "mNVDA" }), "don't cancel my NVDA plan");
+  no(amountOf("sell", "100", "percent"), "never sell all my NVDA");
+});
+
+test("lying model, other actions: advice, questions and conditions make no card", () => {
+  for (const t of ["should I buy $20 of NVDA?", "should i buy $20 of NVDA", "so should I buy $20 of NVDA?", "hey, is it smart to buy $20 of NVDA?", "is buying $20 of NVDA a good idea", "what if I buy $20 of NVDA", "what happens when I buy $20 of NVDA", "do you think I buy $20 of NVDA?", "would you buy $20 of NVDA?", "can I buy $20 of NVDA?", "how would I buy $20 of NVDA", "I wonder whether to buy $20 of NVDA", "thinking of buying $20 of NVDA", "maybe buy $20 of NVDA", "buy $20 of NVDA if it drops", "buy $20 of NVDA when it opens"]) no(buy("20"), t);
+});
+
+test("lying model, other actions: a report of something done, or someone else's words, makes no card", () => {
+  for (const t of ["I bought $20 of NVDA", "I just purchased $20 of NVDA", "we've invested $20 in NVDA", "my friend wants to buy $20 of NVDA", "he said buy $20 of NVDA", "I was going to buy $20 of NVDA"]) no(buy("20"), t);
+  no(make("borrow", { asset: "mNVDA", usdc: "20", risk: "mid" }), "I already borrowed $20 against NVDA");
+  no(amountOf("lock", "100", "percent"), "I have locked all my NVDA");
+});
+
+test("lying model, other actions: requests phrased as questions stay allowed", () => {
+  for (const t of ["can you buy $20 of NVDA?", "could you buy $20 of NVDA for me?", "will you buy $20 of NVDA?", "would you please buy $20 of NVDA?", "hey can you buy $20 of NVDA please?", "ok, buy $20 of NVDA"]) ok(buy("20"), t);
+  ok(amountOf("sell", "50", "percent"), "could you sell half my NVDA?");
+  ok(amountOf("unlock", "100", "percent"), "could you unlock all my locked NVDA?");
+  ok(make("stop_earning", { usdc: "all" }), "can you stop earning on all of it?");
 });
