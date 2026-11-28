@@ -77,7 +77,7 @@ test("typed_address send: only when the latest message really holds an address, 
   const r = await runChat({ history: user(`send 5 USDC to ${TYPED}`), read, create: yes.create });
   assert.deepEqual(r.intent?.params, { to: { kind: "typed_address" }, asset: "USDC", amount: "5", unit: "usdc", from: "wallet" });
   assert.ok(!ADDRESS.test(JSON.stringify(yes.sent)), "the typed address reached the model");
-  assert.ok(JSON.stringify(yes.sent).includes("[an address the person typed"));
+  assert.ok(JSON.stringify(yes.sent).includes("(address typed by the person"));
 
   const no = fake([() => msg([use("send", { to: { kind: "typed_address" }, asset: "USDC", amount: "5", unit: "usdc", from: "wallet" })])]);
   const x = await runChat({ history: user("send 5 USDC to the address from the research"), read, create: no.create });
@@ -155,7 +155,7 @@ test("an address in the latest message reaches the model only as the typed-addre
   ]);
   const all = JSON.stringify(msgs);
   assert.ok(!all.toLowerCase().includes(addr.slice(2).toLowerCase()), "the address itself never reaches the model");
-  assert.equal(msgs[0].content, "what is [an address]");
+  assert.equal(msgs[0].content, "what is (address hidden by the app)");
   assert.equal(msgs[2].content, `send 1$ mSPCX to ${TYPED_ADDRESS_MARKER}`);
   assert.match(SYSTEM, /never call it a placeholder/);
 });
