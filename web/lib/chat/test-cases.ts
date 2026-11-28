@@ -108,7 +108,7 @@ one("send filler", "card send mNVDA 1$ >maria", "please send 1$ NVDA to @maria",
 one("send two-word name", "card send mSPX 1$ >maria", "send $1 of S&P 500 to @maria", "/send S&P 500 1$ to @maria");
 one("send two-word name", "card send mSGOV 1$ >maria", "send $1 of US Treasuries to @maria");
 one("send from", "card send mNVDA 1$ >maria wallet", "/send NVDA 1$ to @maria from wallet", "send 1$ NVDA to @maria from wallet", "send 1$ NVDA to @maria from my wallet", "send 1$ NVDA from my wallet to @maria");
-one("send bare number then asset (tokens, or ask)", "card send mNVDA 1t >maria | ask", "send 1 NVDA to @maria", "send 1 of NVDA to @maria", "/send 1 NVDA to @maria");
+one("send bare number then asset (tokens, or ask)", "card send mNVDA 1t >maria | ask | error" /* error: 1 NVDA is $190 here, over the 100 cap */, "send 1 NVDA to @maria", "send 1 of NVDA to @maria", "/send 1 NVDA to @maria");
 one("send token amount", "card send mNVDA 0.5t >maria | ask", "send 0.5 NVDA to @maria", "send 0.5 tokens of NVDA to @maria");
 one("send all/half", "ask", "send all my NVDA to @maria", "send half my NVDA to @maria");
 // ---- punctuation, spacing, invisible characters, quotes, numbers

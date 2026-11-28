@@ -429,6 +429,8 @@ function order(body: string, slash: boolean, st: State): (Interpreted & { cmd: C
     return fail(`${dontKnow(e.message)} ${usageLine(cmd)}`, [HELP]);
   }
   const { p, hint } = reading;
+  // "pay off my loan" means all of it.
+  if (cmd === "repay" && /^pay off\b/.test(low) && !p.amount) p.amount = { k: "all" };
   if (weak && !slash && DEFS[cmd].needs.some((k) => p[k] === undefined)) return null;
   // "send help": a loose word right after the verb is only a name when the rest is a whole order.
   if (hint && !slash && !p.to && !/\bto\b/i.test(rest) && (!p.amount || (cmd === "send" && !p.asset))) return null;
