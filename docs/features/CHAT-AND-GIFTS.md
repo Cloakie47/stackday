@@ -100,6 +100,19 @@ The message box also takes short commands, answered in code in the browser with 
 
 Code: `web/components/chat/composer.tsx` (message box and lists), `web/components/chat/info-cards.tsx` (info cards), `web/lib/chat/commands.ts` (parsing).
 
+### 1.5b What the model is sent
+
+The app answers commands and plain orders in code first. Only what is left goes to `POST /api/chat`.
+
+- **Version.** Every request carries `x-stackday-chat` (`web/lib/chat/version.ts`). Another version, or none, gets 409 "Stackday was updated. Refresh the page." before any limit or model call. A message that starts with "/" (also behind invisible characters) gets 409 too.
+- **History** (`web/lib/chat/history.ts`). Messages of another version, local answers, failed answers with the message they answered, commands and messages nobody answered are dropped in the browser and again on the server.
+- **Cards** are kept as an action and an outcome from a fixed list (shown, signed, closed, expired, refused). The server writes the sentence, for example "[App: the send card was signed]". An unknown value refuses the request, and a message that imitates such a line is changed so it no longer looks like one.
+- **Portfolio** is a second system block after the cached instructions, never part of the person's message. No usernames or gift text are in it. If the chain could not be read it says so, never zero.
+- **Addresses** never reach the model. In the latest message one becomes a marker; earlier ones read "(address hidden by the app)", and earlier IDs and @names "(person hidden by the app)".
+- **Sends and gifts** the model asks for need the recipient and a plain order in the person's latest message.
+- **Answers** come back as `answer`, `card` or `failed`. Failed ones never enter the history.
+- **Errors** say the true thing: out of credit, not set up, busy, overloaded, too slow, the minute limit, the daily limit, or a limit counter that cannot be reached. Error text from the API is never shown.
+
 ### 1.6 What it costs
 
 Claude API on the same workspace as research, or its own workspace with its own monthly limit (founder sets it). A chat turn is a few thousand tokens, so a demo costs cents.
