@@ -294,8 +294,8 @@ export function PrivateRecords({ address, role }: { address: string | undefined;
   }
   return (
     <Card
-      title={role === "employer" ? "Private payroll record" : "Private pay record"}
-      tip="For your own books. Export it to share with an accountant or auditor. Amounts on chain stay encrypted; this record is the readable copy."
+      title={role === "employer" ? "Payroll record" : "Pay record"}
+      tip="For your own books: the private and normal payments made in this browser. Export it to share with an accountant or auditor. Private amounts stay encrypted on chain, and this record is the readable copy. Normal payments are public on chain."
       action={
         <Button size="sm" variant="secondary" onClick={exportCsv}>
           Export CSV

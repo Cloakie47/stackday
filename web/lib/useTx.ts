@@ -8,6 +8,7 @@ import { useAccount, usePublicClient, useWalletClient, useWriteContract } from "
 import { CHAIN_ID, type Address } from "./contracts";
 import { refreshAll } from "./refresh";
 import { explainTxError } from "./txError";
+import { WRONG_NETWORK } from "./walletChain";
 
 export type Call = {
   label: string;
@@ -69,7 +70,7 @@ export function useTx() {
       // The pre-checks read Base Sepolia, so a wallet on any other network must not sign: it would
       // send to the wrong chain (with real gas on mainnet) while the receipt wait polls Base Sepolia.
       if (chainId !== CHAIN_ID) {
-        setState({ busy: false, error: "Your wallet is on another network. Switch it to Base Sepolia, then try again." });
+        setState({ busy: false, error: WRONG_NETWORK });
         return false;
       }
       let hash: `0x${string}` | undefined;
@@ -78,6 +79,9 @@ export function useTx() {
       try {
         if (calls.length > 1 && walletClient && (await canBatchAtomically(walletClient, address))) {
           setState({ busy: true, step: `${calls.length} steps in one signature` });
+          // viem does not stop sendCalls on another network (it passes the chain id and the wallet
+          // must honour it), so read the wallet's live network right before asking it to sign.
+          if ((await walletClient.getChainId()) !== CHAIN_ID) throw new Error(WRONG_NETWORK);
           const { id } = await walletClient.sendCalls({
             account: address,
             chain: baseSepolia,
