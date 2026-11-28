@@ -29,7 +29,7 @@ const verbFits = (v: NonNullable<Stated["verb"]>, action: string) => v.weak || v
 
 /** Why the intent holds something the person did not type in `messages` (oldest first), or null. */
 export function typedProblem(intent: Intent, messages: readonly string[]): string | null {
-  const said = messages.map((m) => stated(m.replace(/?/g, " "))); // "NVDA?" names NVDA too
+  const said = messages.map((m) => stated(m.replaceAll("?", " "))); // "NVDA?" names NVDA too
   const p = intent.params as Pieces;
   if (intent.action !== "cancel_plan" && !said.some((s) => !s.unclear && s.amounts.some((a) => isAmount(a, p)))) return "the person did not type that amount";
   if (p.asset && p.asset !== "every_loan" && !said.some((s) => s.assets.includes(p.asset!))) return "the person did not type that asset";
