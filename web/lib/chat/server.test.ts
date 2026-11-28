@@ -128,7 +128,7 @@ test("the portfolio text holds no address, no username and no gift text", () => 
 test("kind: answer, card and failed", async () => {
   const kind = async (h: ChatTurn[], s: Awaited<ReturnType<CreateFn>>[]) => (await run(h, s)).r.kind;
   assert.equal(await kind([u("hi")], [say("hello")]), "answer");
-  assert.equal(await kind([u("buy")], [msg([toolUse("buy", { asset: "mNVDA", usdc: "5" })])]), "card");
+  assert.equal(await kind([u("buy $5 of NVDA")], [msg([toolUse("buy", { asset: "mNVDA", usdc: "5" })])]), "card");
   assert.equal(await kind([u("x")], [msg([{ type: "text", text: "no" }], "refusal")]), "failed");
   assert.equal(await kind([u("x")], [say("")]), "failed");
   assert.equal(await kind([u("x")], [msg([{ type: "text", text: "cut" }], "max_tokens")]), "answer");

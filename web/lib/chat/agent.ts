@@ -1,9 +1,9 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
-import * as commands from "./commands.ts";
 import { CARD_OUTCOMES, cleanWire, MAX_WIRE_CHARS, type CardMark, type WireMsg } from "./history.ts";
 import { ACTION_SCHEMAS, CARD_CAP_USDC, parseAction, SEND_CAP_USDC, type ActionName, type Intent, type SafeIssue } from "./intent.ts";
-import { recipientProblem } from "./recipient.ts";
+import { addressesIn, explicitRecipients, orderLike, recipientInText, recipientProblem } from "./recipient.ts";
+import { typedProblem } from "./typed.ts";
 
 export { recipientProblem };
 import { ALL_TOOLS, ASSET_LIST, EXPLAIN_TOPICS, isActionTool, READ_TOOL_NAMES, type ExplainTopic } from "./tools.ts";
@@ -171,21 +171,38 @@ const TAINTED_ACTION = "This answer included research text from outside sources,
 const ONE_MESSAGE = "Type it in one message, for example: send 1$ SPCX to @name";
 export const RECIPIENT_NOT_TYPED = `Nothing was prepared. I only prepare a send or a gift from one plain order that names exactly one recipient: a Stackday ID, an @username or a 0x address that you type yourself. ${ONE_MESSAGE}`;
 export const NOT_AN_ORDER = `I only prepare a send or a gift when your message plainly asks for it. ${ONE_MESSAGE}`;
+const MISMATCH = "That did not match what you typed, so nothing was prepared.";
+export const NOT_MATCHED = `${MISMATCH} Type it in one message, for example: buy $20 of NVDA`;
+export const NOT_MATCHED_SEND = `${MISMATCH} ${ONE_MESSAGE}`;
 const DECLINED = "The assistant declined to answer that. Nothing was prepared. Try asking in another way.";
 const TOO_SLOW = "Sorry, that took too long. Try a simpler question.";
 
-// SHIM: package A's commands.ts exports orderLike. Until it is merged this stricter stand-in is used.
-const standIn = (t: string) => !/[?"“”\n]|\b(?:not|never|don['’]?t|if|unless|when|should|could|would|can|why|how|what|who)\b/i.test(t);
-const orderLike = (text: string): boolean => ((commands as unknown as { orderLike?: (t: string) => boolean }).orderLike ?? standIn)(text);
+/** The app's own second layer for a send or gift, whatever recipient.ts says: the latest message asks for one. */
+export const saysSend = (latest: string) => /(?<![@\w])(?:send|gift|transfer|pay|give|wire|move)\b/i.test(latest);
 
-/** Why a send or gift may not become a card, or null. The recipient and the order are both the person's own. */
-function sendProblem(intent: Intent, latest: string): { text: string; error: string } | null {
-  if (intent.action !== "send" && intent.action !== "gift") return null;
-  const recipient = recipientProblem(intent, latest);
-  if (recipient) return { text: RECIPIENT_NOT_TYPED, error: recipient };
-  // orderLike only rules messages out: a recipient on its own is not an order for one either.
-  const verb = /(?<![@\w])(?:send|gift|transfer|pay|give|wire|move)\b/i.test(latest);
-  return verb && orderLike(latest) ? null : { text: NOT_AN_ORDER, error: "the latest user message is not a plain order" };
+/** Why an action the model proposed may not become a card (for the log), or null. */
+function actionProblem(intent: Intent, latest: string, typed: readonly string[]): string | null {
+  const problem = recipientProblem(intent, latest);
+  if (problem) return problem;
+  if ((intent.action === "send" || intent.action === "gift") && !(saysSend(latest) && orderLike(latest))) return "the latest user message is not a plain order";
+  return typedProblem(intent, typed);
+}
+
+/** What the person reads when an action was refused: worked out from the intent and their own message. */
+export function refusalText(intent: Intent, latest: string): string {
+  if (intent.action !== "send" && intent.action !== "gift") return NOT_MATCHED;
+  const said = latest.replace(/\?/g, " "); // "@maria?" names @maria too
+  const { address, id } = explicitRecipients(said);
+  const all = new Set([...address, ...id, ...addressesIn(said).map((x) => x.toLowerCase())]);
+  const asked = intent.action === "gift" ? intent.params.recipient_id : intent.params.to.kind === "id" ? intent.params.to.id : null;
+  if (all.size !== 1 || !(asked === null ? address.length === 1 : recipientInText(asked, said))) return RECIPIENT_NOT_TYPED;
+  return orderLike(latest) && saysSend(latest) ? NOT_MATCHED_SEND : NOT_AN_ORDER;
+}
+
+/** The person's own messages the model can see since the last card: what a new card may be made of. */
+function typedSinceCard(history: ChatTurn[]): string[] {
+  const turns = cleanWire(history).slice(-MAX_HISTORY_TURNS);
+  return turns.slice(turns.findLastIndex((t) => t.card) + 1).filter((t) => t.role === "user").map((t) => t.text.slice(0, MAX_TURN_CHARS));
 }
 
 /** Schema failures the model may fix in one more try per turn (the tool_result names only fields and codes). */
@@ -324,10 +341,10 @@ export async function runChat(p: {
       for (const a of actions) {
         const parsed = parseAction(a.name, a.input);
         if (parsed.ok) {
-          const problem = sendProblem(parsed.intent, latest);
-          log.push({ tool: a.name, input: a.input, ok: !problem, ...(problem ? { error: problem.error } : {}) });
-          // A recipient the person did not type is never retried: the model cannot fish for one.
-          if (problem) return end("failed", problem.text);
+          const problem = actionProblem(parsed.intent, latest, typedSinceCard(p.history));
+          log.push({ tool: a.name, input: a.input, ok: !problem, ...(problem ? { error: problem } : {}) });
+          // Never retried: the model cannot fish for a recipient or an amount that passes.
+          if (problem) return end("failed", refusalText(parsed.intent, latest));
           return end("card", said, parsed.intent);
         }
         log.push({ tool: a.name, input: a.input, ok: false, error: parsed.error });
