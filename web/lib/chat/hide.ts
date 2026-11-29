@@ -167,11 +167,10 @@ const PERSON_RULES: Rule[] = [
   rule(re(`(?<![a-z0-9])sd${SEP}{0,3}[a-z0-9]{4,}`), (m) => (/\d|-/.test(m[0]) ? HIDDEN_PERSON : null)),
   rule(re(`(?<![a-z0-9])s${SEP}{1,3}d${SEP}{1,3}[a-z0-9](?:${SEP}{1,3}[a-z0-9]){7}${END}`), HIDDEN_PERSON),
   rule(/(?<![\p{L}\p{N}])[a-z0-9]{8}(?![\p{L}\p{N}])/gu, (m) => (digitAndLetter(m[0]) && !/^\d+[a-z]+$|^[a-z]+\d+$/.test(m[0]) ? HIDDEN_PERSON : null)),
-  // @names (and e-mail addresses): letter by letter, after a space, "(at)".
+  // @names (and e-mail addresses): letter by letter, after a space, "(at)". The word "@username" names nobody.
   rule(re(`@${SEP}{0,3}[a-z0-9_](?:${SEP}{1,3}[a-z0-9_]${END}){2,}`), HIDDEN_PERSON),
-  rule(/[\p{L}\p{N}_.+-]{0,64}@(?:[^\s@,;!?()[\]{}"<>|][^\s,;!?()[\]{}"<>|]*|@+[^\s,;!?()[\]{}"<>|]+|\s{1,3}(?=[\p{L}_])[^\s,;!?()[\]{}"<>|]+)/gu, HIDDEN_PERSON),
+  rule(/[\p{L}\p{N}_.+-]{0,64}@(?:[^\s@,;!?()[\]{}"<>|][^\s,;!?()[\]{}"<>|]*|@+[^\s,;!?()[\]{}"<>|]+|\s{1,3}(?=[\p{L}_])[^\s,;!?()[\]{}"<>|]+)/gu, (m) => (/^@username[.:]?$/.test(m[0]) ? null : HIDDEN_PERSON)),
   rule(/[([{]\s{0,2}at\s{0,2}[)\]}]\s{0,2}[^\s,;!?()[\]{}"<>|]+/g, HIDDEN_PERSON),
-  namedUser,
 ];
 
 /** Only the app writes "[App: ...]" lines and <portfolio> or <untrusted_...> blocks. */
@@ -186,5 +185,5 @@ export const hideAddresses = (s: string) => apply(s, ADDRESS_RULES);
 export const hidePeople = (s: string) => apply(s, PERSON_RULES);
 /** No line or block that imitates one of the app's. */
 export const defuse = (s: string) => apply(s, FAKE_RULES);
-/** A message of the conversation, safe to send to the model. */
-export const hideAll = (s: string) => apply(s, [...ADDRESS_RULES, ...PERSON_RULES, ...FAKE_RULES]);
+/** A message of the conversation, safe to send to the model: also the name after "user" or "username". */
+export const hideAll = (s: string) => apply(s, [...ADDRESS_RULES, ...PERSON_RULES, namedUser, ...FAKE_RULES]);

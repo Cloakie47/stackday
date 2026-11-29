@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as agent from "./agent.ts";
-import { CANNOT_ACT, runChat, SYSTEM, type ChatTurn, type CreateFn, type ReadHandlers } from "./agent.ts";
+import { CANNOT_ACT, redact, runChat, SYSTEM, type ChatTurn, type CreateFn, type ReadHandlers } from "./agent.ts";
 import { COMMANDS, interpret } from "./commands.ts";
 import { ACTION_NAMES, ACTION_SCHEMAS } from "./intent.ts";
 import * as tools from "./tools.ts";
@@ -133,6 +133,12 @@ test("the prompt never says the assistant can prepare, sign or make a card", () 
 
 test("the explanations do not offer cards made by the assistant", () => {
   for (const t of Object.values(EXPLANATIONS)) assert.doesNotMatch(t, /ask the assistant/i);
+});
+
+test("hiding leaves the app's own words alone", () => {
+  for (const t of [...Object.values(EXPLANATIONS), CANNOT_ACT, ...EXAMPLE_LINES, SYSTEM]) assert.equal(redact(t), t);
+  for (const t of ["type an @username.", "RECIPIENT is an @username, a Stackday ID"]) assert.equal(redact(t), t);
+  for (const t of ["@username1", "bob@username", "@username.eth"]) assert.notEqual(redact(t), t);
 });
 
 test("nothing written for people or the model has an em dash", () => {
