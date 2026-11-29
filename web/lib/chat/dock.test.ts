@@ -164,7 +164,7 @@ const ask = (status: number, body: unknown) => askServer([{ role: "user", text: 
 test("every request says which version of the chat it comes from", async () => {
   let seen: RequestInit | undefined;
   await askServer([{ role: "user", text: "hi" }], ME, (async (_: string, init: RequestInit) => ((seen = init), new Response('{"text":"a"}'))) as unknown as typeof fetch);
-  assert.equal((seen!.headers as Record<string, string>)["x-stackday-chat"], "2");
+  assert.equal((seen!.headers as Record<string, string>)["x-stackday-chat"], "3"); // SHIM (R2-C): CHAT_CLIENT is 3
   assert.deepEqual(JSON.parse(seen!.body as string), { messages: [{ role: "user", text: "hi" }] });
 });
 

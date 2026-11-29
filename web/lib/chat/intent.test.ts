@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import deployment from "../deployment.json" with { type: "json" };
 import { ACTION_SCHEMAS, ASSET_SYMBOLS, parseAction, parseIntent } from "./intent.ts";
-import { ACTION_TOOLS } from "./tools.ts";
 
 test("the asset allowlist is exactly the deployed symbols", () => {
   assert.deepEqual([...ASSET_SYMBOLS], (deployment as { assetSymbols: string[] }).assetSymbols);
@@ -28,7 +27,7 @@ test("no intent can carry a receiver, address or to field: unknown fields refuse
     const keys = Object.keys(schema.shape);
     for (const bad of ["to", "receiver", "address"]) if (!(name === "send" && bad === "to")) assert.ok(!keys.includes(bad), `${name}.${bad}`);
   }
-  for (const t of ACTION_TOOLS) for (const bad of ["to", "receiver", "address"]) if (!(t.name === "send" && bad === "to")) assert.ok(!(bad in (t.input_schema.properties as object)));
+  // SHIM (R2-C): the model has no action tools any more, so there are none to check here.
   // send.to cannot hold an address in any form.
   const send = (to: unknown) => parseAction("send", { to, asset: "USDC", amount: "5", unit: "usdc", from: "wallet" }).ok;
   assert.equal(send({ kind: "id", id: "SD-ABCD2345" }), true);

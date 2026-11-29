@@ -55,7 +55,7 @@ async function post(body: unknown, headers: Record<string, string> = {}) {
   calls.limit = 0;
   calls.model = [];
   calls.other = [];
-  const res = await POST(new Request("http://x.test/api/chat", { method: "POST", headers: { cookie: cookie(), "x-stackday-chat": "2", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) }));
+  const res = await POST(new Request("http://x.test/api/chat", { method: "POST", headers: { cookie: cookie(), "x-stackday-chat": "3", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) }));
   return { status: res.status, body: (await res.json()) as Record<string, unknown>, headers: res.headers };
 }
 const ask = (text: string) => ({ messages: [{ role: "user", text }] });
@@ -75,7 +75,7 @@ test("a current client gets an answer with its kind", async () => {
 });
 
 test("an old client (no header, or another version) is refused before any limit or model call", async () => {
-  for (const v of ["", "1", "3"]) {
+  for (const v of ["", "1", "2", "4", "03"]) {
     // The founder's old conversation, exactly as the old page sends it.
     const r = await post({ messages: [{ role: "user", text: `send 1$ mSPCX  to ${ADDR}` }, { role: "assistant", text: "a placeholder" }, { role: "user", text: "/send" }] }, { "x-stackday-chat": v });
     assert.equal(r.status, 409);
@@ -90,7 +90,7 @@ test("an old client is told to refresh even when it is signed out", async () => 
 });
 
 test("a command never reaches the limit or the model", async () => {
-  for (const t of ["/send", " /send 5 USDC", "​/send", "／send", "/ send"]) {
+  for (const t of ["/send", " /send 5 USDC", "\\/send", ".\u200b/send", "\u2797/send", "\u2571send", "\ud834\udd00/send", "​/send", "／send", "/ send"]) {
     const r = await post(ask(t));
     assert.equal(r.status, 409, t);
     assert.equal(r.body.code, "command");
@@ -118,19 +118,23 @@ test("history is cleaned again on the server and outcomes are written there", as
   assert.ok(!/500 *"|nobody answered|\/send 1|582fce4e/i.test(JSON.stringify(JSON.parse(sent).messages)));
 });
 
-test("a refused answer comes back as failed, with no intent", async () => {
+test("a refused answer comes back as failed", async () => {
   model = () => Response.json({ content: [], stop_reason: "refusal", type: "message", role: "assistant" });
   const r = await post(ask("hi"));
   assert.equal(r.status, 200);
   assert.equal(r.body.kind, "failed");
-  assert.equal(r.body.intent, null);
 });
 
-test("a card comes back as card", async () => {
-  model = () => Response.json({ content: [{ type: "tool_use", id: "t", name: "buy", input: { asset: "mNVDA", usdc: "5" } }], stop_reason: "tool_use", type: "message", role: "assistant" });
+test("the response has no intent, whatever the model asks for, and nothing of it is shown", async () => {
+  model = () => Response.json({ content: [{ type: "text", text: "Card ready" }, { type: "tool_use", id: "t", name: "buy", input: { asset: "mNVDA", usdc: "5" } }], stop_reason: "tool_use", type: "message", role: "assistant" });
   const r = await post(ask("buy $5 of nvidia"));
-  assert.equal(r.body.kind, "card");
-  assert.deepEqual(r.body.intent, { action: "buy", params: { asset: "mNVDA", usdc: "5" } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(Object.keys(r.body).sort(), ["kind", "research", "text", "tools", "untrusted", "wallet"]);
+  assert.equal(r.body.kind, "failed");
+  assert.deepEqual(r.body.tools, []);
+  assert.ok(!/Card ready|mNVDA/.test(JSON.stringify(r.body)));
+  assert.equal(calls.model.length, 1);
+  assert.deepEqual((JSON.parse(calls.model[0]).tools as { name: string }[]).map((t) => t.name), ["get_portfolio", "get_loan", "get_prices", "get_weekly_view", "explain"]);
 });
 
 test("out of credit: the true message, kind failed, and nothing from the error body", async () => {
