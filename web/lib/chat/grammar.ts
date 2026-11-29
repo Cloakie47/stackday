@@ -143,6 +143,8 @@ export function tokenize(cmd: Cmd | null, text: string): Token[] {
     }
     if (cmd === "repay" && l === "every" && at(i + 1) === "loan") return put("Z", 2, i, { asset: "every_loan" });
     const a = assetAt(w, i);
+    // "s&p 500$": five hundred dollars, or the name?
+    if (a && /^(?:s&p|sp)$/.test(l) && a.words === 1 && /^\$?500(?!\d)/.test(at(i + 1))) return put("N", 2, i, { bad: { piece: "amount", message: WRITE_AMOUNT } });
     if (a) return put("A", a.words, i, { asset: a.symbol });
     if (l === "usdc" || l === "$usdc") return put("D", 1, i, { asset: "USDC" });
     if (l === "all") return put("L", 1, i, { amount: { k: "all" } });
@@ -180,7 +182,7 @@ const any = (...s: string[]) => `(?:${s.join("|")})`;
 const HOLDING = any(`[MU] ${OF}${A}`, `[NKPL] (?:of )?${A}`, `${A} [MUNKPL]`, A, "[MUNKPL]");
 /** The same where the asset may be USDC. "5 usdc nvda" is not here: it names two assets. */
 const CASH_OR_ASSET = any(`M ${OF}${X}`, `U (?:worth )?of ${A}`, `[NKPL] (?:of )?${X}`, `${A} [MNKPL]`, "(?:my |the )?D [MNPL]", X, "[MUNKP]");
-const BUY = any(`[MU] ${OF}${A}`, `[NK] (?:of )?${A}`, `${A} (?:for )?[MU]`, `${A} [NK]`, A, "[MUN]");
+const BUY = any(`[MU] ${OF}${A}`, `[NK] (?:of )?${A}`, `${A} (?:for )?[MUN]`, `${A} K`, A, "[MUN]");
 const GIFT = any(`[MU] ${OF}${A}`, `N (?:of )?${A}`, `${A} [MUN]`, "[MU] B", "B [MU]", A, "B", "[MUN]");
 
 const BODY: Partial<Record<Cmd, string>> = {
