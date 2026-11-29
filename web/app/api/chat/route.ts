@@ -14,7 +14,7 @@ import { dbRateLimitStore } from "@/lib/server/rate-limit-store";
 
 /**
  * POST /api/chat { messages: [{ role, text, untrusted?, card? }] }
- *   -> { kind: "answer" | "card" | "failed", text, intent, untrusted, research, tools, wallet }
+ *   -> { kind: "answer" | "failed", text, untrusted, research, tools, wallet }
  *   or { kind: "failed", error, code }
  *
  * The header x-stackday-chat must name this version (lib/chat/version.ts): a page from before an update
@@ -22,10 +22,9 @@ import { dbRateLimitStore } from "@/lib/server/rate-limit-store";
  * way: the app answers those itself.
  *
  * The chat assistant (docs/features/CHAT-AND-GIFTS.md, section 1). Needs the wallet sign-in session
- * and is limited per wallet. The model gets read tools for the signed-in wallet's own data and can
- * return at most one action intent, checked against strict schemas (lib/chat/intent.ts). The intent
- * is only a proposal: the browser rebuilds the calls in code for the connected wallet and the person
- * signs them in their own wallet. Nothing here signs, sends or holds a key.
+ * and is limited per wallet. The model gets read tools for the signed-in wallet's own data and answers in
+ * text. It has no action tool and this response has no field for an action: cards are built in the
+ * browser, in code, from what the person types. Nothing here signs, sends or holds a key.
  */
 export const maxDuration = 60;
 
@@ -40,7 +39,7 @@ export async function POST(request: Request) {
   if (!parsed.success) return json({ kind: "failed", error: "That message could not be read.", code: "bad_message" }, 400);
   const history: ChatTurn[] = parsed.data.messages;
   if (isCommandText(history[history.length - 1].text))
-    return json({ kind: "failed", error: "Commands are answered by the app, not the assistant. Type it again in the message box.", code: "command" }, 409);
+    return json({ kind: "failed", error: "Commands are answered by the app, not the assistant. Type it again with the / first.", code: "command" }, 409);
 
   let outage = false;
   const limited = await limitWallet({
@@ -84,11 +83,11 @@ export async function POST(request: Request) {
         explain: (topic) => EXPLANATIONS[topic],
       },
     });
-    // Log: tool calls and the intent only. No wallet, no message text, no keys.
-    console.info("chat turn", JSON.stringify({ kind: result.kind, tools: result.log, intent: result.intent ?? null, untrusted: result.untrusted }));
+    // Log: tool calls only. No wallet, no message text, no keys.
+    console.info("chat turn", JSON.stringify({ kind: result.kind, tools: result.log, untrusted: result.untrusted }));
     // Names of the read tools that ran (fixed list only), so the dock can pick follow-up chips in code.
     const tools = [...new Set(result.log.filter((l) => l.ok && (READ_TOOL_NAMES as readonly string[]).includes(l.tool)).map((l) => l.tool))];
-    return json({ kind: result.kind, text: result.text, intent: result.intent ?? null, untrusted: result.untrusted, research: result.research, tools, wallet });
+    return json({ kind: result.kind, text: result.text, untrusted: result.untrusted, research: result.research, tools, wallet });
   } catch (e) {
     const { status, code, message } = chatError(e);
     console.error("chat model call failed:", status, code, e instanceof Error ? e.name : "error");

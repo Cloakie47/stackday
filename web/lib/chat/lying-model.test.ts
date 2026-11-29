@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runChat, type CreateFn } from "./agent.ts";
 import { interpret, orderLike } from "./commands.ts";
 import { parseAction, type Intent } from "./intent.ts";
 import { recipientProblem } from "./recipient.ts";
@@ -110,16 +109,7 @@ test("lying model, other money actions: never against an amount, unit, asset, sc
   no(make("cancel_plan", { asset: "mAAPL" }), "cancel the NVDA plan for now");
 });
 
-test("lying model, end to end: an address, ID or name typed alone, after earlier talk of an amount, makes no card", async () => {
-  const create = (input: unknown): CreateFn => async () =>
-    ({ id: "m", type: "message", role: "assistant", model: "fake", content: [{ type: "tool_use", id: "t", name: "send", input }], stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1 } }) as unknown as Awaited<ReturnType<CreateFn>>;
-  const read = { portfolio: async () => "", loan: async () => "", prices: async () => "", weekly: async () => ({ text: "", notes: [] }), explain: () => "" };
-  for (const [last, to] of [[A, { kind: "typed_address" }], [ID, { kind: "id", id: ID }], ["@maria", { kind: "id", id: "maria" }]] as const) {
-    const history: Parameters<typeof runChat>[0]["history"] = [{ role: "user", text: "I may send 50 USDC" }, { role: "assistant", text: "Who to?" }, { role: "user", text: last }];
-    const r = await runChat({ history, read, create: create({ to, asset: "USDC", amount: "50", unit: "usdc", from: "auto" }) });
-    assert.equal(r.intent, undefined, last);
-  }
-});
+// SHIM (R2-C): the whole-loop test is gone with the model actions (noact.test.ts covers the loop).
 
 test("the guard agrees with the parser: every one-message card from the language cases passes for its own words", () => {
   const bad: string[] = [];

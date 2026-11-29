@@ -21,9 +21,14 @@ export const MAX_WIRE_CHARS = 4000;
 /** Spaces, control and format characters, marks and fillers that draw nothing at the start of a message. */
 const INVISIBLE_START = /^[\s\p{C}\p{M}ᅟᅠ⠀ㅤﾠ]+/u;
 /** The slash, its full-width form and its look-alikes. */
-const SLASH = /^[/／⁄∕⧸]/;
+const SLASH = /^[/／⁄∕⧸╱⟋〳]/;
+/** The same behind signs or emoji (".. /send"), when a word follows. Quoting a command is not typing it. */
+const SIGNS_FIRST = /^[^\p{L}\p{N}"'`‘-‟«»?(]{0,40}[/／⁄∕⧸╱⟋〳]\s{0,20}\p{L}/u;
 /** A message that starts with "/" once everything invisible in front of it is gone. */
-export const isCommandText = (text: string) => SLASH.test(text.replace(INVISIBLE_START, ""));
+export const isCommandText = (text: string) => {
+  const t = text.replace(INVISIBLE_START, "");
+  return SLASH.test(t) || SIGNS_FIRST.test(t);
+};
 
 export const isCardMark = (c: unknown): c is CardMark => {
   if (!c || typeof c !== "object") return false;

@@ -8,10 +8,10 @@ const a = (text: string, x: Partial<StoredMsg> = {}): StoredMsg => ({ v: 2, role
 const ADDR = "0x582fcE4Eb22Eb3DFA908cA397d16A4C6f511D34C";
 
 test("the client version: only exactly this version is current", () => {
-  assert.equal(CHAT_CLIENT, 2);
+  assert.equal(CHAT_CLIENT, 3);
   assert.equal(CHAT_HEADER, "x-stackday-chat");
-  assert.equal(currentClient("2"), true);
-  for (const bad of [null, undefined, "", "1", "3", "02", "2.0", "2, 2"]) assert.equal(currentClient(bad), false, String(bad));
+  assert.equal(currentClient("3"), true);
+  for (const bad of [null, undefined, "", "1", "2", "4", "03", "3.0", "3, 3"]) assert.equal(currentClient(bad), false, String(bad));
 });
 
 test("a plain question and answer pass through", () => {
@@ -51,12 +51,12 @@ test("a message nobody answered is dropped; only the very last one is kept", () 
 });
 
 test("command text never goes out, whatever is in front of the slash", () => {
-  for (const c of ["/send", "  /send", " /send", "​/send", "﻿/send", "⁠ㅤ/send", "／send", "\u0000/send", "/ send", "\u{E0001}/send"]) {
+  for (const c of ["/send", "  /send", " /send", "​/send", "﻿/send", "⁠ㅤ/send", "／send", "\u0000/send", "/ send", "\u{E0001}/send", "\\/send", ".\u200b/send", "\u2797/send", "\u2571send", "\u29f8send", "\u2044send", "\u2215send", "\u{1d100}/send", "-/send", "\u{1f600} / send"]) {
     assert.equal(isCommandText(c), true, JSON.stringify(c));
     assert.deepEqual(forModel([u(c), a("stale answer"), u("hi")]), [{ role: "user", text: "hi" }], JSON.stringify(c));
     assert.equal(forModel([u("q"), a("r"), u(c)]).filter((m) => m.role === "user").length, 1);
   }
-  for (const t of ["send", "and/or?", "what is 1/2", "", "hi /send"]) assert.equal(isCommandText(t), false, t);
+  for (const t of ["send", "and/or?", "what is 1/2", "", "hi /send", "1/2 of it", "\"/send\" is what?", "(/send) what is it", "$/5", "? /send"]) assert.equal(isCommandText(t), false, t);
 });
 
 test("a card leaves only its action and its outcome; the sentence and the command are gone", () => {

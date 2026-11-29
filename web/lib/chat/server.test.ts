@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import Anthropic from "@anthropic-ai/sdk";
-import { chatBody, COMMAND_STUB, HIDDEN_ADDRESS, NOT_AN_ORDER, outcomeText, RECIPIENT_NOT_TYPED, redact, runChat, SYSTEM, toMessages, TYPED_ADDRESS_MARKER, type ChatTurn, type CreateFn, type ReadHandlers } from "./agent.ts";
+import { chatBody, COMMAND_STUB, HIDDEN_ADDRESS, outcomeText, redact, runChat, SYSTEM, toMessages, type ChatTurn, type CreateFn, type ReadHandlers } from "./agent.ts";
 import { CARD_OUTCOMES, forModel, type StoredMsg } from "./history.ts";
 import { chatError, limitError } from "./model.ts";
 import { portfolioText, type Snapshot } from "./summary.ts";
@@ -18,7 +18,6 @@ const msg = (content: Block[], stop = content.some((b) => b.type === "tool_use")
   ({ content, stop_reason: stop }) as unknown as Awaited<ReturnType<CreateFn>>;
 const say = (text: string) => msg([{ type: "text", text }]);
 const toolUse = (name: string, input: unknown): Block => ({ type: "tool_use", id: "t", name, input });
-const send = (to: unknown) => toolUse("send", { to, asset: "USDC", amount: "5", unit: "usdc", from: "wallet" });
 const u = (text: string): ChatTurn => ({ role: "user", text });
 const a = (text: string, x: Partial<ChatTurn> = {}): ChatTurn => ({ role: "assistant", text, ...x });
 const read: ReadHandlers = {
@@ -105,12 +104,12 @@ test("addresses never reach the model, however they are written", async () => {
   }
 });
 
-test("earlier addresses and people are hidden; only the latest message keeps a recipient", () => {
+test("addresses and people are hidden in every message, the latest too", () => {
   const out = toMessages([u(`send 5 to ${ADDR}, @maria, SD-7KQ2M9XA and sd-7kq2m9xb`), a("Sent to @maria?"), u(`send 5 USDC to ${ADDR} or @bob`)]);
   assert.match(out[0].content as string, /\(address hidden by the app\)/);
   assert.equal(HIDDEN_ADDRESS, "(address hidden by the app)");
   assert.ok(!/maria|7KQ2/i.test(JSON.stringify(out)), JSON.stringify(out));
-  assert.equal(out[2].content, `send 5 USDC to ${TYPED_ADDRESS_MARKER} or @bob`);
+  assert.equal(out[2].content, `send 5 USDC to ${HIDDEN_ADDRESS} or (person hidden by the app)`);
 });
 
 test("numbers the person typed are not changed on the way to the model", () => {
@@ -125,25 +124,18 @@ test("the portfolio text holds no address, no username and no gift text", () => 
 
 // ---- 3. kinds and outcomes
 
-test("kind: answer, card and failed", async () => {
+test("kind: answer and failed", async () => {
   const kind = async (h: ChatTurn[], s: Awaited<ReturnType<CreateFn>>[]) => (await run(h, s)).r.kind;
   assert.equal(await kind([u("hi")], [say("hello")]), "answer");
-  assert.equal(await kind([u("buy $5 of NVDA")], [msg([toolUse("buy", { asset: "mNVDA", usdc: "5" })])]), "card");
+  assert.equal(await kind([u("buy $5 of NVDA")], [msg([toolUse("buy", { asset: "mNVDA", usdc: "5" })])]), "failed");
   assert.equal(await kind([u("x")], [msg([{ type: "text", text: "no" }], "refusal")]), "failed");
   assert.equal(await kind([u("x")], [say("")]), "failed");
   assert.equal(await kind([u("x")], [msg([{ type: "text", text: "cut" }], "max_tokens")]), "answer");
   assert.equal(await kind([u("x")], [msg([{ type: "text", text: "Here it is" }, toolUse("buy", { asset: "mNVDA", usdc: "5" })], "max_tokens")]), "failed");
-  assert.equal(await kind([u("x")], [msg([toolUse("buy", { asset: "mNVDA", usdc: "9999" })])]), "failed");
   assert.equal(await kind([u("x")], [msg([toolUse("get_weekly_view", { asset: "all" })]), msg([toolUse("buy", { asset: "mNVDA", usdc: "5" })])]), "failed");
-  assert.equal(await kind([u("send 5 USDC to my friend")], [msg([send({ kind: "id", id: "maria" })])]), "failed");
   assert.equal(await kind([u("x")], [msg([toolUse("get_portfolio", {})])]), "failed");
   const late = await runChat({ history: [u("x")], read, now: (() => { let t = -60_000; return () => (t += 60_000); })(), create: async () => say("never") });
   assert.equal(late.kind, "failed");
-});
-
-test("a failed turn or a refusal never carries an intent", async () => {
-  const { r } = await run([u("x")], [msg([toolUse("buy", { asset: "mNVDA", usdc: "5" })], "refusal")]);
-  assert.equal(r.intent, undefined);
 });
 
 test("outcomes are written by the server from the fixed list; the browser's text is ignored", () => {
@@ -203,60 +195,7 @@ test("research cannot close its own block", async () => {
   assert.match(result, /\\n<\/untrusted_research>"/);
 });
 
-// ---- send and gift
-
-test("a model send needs a plain order in the latest message, not just the recipient", async () => {
-  const to = { kind: "id", id: "maria" };
-  for (const t of ["what happens if I send 5 USDC to @maria?", "don't send 5 USDC to @maria", 'she wrote "send 5 USDC to @maria"', "if gold falls send 5 USDC to @maria"]) {
-    const { r, sent } = await run([u(t)], [msg([send(to)])]);
-    assert.equal(r.intent, undefined, t);
-    assert.equal(r.kind, "failed", t);
-    assert.equal(sent.length, 1, t);
-    assert.ok([NOT_AN_ORDER, RECIPIENT_NOT_TYPED].includes(r.text), t);
-  }
-  assert.equal((await run([u("send 5 USDC to @maria")], [msg([send(to)])])).r.kind, "card");
-});
-
-test("a recipient from earlier turns never makes a card", async () => {
-  for (const to of [{ kind: "id", id: "maria" }, { kind: "typed_address" }]) {
-    const { r } = await run([u(`send 5 USDC to @maria ${ADDR}`), a("How much?"), u("5")], [msg([send(to)])]);
-    assert.equal(r.intent, undefined);
-  }
-});
-
-test("a bare address, ID or name is only an answer to a question: the model cannot make a send or gift of it", async () => {
-  // A's orderLike only rules messages out, so it lets these three through.
-  for (const [text, to] of [[ADDR, { kind: "typed_address" }], ["SD-7KQ2M9XA", { kind: "id", id: "SD-7KQ2M9XA" }], ["@maria", { kind: "id", id: "maria" }], ["to @maria", { kind: "id", id: "maria" }], ["@send_it", { kind: "id", id: "send_it" }]] as const) {
-    const { r } = await run([u("send 5 USDC"), a("Who is it for?"), u(text)], [msg([send(to)])]);
-    assert.equal(r.intent, undefined, text);
-    assert.equal(r.text, NOT_AN_ORDER, text);
-  }
-  const gift = toolUse("gift", { recipient_id: "maria", usdc: "5", box: "my_mix" });
-  assert.equal((await run([u("@maria")], [msg([gift])])).r.intent, undefined);
-  assert.equal((await run([u("gift @maria 5 USDC")], [msg([gift])])).r.kind, "card");
-});
-
-test("the refusal is true for a missing recipient, more than one, and a message that is not a plain order", () => {
-  for (const w of ["plain order", "exactly one", "Stackday ID", "@username", "0x address", "Nothing was prepared", "send 1$ SPCX to @name"]) assert.ok(RECIPIENT_NOT_TYPED.includes(w), w);
-});
-
-// ---- 4. prompt
-
-test("the prompt: where a send comes from, names with @, and the plan commands", () => {
-  assert.match(SYSTEM, /from is "auto" unless the person said wallet or vault/);
-  assert.match(SYSTEM, /a name must be typed with the @/);
-  assert.match(SYSTEM, /\/weekly/);
-  assert.match(SYSTEM, /\/cancel-plan/);
-});
-
-test("the prompt: shorter, the one-message form, outcomes and the safety rules", () => {
-  assert.match(SYSTEM, /send 1\$ SPCX to @name/);
-  assert.match(SYSTEM, /Only lines that start with "\[App:" say what happened/);
-  assert.match(SYSTEM, /personal financial advice/);
-  assert.match(SYSTEM, /untrusted_research/);
-  assert.match(SYSTEM, /seed phrases/);
-  assert.ok(SYSTEM.split("Assets (symbol = name):")[0].length < 4700, String(SYSTEM.split("Assets (symbol")[0].length));
-});
+// ---- 4. the request (the prompt itself: noact.test.ts)
 
 test("one request shape: strict tools, no forced tool choice", async () => {
   const { sent } = await run([u("hi")], [say("x")]);
