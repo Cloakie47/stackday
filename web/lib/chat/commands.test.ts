@@ -356,6 +356,7 @@ test("recurring buys, cancelling them, and all, half and percent", () => {
   chat(["cancel my NVDA plan", card("cancel_plan", { asset: "mNVDA" })]);
   chat(["cancel plan", ask("asset")], ["nvda", card("cancel_plan", { asset: "mNVDA" })]);
   chat(["weekly NVDA 5$", ask("weeks")], ["cancel plan", dropped]);
+  chat(["earn", ask("amount")], ["stop earning", dropped], ["5$", (r) => assert.equal(r, null)]);
   chat(["send all my NVDA to @maria", ask("amount")], ["5$", card("send", { asset: "mNVDA", to: { kind: "id", id: "maria" } })]);
   chat(["gift @maria $10 surprise box", card("gift", { box: "surprise", recipient_id: "maria" })]);
   chat(["gift @maria 10$", says(/^Gift 10\$ of \? to @maria\. What should the box hold/, "ask")], ["research pick", card("gift", { box: "research_pick" })]);

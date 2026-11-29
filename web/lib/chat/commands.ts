@@ -471,8 +471,8 @@ function wholeOrder(body: string, st: State, open: boolean): Order | null {
   // "cancel my NVDA plan"
   const plan = !v && /^cancel\s+((?:my\s+|the\s+)?\S.*\splan)$/i.exec(body);
   if (plan && !open) v = { cmd: "cancel_plan", verb: "cancel-plan", rest: plan[1] };
-  // With a question open, "cancel ..." speaks about that order.
-  if (!v || (open && /^cancel\b/i.test(body))) return null;
+  // With a question open, "cancel ..." and "stop ..." speak about that order.
+  if (!v || (open && /^(?:cancel|stop)\b/i.test(body))) return null;
   let { cmd } = v;
   let t = tokenize(cmd, v.rest);
   let r: Read | null = null;
