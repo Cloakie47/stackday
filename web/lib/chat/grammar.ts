@@ -1,13 +1,18 @@
 import { ASSETS } from "../contracts.ts";
 import { UID_RE } from "./intent.ts";
-import { bareWord } from "./recipient.ts";
 import { symbolOfTicker, TICKER_ALIASES } from "./tickers.ts";
 
 /**
- * The words people use for an action, read into pieces (used by lib/chat/commands.ts). Fixed lists
- * only: a command acts only when every word of it is a piece (asset, amount, recipient, ...) or on that
- * command's own list of fillers. Anything else is refused, so a sentence that merely contains an order
- * never becomes one.
+ * Reads an order in two small steps (used by lib/chat/commands.ts):
+ *
+ * 1. tokenize() cuts the words into tokens. Each has a one-letter code: M dollars ("5$"), U dollars written
+ *    as USDC ("5 usdc"), N a bare number, K tokens ("0.5 tokens"), P percent, L "all", A an asset, D USDC
+ *    itself, R a recipient, Z "every loan", B a gift box, E a schedule, W a length in weeks. Every other word
+ *    stays a lower-case word.
+ * 2. SHAPES holds, for each command, the exact sequences of tokens it accepts. The filler words are written
+ *    in the place where they may stand. A sequence that is not in the table is no order at all.
+ *
+ * Nothing is guessed, skipped or corrected: a wrong card is worse than no card.
  */
 
 export type Cmd = "buy" | "weekly" | "cancel_plan" | "sell" | "send" | "earn" | "stop_earning" | "borrow" | "repay" | "lock" | "unlock" | "withdraw" | "gift" | "balance" | "positions" | "help";
@@ -16,6 +21,7 @@ export type Amount = { k: "num"; v: string; unit: "usd" | "tokens" | "bare" } | 
 export type Recipient = { address: string } | { id: string };
 export type Every = "weekly" | "every_2_weeks" | "every_4_weeks";
 export type Pieces = {
+  /** An app symbol, "USDC" (send, withdraw) or "every_loan" (repay). */
   asset?: string;
   amount?: Amount;
   to?: Recipient;
@@ -25,16 +31,12 @@ export type Pieces = {
   weeks?: number;
   box?: "my_mix" | "surprise" | "research_pick";
 };
-/** What a reading found besides the pieces. */
-export type Reading = { p: Pieces; hint?: string /* a bare word where a recipient belongs */; found: (keyof Pieces)[] };
+export type PieceName = keyof Pieces;
+/** A piece that is written wrong (a typo in an address, "0,5"). */
+export type Malformed = { piece: PieceName; message: string };
+export type Token = { code: string; raw: string; amount?: Amount; asset?: string; to?: Recipient; every?: Every; weeks?: number; box?: Pieces["box"]; bad?: Malformed };
 
-/** A word this command does not know. */
-export class Unknown extends Error {}
-/** A refusal with a message for the person. */
-export class Bad extends Error {}
-const bad = (m: string): never => {
-  throw new Bad(m);
-};
+export const WRITE_AMOUNT = "Write the amount like 5$ or 0.5.";
 
 // ---- Assets ---------------------------------------------------------------------------------------
 
@@ -42,397 +44,247 @@ const NAMES: Record<string, string> = {};
 for (const a of ASSETS) NAMES[a.name.toLowerCase()] = a.symbol;
 for (const [k, v] of Object.entries({
   "s&p": "mSPX", "s&p500": "mSPX", "s & p 500": "mSPX", "sp 500": "mSPX", sp500: "mSPX", "us treasuries": "mSGOV", "us treasury": "mSGOV", "us treasury bills": "mSGOV",
-  treasuries: "mSGOV", "treasury bills": "mSGOV", "t-bills": "mSGOV", tbills: "mSGOV", bitcoin: "mcbBTC", bitcoins: "mcbBTC", ethereum: "mWETH", ether: "mWETH",
-  google: "mGOOGL", goog: "mGOOGL", facebook: "mMETA", "space x": "mSPCX", microstrategy: "mMSTR", "micro strategy": "mMSTR", "advanced micro devices": "mAMD",
+  treasuries: "mSGOV", "treasury bills": "mSGOV", "t-bills": "mSGOV", tbills: "mSGOV", bitcoin: "mcbBTC", ethereum: "mWETH", ether: "mWETH",
+  google: "mGOOGL", goog: "mGOOGL", facebook: "mMETA", "space x": "mSPCX", microstrategy: "mMSTR",
 }))
   if (ASSETS.some((a) => a.symbol === v)) NAMES[k] = v;
 for (const [k, v] of Object.entries(TICKER_ALIASES)) if (ASSETS.some((a) => a.symbol === v)) NAMES[k.toLowerCase()] = v;
 const LONGEST = Math.max(...Object.keys(NAMES).map((n) => n.split(" ").length));
 
-/** The asset that starts at word `i`, longest name first, and how many words it takes. */
-export function assetAt(t: readonly string[], i: number): { symbol: string; words: number } | null {
-  for (let n = Math.min(LONGEST, t.length - i); n > 0; n--) {
-    const name = t.slice(i, i + n).join(" ").toLowerCase().replace(/^\$/, "");
+function assetAt(w: readonly string[], i: number): { symbol: string; words: number } | null {
+  for (let n = Math.min(LONGEST, w.length - i); n > 0; n--) {
+    const name = w.slice(i, i + n).join(" ").toLowerCase();
     if (Object.hasOwn(NAMES, name)) return { symbol: NAMES[name], words: n };
   }
-  const symbol = symbolOfTicker(t[i]);
+  const symbol = symbolOfTicker(w[i]);
   return symbol ? { symbol, words: 1 } : null;
+}
+
+// ---- Tokens ---------------------------------------------------------------------------------------
+
+/** A number as people write it. A comma only counts as a true thousands separator. */
+const NUMBER = /^(?:(?:0|[1-9]\d*)(?:\.\d+)?|\.\d+|[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?)$/;
+/** Fractions and number words: never an amount, but a word that tries to be one. */
+const NUMBER_WORD =
+  /^(?:half|quarter|third|whole|entire|full|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|dozen)$/;
+const DOLLAR = /^(?:\$|usd|dollars?|bucks?)$/;
+
+/** The amount in `x`, or why it cannot be read. */
+function readNumber(x: string, kind: "usd" | "tokens" | "bare" | "percent"): { amount: Amount } | { bad: string } {
+  if (!NUMBER.test(x)) return { bad: WRITE_AMOUNT };
+  // "1.000$" is a thousand in some countries and one in others.
+  if (/^[1-9]\d{0,2}\.\d{3}$/.test(x) && (kind === "usd" || x.endsWith("00"))) return { bad: `${x} can be read in two ways. ${WRITE_AMOUNT}` };
+  const [whole, frac = ""] = x.replace(/,/g, "").split(".");
+  if (whole.length > 9) return { bad: "That amount is too large." };
+  if (kind === "percent") {
+    const n = Number(x);
+    return /^\d{1,3}(?:\.\d{1,2})?$/.test(x) && n >= 1 && n <= 100 ? { amount: { k: "percent", v: x } } : { bad: "A percent is between 1% and 100%." };
+  }
+  if (/^0*$/.test(whole + frac)) return { bad: "The amount must be above zero." };
+  return { amount: { k: "num", v: (whole || "0") + (frac && `.${frac}`), unit: kind } };
+}
+
+function readRecipient(w: string): { to: Recipient } | { bad: string } | null {
+  if (/^0x/i.test(w)) return /^0x[0-9a-fA-F]{40}$/.test(w) ? { to: { address: w } } : { bad: "That address is not complete. Type the whole 0x address (42 characters)." };
+  if (/^sd-/i.test(w)) return UID_RE.test(w.toUpperCase()) ? { to: { id: w.toUpperCase() } } : { bad: "That is not a Stackday ID. IDs look like SD-7KQ2M9XA." };
+  if (w.startsWith("@")) return /^@[a-z0-9_]{3,20}$/i.test(w) ? { to: { id: w.slice(1).toLowerCase() } } : { bad: "That is not a username. Usernames are 3 to 20 letters, numbers or _." };
+  if (/\.eth$/i.test(w)) return { bad: "Names like maria.eth do not work here. Use a Stackday ID, @username or the whole 0x address." };
+  return null;
+}
+
+/** The words of a message: a comma after a word, and brackets around a whole recipient, are dropped. */
+const wordsOf = (s: string): string[] =>
+  s
+    .replace(/(^|\s)to:/gi, "$1to ")
+    .split(/\s+/)
+    .map((w) => (w.length > 1 && w.endsWith(",") ? w.slice(0, -1) : w).replace(/^(?:\((0x[0-9a-f]+|@\w+|sd-\w+)\)|<(0x[0-9a-f]+|@\w+|sd-\w+)>)$/i, "$1$2"))
+    .filter(Boolean);
+
+export function tokenize(cmd: Cmd | null, text: string): Token[] {
+  const w = wordsOf(text);
+  const low = w.map((x) => x.toLowerCase());
+  const at = (i: number) => low[i] ?? "";
+  const out: Token[] = [];
+  const put = (code: string, n: number, i: number, more: Partial<Token> = {}) => {
+    out.push({ code, raw: w.slice(i, i + n).join(" "), ...more });
+    return n;
+  };
+  const num = (x: string, code: "M" | "U" | "N" | "K" | "P", n: number, i: number) => {
+    const r = readNumber(x, code === "P" ? "percent" : code === "N" ? "bare" : code === "K" ? "tokens" : "usd");
+    return put(code, n, i, "bad" in r ? { bad: { piece: "amount", message: r.bad } } : { amount: r.amount });
+  };
+  /** The number `x` at word i, with the unit that may follow it. */
+  const withUnit = (x: string, i: number) => {
+    const n = at(i + 1);
+    if (DOLLAR.test(n)) return num(x, "M", 2, i);
+    if (n === "usdc") return num(x, "U", 2, i);
+    if (n === "%") return num(x, "P", 2, i);
+    if (n === "token" || n === "tokens") return num(x, "K", 2, i);
+    return num(x, "N", 1, i);
+  };
+  const step = (i: number): number => {
+    const l = low[i];
+    const r = readRecipient(w[i]);
+    if (r) return put("R", 1, i, "bad" in r ? { bad: { piece: "to", message: r.bad } } : { to: r.to });
+    if (cmd === "buy" || cmd === "weekly") {
+      if (l === "weekly") return put("E", 1, i, { every: "weekly" });
+      if (l === "every" && at(i + 1) === "week") return put("E", 2, i, { every: "weekly" });
+      if (l === "every" && (at(i + 1) === "2" || at(i + 1) === "4") && at(i + 2) === "weeks") return put("E", 3, i, { every: at(i + 1) === "2" ? "every_2_weeks" : "every_4_weeks" });
+      const f = l === "for" ? 1 : 0;
+      if (/^\d+$/.test(at(i + f)) && at(i + f + 1) === "weeks") {
+        const weeks = Number(at(i + f));
+        return put("W", f + 2, i, [4, 12, 26, 52].includes(weeks) && String(weeks) === at(i + f) ? { weeks } : { bad: { piece: "weeks", message: "A recurring buy runs 4, 12, 26 or 52 weeks." } });
+      }
+    }
+    if (cmd === "gift") {
+      if (l === "surprise") return put("B", at(i + 1) === "box" ? 2 : 1, i, { box: "surprise" });
+      if (l === "my" && at(i + 1) === "mix") return put("B", 2, i, { box: "my_mix" });
+      if (l === "research" && at(i + 1) === "pick") return put("B", 2, i, { box: "research_pick" });
+    }
+    if (cmd === "repay" && l === "every" && at(i + 1) === "loan") return put("Z", 2, i, { asset: "every_loan" });
+    const a = assetAt(w, i);
+    if (a) return put("A", a.words, i, { asset: a.symbol });
+    if (l === "usdc" || l === "$usdc") return put("D", 1, i, { asset: "USDC" });
+    if (l === "all") return put("L", 1, i, { amount: { k: "all" } });
+    // "$ 5" and "usd 5".
+    if ((l === "$" || l === "usd") && /^[\d.]/.test(at(i + 1))) return num(at(i + 1), "M", 2, i);
+    if (/^[-+]?\$?[-+]?[.,]?\d/.test(l)) {
+      const m = /^(\$?)([\d.,]+)(\$|usdc|usd|dollars?|bucks?|%)?$/.exec(l);
+      if (!m || (m[1] && m[3])) return put("N", 1, i, { bad: { piece: "amount", message: WRITE_AMOUNT } });
+      if (m[1]) return num(m[2], "M", 1, i);
+      if (m[3]) return num(m[2], m[3] === "%" ? "P" : m[3] === "usdc" ? "U" : "M", 1, i);
+      return withUnit(m[2], i);
+    }
+    if (NUMBER_WORD.test(l)) return put("N", DOLLAR.test(at(i + 1)) || /^(?:usdc|percent|tokens?)$/.test(at(i + 1)) ? 2 : 1, i, { bad: { piece: "amount", message: WRITE_AMOUNT } });
+    if (/^\$[a-z]{1,12}$/.test(l)) return put("A", 1, i, { bad: { piece: "asset", message: `There is no ${w[i].toUpperCase()} on Stackday.` } });
+    return put(l, 1, i);
+  };
+  for (let i = 0; i < w.length; ) i += step(i);
+  return out;
+}
+
+export const codesOf = (t: readonly Token[]) => t.map((x) => x.code).join(" ");
+
+// ---- Shapes ---------------------------------------------------------------------------------------
+
+/** An asset, with "my" or "the" right before it and "stock" right after it. */
+const A = "(?:my |the )?A(?: stock)?";
+const X = `(?:${A}|(?:my |the )?D)`;
+const OF = "(?:(?:worth )?of )?";
+const TO = "(?:to )?R";
+const FROM = "from (?:my |the )?(?:wallet|vault)";
+const RISK = "(?:(?:low|mid|high)(?: risk)?|at (?:low|mid|high) risk)";
+const any = (...s: string[]) => `(?:${s.join("|")})`;
+
+/** Amount and asset, in both orders, or only one of them: for sell, lock and unlock. */
+const HOLDING = any(`[MU] ${OF}${A}`, `[NKPL] (?:of )?${A}`, `${A} [MUNKPL]`, A, "[MUNKPL]");
+/** The same where the asset may be USDC. "5 usdc nvda" is not here: it names two assets. */
+const CASH_OR_ASSET = any(`M ${OF}${X}`, `U (?:worth )?of ${A}`, `[NKPL] (?:of )?${X}`, `${A} [MNKPL]`, "(?:my |the )?D [MNPL]", X, "[MUNKP]");
+const BUY = any(`[MU] ${OF}${A}`, `[NK] (?:of )?${A}`, `${A} (?:for )?[MU]`, `${A} [NK]`, A, "[MUN]");
+const GIFT = any(`[MU] ${OF}${A}`, `N (?:of )?${A}`, `${A} [MUN]`, "[MU] B", "B [MU]", A, "B", "[MUN]");
+
+const BODY: Partial<Record<Cmd, string>> = {
+  buy: BUY,
+  weekly: any(`(?:buy )?(?:of )?${BUY}(?: E)?(?: W)?`, "buy", "E(?: W)?", "W"),
+  cancel_plan: `${A}(?: plan)?`,
+  sell: HOLDING,
+  lock: HOLDING,
+  unlock: HOLDING,
+  withdraw: any(`${CASH_OR_ASSET}(?: from (?:my |the )?vault)?(?: to (?:my |the )?wallet)?`, "L"),
+  send: any(`${CASH_OR_ASSET}(?: ${FROM})?(?: ${TO})?`, `${CASH_OR_ASSET} ${TO} ${FROM}`, `${TO}(?: ${CASH_OR_ASSET})?(?: ${FROM})?`, `money(?: ${TO})?`, FROM, "L"),
+  earn: any("[MUN]", "M D", "D [MN]", "D"),
+  stop_earning: any("[MUNL]", "M D", "D [MNL]", "D", "L (?:of )?(?:my |the )?D"),
+  borrow: any(`${any(`[MUN] against ${A}`, `[MN] ${A}`, `(?:against )?${A}(?: [MUN])?`, "[MUN]")}(?: ${RISK})?`, RISK),
+  repay: any(`[MUN] (?:of )?${A}(?: loan)?`, `${A}(?: loan)?(?: [MUNL])?`, "L", `L (?:of )?${A}(?: loan)?`, "L (?:of )?(?:my |the )?loans", "[MUN]", "(?:my |the )?loans?", "Z(?: [MUNL])?", "[MUNL] (?:of )?Z"),
+  gift: any(`${GIFT}(?: ${TO})?`, `${TO}(?: ${GIFT})?`),
+};
+/** One anchored expression per command. An empty order ("/buy") is in every one of them. */
+const SHAPES = Object.fromEntries(Object.entries(BODY).map(([k, v]) => [k, new RegExp(`^(?:${v})?$`)])) as Partial<Record<Cmd, RegExp>>;
+
+/** Commands whose amount is always dollars. */
+export const DOLLARS_ONLY: ReadonlySet<Cmd> = new Set(["buy", "weekly", "earn", "stop_earning", "borrow", "repay", "gift"]);
+
+/** What a sequence of tokens says. `found` also names the pieces that are there but malformed. */
+export type Read = { p: Pieces; found: PieceName[]; malformed?: Malformed };
+
+/** The pieces in a sequence of tokens, or null when the sequence is not in the table of shapes. */
+export function readShape(cmd: Cmd, t: readonly Token[]): Read | null {
+  const codes = codesOf(t);
+  if (!SHAPES[cmd]?.test(codes)) return null;
+  const p: Pieces = {};
+  let malformed: Malformed | undefined;
+  const has = (c: string) => t.some((x) => x.code === c);
+  const asset = has("A");
+  for (const x of t) {
+    const c = x.code;
+    if (x.bad) malformed ??= x.bad;
+    else if (c === "A" || c === "Z") p.asset = x.asset;
+    else if (c === "R") p.to = x.to;
+    else if (c === "E") p.every = x.every;
+    else if (c === "W") p.weeks = x.weeks;
+    else if (c === "B") p.box = x.box;
+    else if (/^[MUNKPL]$/.test(c)) p.amount = x.amount;
+    else if (c === "low" || c === "mid" || c === "high") p.risk = c;
+    else if (cmd === "send" && (c === "wallet" || c === "vault")) p.from = c;
+  }
+  // Where USDC can be the asset, "5 usdc" names it.
+  if ((cmd === "send" || cmd === "withdraw") && !asset && (has("D") || has("U"))) p.asset = "USDC";
+  const a = p.amount;
+  if (a?.k === "num" && a.unit === "bare") {
+    if (p.asset === "USDC" || (DOLLARS_ONLY.has(cmd) && !asset) || /N against|against .*N(?: |$)/.test(codes)) p.amount = { ...a, unit: "usd" };
+    else if (!DOLLARS_ONLY.has(cmd) && /N (?:of )?(?:my |the )?A/.test(codes)) p.amount = { ...a, unit: "tokens" };
+  }
+  if (p.amount?.k === "num" && p.amount.unit === "tokens" && p.asset === "USDC") p.amount = { ...p.amount, unit: "usd" };
+  if (p.amount?.k === "num" && p.amount.unit === "usd" && (p.amount.v.split(".")[1] ?? "").length > 6) malformed ??= { piece: "amount", message: "USDC has at most 6 decimals." };
+  const found = (Object.keys(p) as PieceName[]).filter((k) => p[k] !== undefined);
+  for (const x of t) if (x.bad && !found.includes(x.bad.piece)) found.push(x.bad.piece);
+  return { p, found, ...(malformed ? { malformed } : {}) };
 }
 
 // ---- Verbs ----------------------------------------------------------------------------------------
 
-type Verb = { cmd: Cmd; re: RegExp; weak?: boolean };
-/** Tried in order on the lower-case message. A weak verb acts only when every piece is there. */
-const VERBS: Verb[] = [
-  { cmd: "cancel_plan", re: /^(?:stop|cancel|end|delete|remove)\s(?=.*\b(?:plan|plans|recurring|weekly|monthly)\b)/ },
-  { cmd: "cancel_plan", re: /^cancel[- ]plan\b/ },
-  { cmd: "stop_earning", re: /^(?:stop[ -]earning|stop[ -]lending|unlend)(?=\s|$)/ },
-  { cmd: "stop_earning", re: /^(?:take|pull|get|withdraw)\s(?=.*\b(?:out of|from) earning$)/ },
-  { cmd: "weekly", re: /^(?:set ?up|start|create|make|schedule)\s(?=.*\b(?:weekly|monthly|biweekly|recurring)\b)/ },
-  { cmd: "weekly", re: /^(?:weekly buy|recurring buy|weekly|recurring)(?=\s|$)/ },
-  { cmd: "unlock", re: /^take\s(?=.*\bout of collateral$)/, weak: true },
-  { cmd: "repay", re: /^(?:repay|pay back|payback|pay off|pay down|settle)(?=\s|$)/ },
-  { cmd: "repay", re: /^pay\s(?=.*\b(?:loan|loans|debt)$)/, weak: true },
-  { cmd: "withdraw", re: /^(?:withdraw|take out|pull out)(?=\s|$)/ },
-  { cmd: "withdraw", re: /^(?:move|transfer|send|take)\s(?=.*\bto my (?:own )?wallet$)/, weak: true },
-  { cmd: "sell", re: /^(?:sell off|sell|cash out)(?=\s|$)/ },
-  { cmd: "earn", re: /^(?:put|deposit|start)\s(?=.*\b(?:to work|to earn|into earning|earning|earning interest|earn interest)$)/ },
-  { cmd: "earn", re: /^(?:earn|lend)(?=\s|$)/ },
-  { cmd: "lock", re: /^(?:add|post|use|put)\s(?=.*\b(?:collateral)$)/, weak: true },
-  { cmd: "buy", re: /^(?:put|place)\s(?=.*\b(?:in|into)\b)/, weak: true },
-  { cmd: "buy", re: /^(?:buy|purchase|invest)(?=\s|$)/ },
-  { cmd: "buy", re: /^(?:get|grab|pick up)(?=\s|$)/, weak: true },
-  { cmd: "gift", re: /^(?:gift)(?=\s|$)/ },
-  { cmd: "gift", re: /^(?:send|give)\s(?=.*\bgift\b)/ },
-  { cmd: "send", re: /^(?:send|transfer)(?=\s|$)/ },
-  { cmd: "send", re: /^(?:pay|give|wire|move)(?=\s|$)/, weak: true },
-  { cmd: "borrow", re: /^borrow(?=\s|$)/ },
-  { cmd: "borrow", re: /^(?:take|get)(?: out)? a loan(?=\s|$)/, weak: true },
-  { cmd: "unlock", re: /^unlock(?=\s|$)/ },
-  { cmd: "lock", re: /^lock(?: up)?(?=\s|$)/ },
-  { cmd: "positions", re: /^(?:show(?: me)? )?(?:my )?(?:positions|portfolio|holdings)$/ },
-  { cmd: "balance", re: /^(?:show(?: me)? )?(?:my )?(?:balance|balances)$/ },
-  { cmd: "help", re: /^(?:help|commands|show(?: me)? (?:the )?commands)$/ },
-];
+const VERBS: Record<string, Cmd> = {
+  buy: "buy", purchase: "buy", sell: "sell", send: "send", transfer: "send", pay: "send", gift: "gift", borrow: "borrow", repay: "repay", lock: "lock", unlock: "unlock",
+  withdraw: "withdraw", lend: "earn", earn: "earn", unlend: "stop_earning", "stop-earning": "stop_earning", weekly: "weekly", "cancel-plan": "cancel_plan",
+};
 
-/** The command a message starts with, and the words after the verb. Null when it starts with none. */
-export function verbOf(body: string): { cmd: Cmd; weak: boolean; rest: string } | null {
-  const low = body.toLowerCase();
-  for (const v of VERBS) {
-    const m = v.re.exec(low);
-    if (m) return { cmd: v.cmd, weak: !!v.weak, rest: body.slice(m[0].length).trim() };
+/** The command a message starts with, and the words after it. One fixed list, nothing else. */
+export function verbOf(body: string): { cmd: Cmd; verb: string; rest: string } | null {
+  const m = /^(stop earning|cancel plan|[a-z-]+)(?:\s+|$)/i.exec(body);
+  if (!m) return null;
+  const verb = m[1].toLowerCase().replace(" ", "-");
+  return Object.hasOwn(VERBS, verb) ? { cmd: VERBS[verb], verb, rest: body.slice(m[0].length) } : null;
+}
+
+/** A word that some order can hold. Any other one is named in "I did not understand". */
+const KNOWN = /^(?:[A-Z]|my|the|stock|worth|of|to|from|for|against|wallet|vault|low|mid|high|risk|at|loans?|plan|money|buy)$/;
+export const unknownWord = (t: readonly Token[]): string | undefined => t.find((x) => !KNOWN.test(x.code))?.raw;
+
+// ---- Courtesies -----------------------------------------------------------------------------------
+
+const LEAD = /^(?:please|pls|can you|could you|i want to|i would like to|i'd like to)(?:[\s,]+|$)/i;
+/** A message without its opening courtesies (at most three). "would you" is a question, not one of them. */
+export function stripLead(s: string): string {
+  for (let i = 0; i < 3; i++) {
+    const m = LEAD.exec(s);
+    if (!m) break;
+    s = s.slice(m[0].length);
   }
-  return null;
+  return s;
 }
 
-/** An action word anywhere in a text (rule: with an address or an ID, such a message is answered in code). */
-export const ACTION_WORD = /\b(?:send|transfer|pay|give|wire|move|buy|purchase|invest|sell|gift|withdraw|borrow|repay|lend|earn|lock|unlock|swap)(?:ing)?\b/i;
-
-// ---- Fillers --------------------------------------------------------------------------------------
-
-const ANY = "please of my the some worth about around exactly just a an out now today".split(" ");
-const FILL: Partial<Record<Cmd, string[]>> = {
-  buy: "for into in me shares share stock stocks coin coins more with using on".split(" "),
-  weekly: "for into in me shares share stock stocks buy buys purchase plan recurring of on up auto automatic order new".split(" "),
-  cancel_plan: "plan plans recurring weekly monthly buy buys purchase for on".split(" "),
-  sell: "position shares share stock stocks holdings holding in tokens token coins coin".split(" "),
-  earn: "interest on to work earn earning into idle in with usdc start money cash".split(" "),
-  stop_earning: "out earning interest from back to wallet usdc money on it".split(" "),
-  borrow: "against on at risk from using with loan holdings stocks assets me position shares as collateral".split(" "),
-  repay: "loan loans debt on back against towards".split(" "),
-  lock: "as collateral to for in shares share stock tokens token position".split(" "),
-  unlock: "as collateral in from shares share stock tokens token position".split(" "),
-  withdraw: "to into wallet own back shares share stock tokens token position usdc from money it".split(" "),
-  send: "money cash in over shares share stock stocks tokens token coin coins".split(" "),
-  gift: "gift box boxes with holding containing for shares share stock".split(" "),
-};
-/** Extra words an answer to a question may carry ("make it $5", "the NVDA one", "it's @maria"). */
-const ANSWER = "make it about it's its that's is one id worth send gift buy sell use try pay address id username name ok okay sure yes for please instead".split(" ");
-/** Where these commands already take the money from or to: said or not, it changes nothing. */
-const FROM_VAULT: ReadonlySet<Cmd> = new Set(["sell", "withdraw", "lock"]);
-const FROM_WALLET: ReadonlySet<Cmd> = new Set(["buy", "weekly", "repay", "gift"]);
-
-/** Ordinary words that are never offered as "Did you mean @word?". */
-export const ORDINARY = new Set(
-  "why wait what help hello sure thanks confirm balance later usdc nvda nothing who hmm maybe none myself abort undo exit him her them me you someone everyone anyone everybody somebody whoever wallet vault savings friend charity mom dad mum family home work bank cancel stop yes yeah yep okay never money cash the this that fees help price limits gift".split(" "),
-);
-
-const CUR = /^(?:usd|usdc|\$usdc|dollars?|bucks?|\$)$/i;
-const TOKENS = /^(?:tokens?|shares?|coins?)$/i;
-const WORDS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(" ");
-const TENS: Record<string, number> = { thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
-export const numberWord = (w: string) => TENS[w] ?? (WORDS.indexOf(w) > 0 ? WORDS.indexOf(w) : undefined);
-const NUM = /^(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d+)?$/;
-
-/** A plain number as written ("1,000.50", ".5") to a decimal, or a refusal. */
-function decimal(x: string): string {
-  if (!/\d/.test(x) || !NUM.test(x)) return bad("Amounts are positive numbers, like 5$, $5 or 5.50.");
-  const [whole, frac = ""] = x.replace(/,/g, "").split(".");
-  const w = whole.replace(/^0+(?=\d)/, "") || "0";
-  if (w.length > 9) return bad("That amount is too large.");
-  if (/^0*$/.test(w + frac)) return bad("The amount must be above zero.");
-  return frac ? `${w}.${frac}` : w;
-}
-const usd = (x: string): Amount => {
-  const v = decimal(x);
-  if ((v.split(".")[1] ?? "").length > 6) bad("USDC has at most 6 decimals.");
-  return { k: "num", v, unit: "usd" };
-};
-const percent = (x: string): Amount => {
-  const n = Number(x);
-  if (!/^\d{1,3}(\.\d{1,2})?$/.test(x) || !(n >= 1 && n <= 100)) bad("A percent is between 1% and 100%.");
-  return { k: "percent", v: x.replace(/^0+(?=\d)/, "") };
-};
-
-/** Splits a message into words, without the punctuation around them. */
-export const wordsOf = (s: string) => s.replace(/\bto:\s*/gi, "to ").split(/\s+/).map(bareWord).filter(Boolean);
-
-/** Reads a recipient word, or null when it does not look like one. */
-export function recipientWord(w: string): Recipient | null {
-  if (/^0x/i.test(w)) return /^0x[0-9a-f]{40}$/i.test(w) ? { address: "0x" + w.slice(2) } : bad("That address is not complete. Type the whole 0x address (42 characters).");
-  if (/^sd-/i.test(w)) return UID_RE.test(w.toUpperCase()) ? { id: w.toUpperCase() } : bad("That is not a Stackday ID. IDs look like SD-7KQ2M9XA.");
-  if (w.startsWith("@")) return /^@[a-z0-9_]{3,20}$/i.test(w) ? { id: w.slice(1).toLowerCase() } : bad("That is not a username. Usernames are 3 to 20 letters, numbers or _.");
-  if (/\.eth$/i.test(w)) return bad("Names like maria.eth do not work here. Use a Stackday ID, @username or the whole 0x address.");
-  return null;
-}
-
-const PERSON = /\b(?:to|for) (?:a|an|another|my|the)(?: good)? ?(?:stackday (?:id|user)|id|user|address|wallet address|person|username|friend|brother|sister|mom|mum|mother|dad|father|wife|husband|partner|buddy|colleague|coworker|son|daughter)(?=\s|$)/gi;
-
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-/**
- * Reads the words after a verb (or an answer, with `had` the pieces already known) into pieces. Throws
- * Unknown for a word the command does not know and Bad for a piece that cannot be right or is given twice.
- */
-export function read(cmd: Cmd, rest: string, opts: { had?: Pieces; answer?: boolean } = {}): Reading {
-  const p: Pieces = { ...opts.had };
-  const found: (keyof Pieces)[] = [];
-  const takesTo = cmd === "send" || cmd === "gift";
-  let text = rest;
-  if (takesTo) text = text.replace(PERSON, " ").replace(/\bmy (?:friend|brother|sister|mom|mum|dad|wife|husband|partner) (?=@|0x|sd-)/gi, "");
-  else text = text.replace(/\b(all|everything) (?:that )?i (?:have|own|hold)(?=\s|$)/gi, "$1");
-  if (cmd === "repay") text = text.replace(/\bin full$/i, "all");
-  if (cmd === "gift") text = text.replace(/\bas an? gift\b/gi, " ").replace(/\b(?:an? )?(?:gift|stock|surprise gift) box(?:es)?\b/gi, (m) => (/surprise/i.test(m) ? "surprise" : " "));
-  const t = wordsOf(text);
-  const fill = new Set([...ANY, ...(FILL[cmd] ?? []), ...(opts.answer ? ANSWER : [])]);
-  let hint: string | undefined;
-  let loose: string | undefined; // an unknown first word, which may be a name without its @
-  let usdc = 0; // 1: as the unit of a number, 2: on its own
-  let open = false; // a number with no unit, waiting for the asset right after it
-  const set = <K extends keyof Pieces>(k: K, v: NonNullable<Pieces[K]>) => {
-    const old = p[k];
-    const bareOld = k === "amount" && (old as Amount | undefined)?.k === "num" && (old as { unit: string }).unit === "bare" && !found.includes("amount");
-    if (old !== undefined && !bareOld && !same(old, v)) {
-      const what = { asset: "assets", amount: "amounts", to: "recipients", from: "sources", risk: "risk levels", every: "schedules", weeks: "lengths", box: "boxes" }[k];
-      bad(found.includes(k) ? `That has two different ${what}. Use just one.` : `You already gave another one of the ${what}. Type cancel to start again.`);
-    }
-    p[k] = v;
-    if (!found.includes(k)) found.push(k);
+/** A message without its closing full stop, "please" or "thank you". */
+export function stripTail(s: string): string {
+  const cut = (x: string) => {
+    let b = x.length;
+    while (b > 0 && " \n.!,;".includes(x[b - 1])) b--;
+    return x.slice(0, b);
   };
-  const amount = (a: Amount) => {
-    if (found.includes("amount") && !same(p.amount, a)) bad("That has two different amounts. Use just one.");
-    set("amount", a);
-  };
-  for (let i = 0; i < t.length; i++) {
-    const w = t[i];
-    const l = w.toLowerCase();
-    const n = (t[i + 1] ?? "").toLowerCase();
-    const wasOpen = open;
-    open = false;
-
-    const r = recipientWord(w);
-    if (r) {
-      if (!takesTo) throw new Unknown(w);
-      if (cmd === "gift" && "address" in r) bad("Gift boxes go to a Stackday ID or @username, not an address.");
-      set("to", r);
-      continue;
-    }
-    // "from my wallet": a piece for a send, a filler where it is the only possible source.
-    if (l === "from" || ((l === "with" || l === "using") && n === "my") || (l === "out" && n === "of")) {
-      let j = l === "out" ? i + 2 : i + 1;
-      if (t[j]?.toLowerCase() === "my") j++;
-      const f = t[j]?.toLowerCase();
-      if (f === "wallet" || f === "vault") {
-        if (cmd === "send" && l !== "with" && l !== "using") set("from", f);
-        else if (!(f === "vault" ? FROM_VAULT : FROM_WALLET).has(cmd)) throw new Unknown(w);
-        i = j;
-        continue;
-      }
-      if (cmd === "send" && l === "from") return bad('Say "from wallet" or "from vault".');
-    }
-    if (l === "to" && takesTo) {
-      if (!n || n === "from" || recipientWord(t[i + 1])) continue;
-      const j = n === "my" && t[i + 2] ? i + 2 : i + 1;
-      const word = t[j].toLowerCase();
-      // A bare word never becomes a recipient: it only shapes the question.
-      if (!/^[a-z0-9_]{2,20}$/.test(word) || (t[j + 1] !== undefined && t[j + 1].toLowerCase() !== "from")) throw new Unknown(t[j]);
-      hint = word;
-      i = j;
-      continue;
-    }
-    if (cmd === "weekly" || cmd === "buy") {
-      const s = scheduleAt(t, i);
-      if (s) {
-        if (cmd === "buy") throw new Unknown(w);
-        set("every", s.every);
-        i += s.words - 1;
-        continue;
-      }
-      if (cmd === "weekly") {
-        const k = weeksAt(t, i);
-        if (k) {
-          set("weeks", k.weeks);
-          i += k.words - 1;
-          continue;
-        }
-        if (opts.answer && p.weeks === undefined && p.amount && /^\d{1,2}$/.test(l) && t.length === 1) {
-          set("weeks", okWeeks(Number(l)));
-          continue;
-        }
-      }
-    }
-    if (cmd === "gift") {
-      if (l === "surprise" || (l === "my" && n === "mix") || l === "mix" || (l === "research" && n === "pick")) {
-        set("box", l === "surprise" ? "surprise" : l === "research" ? "research_pick" : "my_mix");
-        i += (l === "surprise" && n === "mix") || l === "my" || l === "research" ? 1 : 0;
-        continue;
-      }
-    }
-    const a = assetAt(t, i);
-    if (a) {
-      if (cmd === "earn" || cmd === "stop_earning") throw new Unknown(w);
-      set("asset", a.symbol);
-      if (wasOpen && p.amount?.k === "num") p.amount = { ...p.amount, unit: "tokens" };
-      i += a.words - 1;
-      continue;
-    }
-    if (cmd === "borrow" && /^(?:low|mid|medium|high)$/.test(l)) {
-      set("risk", l === "medium" ? "mid" : (l as "low"));
-      continue;
-    }
-    // Currency before the number: "USDC 5", "$ 5", "usd 1".
-    if (CUR.test(l) && NUM.test(n) && /\d/.test(n)) {
-      amount(usd(n));
-      if (/usdc/.test(l)) usdc ||= 1;
-      i++;
-      continue;
-    }
-    if (/^\$?usdc$/.test(l)) {
-      // "10 of my USDC": the number before it is dollars.
-      if (wasOpen && p.amount?.k === "num") p.amount = { ...p.amount, unit: "usd" };
-      else if (opts.had?.amount?.k === "num" && opts.had.amount.unit === "bare" && p.asset && p.asset !== "USDC") {
-        p.amount = { ...opts.had.amount, unit: "usd" };
-        found.push("amount");
-        continue;
-      }
-      usdc = 2;
-      continue;
-    }
-    if (/^(?:all|everything|whole|entire|full)$/.test(l)) {
-      amount({ k: "all" });
-      continue;
-    }
-    if (l === "half" || l === "quarter") {
-      amount({ k: "percent", v: l === "half" ? "50" : "25" });
-      continue;
-    }
-    const nw = numberWord(l);
-    if (nw && (CUR.test(n) || n === "percent")) {
-      if (/usdc/.test(n)) usdc ||= 1;
-      amount(n === "percent" ? percent(String(nw)) : usd(String(nw)));
-      i++;
-      continue;
-    }
-    if (/^[-+]?\$?[-+]?\.?\d/.test(w)) {
-      const pc = /^([\d.]+)%$/.exec(w);
-      if (pc || (/^[\d.]+$/.test(w) && /^(?:%|percent|pct)$/.test(n))) {
-        amount(percent(pc ? pc[1] : w));
-        if (!pc) i++;
-        continue;
-      }
-      const m = /^(\$)?([\d.,]+)(\$|usdc?|dollars?|bucks?)?$/i.exec(w);
-      if (!m || (m[1] && m[3])) bad("Amounts are positive numbers, like 5$, $5 or 5.50.");
-      let unit = m![1] || m![3];
-      if (/usdc/i.test(m![3] ?? "")) usdc ||= 1;
-      if (CUR.test(n)) {
-        // "$5 USDC" and "5 USDC" are both five dollars, in USDC.
-        if (/usdc/.test(n)) usdc ||= 1;
-        unit ||= n;
-        i++;
-      }
-      if (unit) {
-        amount(usd(m![2]));
-        continue;
-      }
-      if (n === "worth") {
-        amount(usd(m![2]));
-        i++;
-        continue;
-      }
-      if (TOKENS.test(n)) {
-        amount({ k: "num", v: decimal(m![2]), unit: "tokens" });
-        i++;
-        continue;
-      }
-      amount({ k: "num", v: decimal(m![2]), unit: "bare" });
-      open = true;
-      continue;
-    }
-    // "one twenty" is not twenty.
-    if (l === "one" && numberWord(n)) throw new Unknown(w);
-    // The unit of a number already given: "dollars" or "tokens".
-    if (opts.answer && p.amount?.k === "num" && p.amount.unit === "bare" && (CUR.test(l) || TOKENS.test(l))) {
-      p.amount = { ...p.amount, unit: CUR.test(l) ? "usd" : "tokens" };
-      if (!found.includes("amount")) found.push("amount");
-      continue;
-    }
-    if (wasOpen && /^(?:of|my|the)$/.test(l)) {
-      open = true;
-      continue;
-    }
-    if (takesTo && i === 0 && !opts.answer && /^[a-z0-9_]{3,20}$/.test(l) && !fill.has(l)) {
-      hint = loose = l;
-      continue;
-    }
-    if (!fill.has(l)) throw new Unknown(w);
+  s = cut(s);
+  for (let i = 0; i < 2; i++) {
+    const m = /(?:^|[\s,])(?:please|pls|thanks|thank you)$/i.exec(s.slice(-12));
+    if (!m) break;
+    s = cut(s.slice(0, s.length - m[0].length));
   }
-  // "gift ideas for @maria": with a real recipient there, the loose word was not a name.
-  if (loose && p.to) throw new Unknown(loose);
-  // What does USDC mean here?
-  if (usdc && (cmd === "send" || cmd === "withdraw")) {
-    if (p.asset && p.asset !== "USDC" && usdc === 2) bad("That has two different assets. Use just one.");
-    if (!p.asset) set("asset", "USDC");
-  } else if (usdc === 2 && cmd !== "earn" && cmd !== "stop_earning" && cmd !== "repay" && !p.amount && !p.asset) bad("USDC is cash, not an asset you can use here. Name an asset, like $NVDA.");
-  // A number without a unit is dollars wherever only dollars make sense.
-  if (p.amount?.k === "num" && p.amount.unit === "bare" && (p.asset === "USDC" || DOLLARS_ONLY.has(cmd))) {
-    p.amount = { ...p.amount, unit: "usd" };
-    if (found.includes("amount")) usd(p.amount.v);
-  }
-  if (p.amount?.k === "num" && p.amount.unit === "tokens" && p.asset === "USDC") p.amount = { ...p.amount, unit: "usd" };
-  return { p, ...(hint && !p.to ? { hint } : {}), found };
-}
-
-/** Commands whose amount is always dollars (a number right before an asset is still asked about). */
-export const DOLLARS_ONLY: ReadonlySet<Cmd> = new Set(["buy", "weekly", "earn", "stop_earning", "borrow", "repay", "gift"]);
-
-const okWeeks = (n: number): number => ([4, 12, 26, 52].includes(n) ? n : bad("A recurring buy runs 4, 12, 26 or 52 weeks."));
-
-/** "weekly", "every 2 weeks", "a month" starting at word `i`. */
-export function scheduleAt(t: readonly string[], i: number): { every: Every; words: number } | null {
-  const at = (k: number) => (t[i + k] ?? "").toLowerCase();
-  if (at(0) === "weekly") return { every: "weekly", words: 1 };
-  if (/^(?:biweekly|fortnightly)$/.test(at(0))) return { every: "every_2_weeks", words: 1 };
-  if (at(0) === "monthly") return { every: "every_4_weeks", words: 1 };
-  if (at(0) === "daily" || (at(0) === "every" && at(1) === "day")) return bad("Recurring buys run weekly, every 2 weeks or every 4 weeks.");
-  if (!/^(?:every|each|per|a)$/.test(at(0))) return null;
-  if (at(1) === "week") return { every: "weekly", words: 2 };
-  if (at(1) === "month") return { every: "every_4_weeks", words: 2 };
-  if (at(0) !== "every") return null;
-  if (/^(?:2|two|other|second)$/.test(at(1)) && /^weeks?$/.test(at(2))) return { every: "every_2_weeks", words: 3 };
-  if (/^(?:4|four)$/.test(at(1)) && at(2) === "weeks") return { every: "every_4_weeks", words: 3 };
-  return null;
-}
-
-/** "12 weeks", "3 months", "a year" starting at word `i`. */
-export function weeksAt(t: readonly string[], i: number): { weeks: number; words: number } | null {
-  const a = t[i].toLowerCase();
-  const b = (t[i + 1] ?? "").toLowerCase();
-  const n = /^\d{1,2}$/.test(a) ? Number(a) : a === "a" || a === "one" ? 1 : numberWord(a);
-  if (!n) return null;
-  if (/^weeks?$/.test(b)) return { weeks: okWeeks(n), words: 2 };
-  if (/^months?$/.test(b)) return { weeks: { 1: 4, 3: 12, 6: 26, 12: 52 }[n] ?? okWeeks(n * 100), words: 2 };
-  if (/^years?$/.test(b)) return { weeks: okWeeks(n * 52), words: 2 };
-  return null;
-}
-
-/** True when a message names a schedule, so a buy is really a recurring buy. */
-export function hasSchedule(text: string): boolean {
-  const t = wordsOf(text);
-  return t.some((_, i) => {
-    try {
-      return scheduleAt(t, i) !== null;
-    } catch {
-      return true;
-    }
-  });
+  return s;
 }

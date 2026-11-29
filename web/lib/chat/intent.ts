@@ -137,12 +137,13 @@ export type ParseResult = { ok: true; intent: Intent } | { ok: false; error: str
 /** An amount the way people and models write it: "$1,000.50 USDC" -> "1000.50". Anything else is left alone. */
 export function normalizeAmount(v: unknown): unknown {
   if (typeof v !== "string") return v;
-  return v
+  const s = v
     .trim()
     .replace(/\s*usdc$/i, "")
     .trim()
-    .replace(/^\$\s*/, "")
-    .replace(/,/g, "");
+    .replace(/^\$\s*/, "");
+  // A comma is only dropped as a true thousands separator: "0,050" is never 50.
+  return /^[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/.test(s) ? s.replace(/,/g, "") : s;
 }
 
 /**

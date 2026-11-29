@@ -31,7 +31,7 @@ import { DEFAULT_SLOT, nextSlot, slotLabel } from "../slots.ts";
 import type { Position } from "../usePortfolio.ts";
 import type { Call } from "../useTx.ts";
 import { CARD_CAP_UNITS, SEND_CAP_UNITS, type Intent } from "./intent.ts";
-import { confirmSuffixOf } from "./recipient.ts";
+import { confirmSuffixOf, idSuffixOf } from "./recipient.ts";
 
 /**
  * Turns a validated intent into the exact calls the Invest and Borrow pages make (shared helpers in
@@ -104,7 +104,7 @@ export type Destination = {
   address?: Address;
   name?: string;
   id?: string;
-  /** Raw-address sends only: the last 6 hex chars the person must type before Confirm is enabled (compare without case). */
+  /** Sends and gifts: what the person must type before Confirm is enabled (compare without case). The last 6 hex chars of a typed address, else the last 4 characters of the Stackday ID (`id`). */
   confirmSuffix?: string;
 };
 
@@ -694,6 +694,7 @@ function badDestination(dest: Address, ctx: BuildContext): string | null {
   return null;
 }
 
+const NO_UID = "That person has no Stackday ID to check, so nothing was prepared. Ask them for their ID or wallet address.";
 const BOX_TEXT = { one_stock: "one stock", my_mix: "your mix", surprise: "surprise", research_pick: "research pick" } as const;
 const BOX_HEADLINE = { one_stock: "a one-stock gift box", my_mix: "a gift box of your mix", surprise: "a surprise gift box", research_pick: "a research pick gift box" } as const;
 
@@ -716,6 +717,7 @@ function gift(params: { recipient_id: string; usdc: string; box: keyof typeof BO
   if (!r) return refuse("Could not look up who the gift is for. Try again.");
   if (!r.ok) return refuse(r.reason);
   if (r.typed) return refuse("A gift box goes to a Stackday ID or username.");
+  if (!r.uid) return refuse(NO_UID);
   const bad = badDestination(r.wallet, ctx);
   if (bad) return refuse(bad);
   const amount = parseUsdc(params.usdc);
@@ -754,7 +756,7 @@ function gift(params: { recipient_id: string; usdc: string; box: keyof typeof BO
       action: "gift",
       title: "Send a gift box",
       headline: `You send ${BOX_HEADLINE[params.box]} of ${usd(amount)} to ${who}`,
-      destination: { kind: "recipient", address: r.wallet, ...(r.username ? { name: `@${r.username}` } : {}), ...(r.uid ? { id: r.uid } : {}) },
+      destination: { kind: "recipient", address: r.wallet, ...(r.username ? { name: `@${r.username}` } : {}), id: r.uid, confirmSuffix: idSuffixOf(r.uid) },
       rows: [
         { label: "To", value: who },
         { label: "Amount", value: `${usd(amount)} from your wallet` },
@@ -783,6 +785,7 @@ function send(
   if (!r) return refuse("Could not look up who this is for. Try again.");
   if (!r.ok) return refuse(r.reason);
   if ((params.to.kind === "typed_address") !== r.typed) return refuse("Who this is for changed. Ask again.");
+  if (!r.typed && !r.uid) return refuse(NO_UID);
   const who = whoLabel(r);
   const isUsdc = params.asset === "USDC";
   const a = isUsdc ? undefined : assetBySymbol(params.asset);
@@ -863,7 +866,7 @@ function send(
         address: dest,
         ...(r.username ? { name: `@${r.username}` } : {}),
         ...(r.uid ? { id: r.uid } : {}),
-        ...(r.typed ? { confirmSuffix: confirmSuffixOf(dest) } : {}),
+        confirmSuffix: r.typed ? confirmSuffixOf(dest) : idSuffixOf(r.uid!),
       },
       rows: [
         { label: "To", value: r.typed ? dest : who },

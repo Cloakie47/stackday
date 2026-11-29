@@ -1,8 +1,8 @@
 import { getAddress, isAddress } from "viem";
 import type { Address } from "../contracts.ts";
-import { verbOf } from "./grammar.ts";
 import type { Intent } from "./intent.ts";
-import { statedProblem } from "./stated.ts";
+import { statedProblem } from "./stated.ts"; // SHIM: goes away with R2-C
+import { orderLike } from "./stated-words.ts"; // SHIM: goes away with R2-C
 
 /**
  * Who a gift or a send goes to (docs/features/CHAT-AND-GIFTS.md, 1.3). Pure helpers shared by the
@@ -14,6 +14,8 @@ import { statedProblem } from "./stated.ts";
  * - A raw address is never written by the model. The browser takes the one 0x address in the person's
  *   own typed text, and refuses none, several, their own wallet or vault, or a bad checksum.
  */
+
+export { orderLike };
 
 export type PersonLike = { uid: string | null; username: string | null };
 export type PersonWithWallet = PersonLike & { wallet: string };
@@ -28,58 +30,42 @@ export function recipientName(asked: string, people: readonly PersonLike[]): str
 
 // ---- The person's own words -----------------------------------------------------------------------
 
+const INVISIBLE = /[​-‍⁠﻿]/;
+/** Emoji that say nothing. Only these, and only at the very end: any other one may mean "no". */
+const KIND_EMOJI = /^(?:\u{1f64f}|\u{1f680}|\u{1f44d}|\u{1f60a}|\u{1f642}|❤|\u{1f525}|\u{1f389}|\u{1f4b8}|\u{1f4b0}|️)$/u;
+
+function trimInvisible(w: string): string {
+  let a = 0;
+  let b = w.length;
+  while (a < b && INVISIBLE.test(w[a])) a++;
+  while (b > a && INVISIBLE.test(w[b - 1])) b--;
+  return w.slice(a, b);
+}
+
 /**
- * Harmless typing differences made plain: curly quotes, special spaces, zero-width characters and emoji
- * at the edge of a word, a full-width slash at the start. Anything else outside plain ASCII is kept, so
- * the callers refuse it (a look-alike letter never becomes a real one).
+ * Harmless typing differences made plain: curly quotes, special spaces, zero-width characters at the edge
+ * of a word, a friendly emoji at the end, a full-width slash at the start. Anything else outside plain
+ * ASCII is kept, so the callers refuse it (a look-alike letter never becomes a real one). Linear time.
  */
 export function cleanText(text: string): string {
-  return text
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201c\u201d]/g, '"')
-    .replace(/\u2026/g, "...")
-    .replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000\t\r]/g, " ")
-    .replace(/(^|[\s.,!])(?:[\u200b-\u200d\u2060\ufeff\ufe0f]|\p{Emoji_Presentation}|\p{Emoji_Modifier}|[\u2764\u263a])+/gu, "$1")
-    .replace(/(?:[\u200b-\u200d\u2060\ufeff\ufe0f]|\p{Emoji_Presentation}|\p{Emoji_Modifier}|[\u2764\u263a])+(?=$|[\s.,!])/gu, "")
-    .replace(/^\s*\uff0f/, "/")
-    .trim();
-}
-
-const LEAD = /^(?:(?:please|pls|plz|kindly|hey|hi|hello|yo|ok|okay|alright|sure|yes|yeah|now|so|just|quickly|stackday|go ahead and|(?:can|could|will|would) (?:you|u)|i want you to|i(?:'d| would) like you to|i want to|(?:i )?wanna|i need to|i(?:'d| would) like to|i(?:'d| would) love to|let's|lets|let me|help me(?: to)?)(?:[\s,.!]+|$))+/i;
-/** A message without its opening courtesies ("hey, can you please ..."). */
-export const stripLead = (s: string) => s.replace(LEAD, "");
-const TAIL = /[\s,.!]*(?:\b(?:please|pls|plz|thanks|thank you|thx|cheers|right now|now|today|asap)[\s.!]*)+$/i;
-/** A message without its closing courtesies and full stop. */
-export const stripTail = (s: string) => s.replace(/[\s.!,;]+$/, "").replace(TAIL, "").replace(/[\s.!,;]+$/, "");
-
-const NOT_ORDER =
-  /\b(?:don't|dont|doesn't|didn't|won't|wouldn't|can't|cannot|not|never|no|none|nothing|nobody|anyone|anything|anybody|except|unless|until|if|when|whenever|while|once|before|after|because|since|tomorrow|yesterday|later|tonight|next|should|would|could|might|maybe|perhaps|may|what|why|how|who|whom|whose|which|where|whether|or|then|but|and|rather|avoid|refuse|refrain|said|says|say|told|wants|wanted|want|was|were|used to|already|going to|thinking|think|sent|bought|sold|paid|gave|repaid|supposed|pretend|imagine|suppose|example|article|summary)\b/i;
-
-/**
- * True when nothing in a message speaks against reading it as one plain order or answer: not a question, a negation, a condition, a quote,
- * a report of something, several sentences, or pasted text. It only ever rules things out.
- */
-export function plainWords(text: string): boolean {
-  const s = cleanText(text);
-  if (!s || s.length > 300 || /[?"`]|(^|\s)'|(^|\n)\s*>|[^\x20-\x7e\n]/.test(s)) return false;
-  // Names and addresses are not words of the sentence ("@no_one"). "to:" is not a sentence break.
-  const body = stripTail(stripLead(s)).replace(/(^|\s)@\w+/g, "$1x").replace(/0x[0-9a-f]+|sd-\w+/gi, "x").replace(/\bto:\s/gi, "to ");
-  if (/^(?:is|are|was|were|do|does|did|can|could|may|will|has|have|had|am)\b/i.test(body)) return false;
-  return !NOT_ORDER.test(body) && !/[.!:;]\s+\S/.test(body);
-}
-
-/**
- * True when a message is one plain order: plain words (above) that start with an action verb and say
- * something after it. A recipient, an amount or an asset on its own is an answer, not an order.
- */
-export function orderLike(text: string): boolean {
-  if (!plainWords(text)) return false;
-  const v = verbOf(stripTail(stripLead(cleanText(text))).replace(/^\/\s*/, ""));
-  return !!v && !!v.rest && !["balance", "positions", "help"].includes(v.cmd);
+  const s = text
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/…/g, "...")
+    .replace(/[  -   　\t\r]/g, " ");
+  const chars = [...s.split(/(?<=\s)|(?=\s)/).map(trimInvisible).join("").trim()];
+  while (chars.length && (KIND_EMOJI.test(chars[chars.length - 1]) || /\s/.test(chars[chars.length - 1]))) chars.pop();
+  return chars.join("").replace(/^／/, "/");
 }
 
 /** One word without the punctuation around it. */
-export const bareWord = (w: string) => w.replace(/^[[(<{`*,]+|[\])>}`*,.!:;]+$/g, "");
+export function bareWord(w: string): string {
+  let a = 0;
+  let b = w.length;
+  while (a < b && "[(<{`*,".includes(w[a])) a++;
+  while (b > a && "])>}`*,.!:;".includes(w[b - 1])) b--;
+  return w.slice(a, b);
+}
 
 /**
  * The recipients a text names, in the only three forms there are: a whole 0x address (lower case here),
@@ -174,3 +160,5 @@ export function pickRecipient(asked: string, people: readonly PersonWithWallet[]
 
 /** The last 6 hex characters of an address: what the person types before a raw-address send. */
 export const confirmSuffixOf = (address: string) => address.slice(-6);
+/** The last 4 characters of a Stackday ID: what the person types before a send or gift to an ID or @name. */
+export const idSuffixOf = (uid: string) => uid.slice(-4);

@@ -1,7 +1,8 @@
 import { parseAmount } from "../format.ts";
-import { assetAt, numberWord, scheduleAt, verbOf, weeksAt, wordsOf, type Amount, type Cmd, type Every } from "./grammar.ts";
+import { assetAt, numberWord, scheduleAt, verbOf, weeksAt, wordsOf, type Amount, type Cmd, type Every } from "./stated-words.ts";
 import type { Intent } from "./intent.ts";
-import { cleanText, stripLead, stripTail } from "./recipient.ts";
+import { cleanText } from "./recipient.ts";
+import { stripLead, stripTail } from "./stated-words.ts";
 
 /**
  * What a message states, word by word, skipping the words it does not know. Used only to check an
