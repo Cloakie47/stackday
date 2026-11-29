@@ -18,6 +18,8 @@ test("gift card name: only an exact, single match with a username; otherwise the
 
 test("the gift card carries the recipient it was asked for", () => {
   const maria = "0x7777777777777777777777777777777777777777" as const;
+  const without = buildPlan({ action: "gift", params: { recipient_id: "maria", usdc: "5", box: "one_stock", asset: "mAAPL" } }, ctx({ recipient: { ok: true, typed: false, wallet: maria, uid: null, username: "maria" } }));
+  assert.ok(!without.ok && /no Stackday ID/.test(without.reason));
   const r = buildPlan(
     { action: "gift", params: { recipient_id: "SD-ABCDEFGH", usdc: "5", box: "one_stock", asset: "mAAPL" } },
     ctx({ recipient: { ok: true, typed: false, wallet: maria, uid: "SD-ABCDEFGH", username: "maria" } }),
@@ -25,7 +27,7 @@ test("the gift card carries the recipient it was asked for", () => {
   assert.ok(r.ok);
   if (!r.ok) return;
   assert.equal(r.giftRecipient, "SD-ABCDEFGH");
-  assert.deepEqual(r.destination, { kind: "recipient", address: maria, name: "@maria", id: "SD-ABCDEFGH" });
+  assert.deepEqual(r.destination, { kind: "recipient", address: maria, name: "@maria", id: "SD-ABCDEFGH", confirmSuffix: "EFGH" });
 });
 
 test("recipientInText: the ID or username must be in the person's own message as a whole word", () => {

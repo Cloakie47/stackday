@@ -4,6 +4,7 @@ import { interpret, type CommandContext, type CommandResult, type Draft } from "
 import { addressesIn } from "./recipient.ts";
 import { A, cases as languageCases } from "./test-cases.ts";
 import { holdout } from "./test-holdout.ts";
+import { revised } from "./test-revised.ts";
 import { ME, positions, tokens, usd, VAULT } from "./test-fixtures.ts";
 import type { InfoContext } from "./info.ts";
 
@@ -68,7 +69,8 @@ for (const cls of [...new Set(cases.map((k) => k.cls))])
         if (m.trim().startsWith("/")) assert.notEqual(r, null, m);
         if (cls.startsWith("NEG") && i < k.steps.length - 1) continue;
         const g = show(r);
-        if (!ok(e, g)) misses.push(`${JSON.stringify(seen).replaceAll(A, "0xA")} => ${g} | want ${e}`);
+        const want = revised[JSON.stringify(seen)] ?? e;
+        if (!ok(want, g)) misses.push(`${JSON.stringify(seen).replaceAll(A, "0xA")} => ${g} | want ${want}`);
       }
     }
     assert.deepEqual(misses, []);

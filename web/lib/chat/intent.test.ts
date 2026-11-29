@@ -63,9 +63,12 @@ test("earn and stop_earning: earn is capped at 500, stop_earning takes an amount
 });
 
 test("normalization: $, commas and a trailing USDC are stripped; bare tickers map to the app symbol only if it exists", () => {
-  const r = parseAction("buy", { asset: "nvda", usdc: "$1,00.50 USDC" });
-  assert.ok(r.ok);
-  if (r.ok) assert.deepEqual(r.intent.params, { asset: "mNVDA", usdc: "100.50" });
+  const r = parseAction("buy", { asset: "nvda", usdc: "$1,000.50 USDC" });
+  assert.ok(!r.ok, "over the cap");
+  for (const usdc of ["0,050", "1,5", "1,00.50", "1.000,50", "1,00", ",5", "1,0000"]) assert.equal(parseAction("buy", { asset: "nvda", usdc }).ok, false, usdc);
+  const big = parseAction("repay", { asset: "every_loan", usdc: "$1,000.50 USDC", all: false });
+  assert.ok(big.ok);
+  if (big.ok) assert.deepEqual(big.intent.params, { asset: "every_loan", usdc: "1000.50", all: false });
   const s = parseAction("sell", { asset: "AAPL", amount: "$20", unit: "usdc" });
   assert.ok(s.ok);
   if (s.ok) assert.deepEqual(s.intent.params, { asset: "mAAPL", amount: "20", unit: "usdc" });
@@ -95,7 +98,7 @@ test("amounts are plain decimals: no negatives, exponents, floats or hex", () =>
     assert.equal(parseAction("buy", { asset: "mAAPL", usdc }).ok, false, String(usdc));
   }
   // Formatting is normalized first (E5): spaces, commas, "$" and a trailing USDC.
-  for (const usdc of [" 20", "20 ", "1,00", "$20", "20 USDC"]) assert.equal(parseAction("buy", { asset: "mAAPL", usdc }).ok, true, usdc);
+  for (const usdc of [" 20", "20 ", "$20", "20 USDC"]) assert.equal(parseAction("buy", { asset: "mAAPL", usdc }).ok, true, usdc);
 });
 
 test("unknown, look-alike and address assets are refused (no case folding, no Unicode tricks)", () => {

@@ -378,7 +378,8 @@ test("send by ID: USDC to their wallet (from wallet or vault), an asset into the
   const w = ok(buildPlan(intent({}), c));
   assert.deepEqual(w.calls.map((x) => [x.address, x.functionName, x.args]), [[ADDR.usdc, "transfer", [MARIA, usd(5)]]]);
   assert.equal(w.headline, "You send 5.00 USDC to @maria (SD-7KQ2M9XA)");
-  assert.deepEqual(w.destination, { kind: "recipient", address: MARIA, name: "@maria", id: "SD-7KQ2M9XA" });
+  assert.deepEqual(w.destination, { kind: "recipient", address: MARIA, name: "@maria", id: "SD-7KQ2M9XA", confirmSuffix: "M9XA" });
+  refused(buildPlan(intent({}), ctx({ recipient: { ...maria, uid: null } })), /no Stackday ID/);
   assert.ok(w.notes.includes("Sends cannot be undone."));
   const v = ok(buildPlan(intent({ from: "vault" }), c));
   assert.deepEqual(v.calls.map((x) => [x.address, x.functionName, x.args]), [[VAULT, "withdraw", [ADDR.usdc, usd(5), MARIA]]]);

@@ -244,13 +244,16 @@ function askAsset(cmd: Cmd, p: Pieces, ctx: CommandContext): Ask {
   return askWith("asset", cmd, p, question, chips);
 }
 
-function askAmount(cmd: Cmd, p: Pieces): Ask {
+function askAmount(cmd: Cmd, p: Pieces, ctx: CommandContext): Ask {
   const { forms } = DEFS[cmd];
   const a = p.asset && p.asset !== "USDC" ? assetBySymbol(p.asset) : undefined;
   if (p.amount?.k === "num" && p.amount.unit === "bare" && a) {
     const v = p.amount.v;
-    const as = (unit: "usd" | "tokens") => render(cmd, { ...p, amount: { k: "num", v, unit } });
-    return askWith("amount", cmd, p, `Is that ${v} dollars of ${a.name}, or ${v} ${tickerOf(a.symbol)} tokens? Type dollars or tokens.`, [commandChip(`$${v}`, as("usd")), commandChip(`${v} ${tickerOf(a.symbol)}`, as("tokens"))]);
+    const chips = (["usd", "tokens"] as const)
+      .map((unit) => ({ unit, p: { ...p, amount: { k: "num" as const, v, unit } } }))
+      .filter((x) => !earlyProblem(cmd, x.p, ctx))
+      .map((x) => commandChip(x.unit === "usd" ? `$${v}` : `${v} ${tickerOf(a.symbol)}`, render(cmd, x.p)));
+    return askWith("amount", cmd, p, `Is that ${v} dollars of ${a.name}, or ${v} ${tickerOf(a.symbol)} tokens? Type dollars or tokens.`, chips);
   }
   const what = a ? `How much ${a.name}` : cmd === "repay" ? "How much do you want to repay" : "How much USDC";
   const more = [forms.includes("tokens") && a ? "a number of tokens like 0.5 tokens" : "", forms.includes("percent") ? "a percent like 25%" : "", forms.includes("all") ? "all" : ""].filter(Boolean);
@@ -292,13 +295,13 @@ function nextQuestion(cmd: Cmd, p: Pieces, ctx: CommandContext): { ask: Ask; p: 
       if (problem !== null) {
         const kept = { ...p };
         if (problem) delete kept.amount;
-        const q = askAmount(cmd, kept);
+        const q = askAmount(cmd, kept, ctx);
         return { ask: problem ? { ...q, question: `${problem} ${q.question}` } : q, p: kept };
       }
     }
     if (filled(cmd, p, k)) continue;
     if (k === "amount" && cmd === "borrow") continue; // /borrow $NVDA shows how much can be borrowed
-    return { ask: k === "asset" ? askAsset(cmd, p, ctx) : k === "amount" ? askAmount(cmd, p) : k === "weeks" ? askWeeks(p) : askRecipient(cmd, p), p };
+    return { ask: k === "asset" ? askAsset(cmd, p, ctx) : k === "amount" ? askAmount(cmd, p, ctx) : k === "weeks" ? askWeeks(p) : askRecipient(cmd, p), p };
   }
   return null;
 }
@@ -404,7 +407,7 @@ function finish(cmd: Cmd, p: Pieces, st: State): Interpreted {
   if (q) return { result: q.ask, draft: draftOf(cmd, q.p, st) };
   if (cmd === "borrow" && !p.amount) {
     const draft = draftOf(cmd, p, st);
-    if (p.risk) return { result: askAmount(cmd, p), draft };
+    if (p.risk) return { result: askAmount(cmd, p, ctx), draft };
     if (!ready(ctx)) return { result: noBalances(ctx), draft };
     return { result: { kind: "info", view: borrowMaxView(p.asset!, ctx.info)! }, draft };
   }
@@ -469,7 +472,7 @@ function wholeOrder(body: string, st: State, open: boolean): Order | null {
   const plan = !v && /^cancel\s+((?:my\s+|the\s+)?\S.*\splan)$/i.exec(body);
   if (plan && !open) v = { cmd: "cancel_plan", verb: "cancel-plan", rest: plan[1] };
   // With a question open, "cancel ..." speaks about that order.
-  if (!v || (open && /^cancel/i.test(body))) return null;
+  if (!v || (open && /^cancel\b/i.test(body))) return null;
   let { cmd } = v;
   let t = tokenize(cmd, v.rest);
   let r: Read | null = null;
@@ -507,7 +510,7 @@ function explain(body: string): string | null {
       const name = who.toLowerCase();
       const forms = v.cmd === "gift" ? "@name or a Stackday ID" : "@name, a Stackday ID or an address";
       return /^[a-z0-9_]{3,20}$/.test(name) && !ORDINARY.has(name) && !symbolOf(name) && !t.some((x) => x.to)
-        ? `Did you mean @${name}? Nothing was prepared. Type the whole order again with @${name}, a Stackday ID${v.cmd === "gift" ? "" : " or an address"}.`
+        ? `Did you mean @${name}? Nothing was prepared. Type the whole order again with @${name}${v.cmd === "gift" ? " or a Stackday ID" : ", a Stackday ID or an address"}.`
         : `I need to know exactly who it is for, so nothing was prepared. Use ${forms}, and only one.`;
     }
     if (t.some((x) => x.code === "R")) return `${dontKnow(unknownWord(t))} ${usage}`;
@@ -519,7 +522,7 @@ function explain(body: string): string | null {
 /** The open question again, with the draft kept. */
 function again(d: Draft, st: State, why: string): Interpreted {
   const cmd = d.command as Cmd;
-  const q = nextQuestion(cmd, d.pieces as Pieces, st.ctx)?.ask ?? askAmount(cmd, d.pieces as Pieces);
+  const q = nextQuestion(cmd, d.pieces as Pieces, st.ctx)?.ask ?? askAmount(cmd, d.pieces as Pieces, st.ctx);
   const misses = d.misses + 1;
   return { result: { kind: "error", message: `${why} ${q.question}${misses > 1 ? " Or type cancel." : ""}`, chips: q.chips }, draft: { ...d, misses } };
 }
