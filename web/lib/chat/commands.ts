@@ -5,7 +5,7 @@ import { commandChip, type Chip } from "./chips.ts";
 import { codesOf, DOLLARS_ONLY, readShape, stripLead, stripTail, tokenize, unknownWord, verbOf, type Amount, type Cmd, type PieceName, type Pieces, type Read, type Recipient } from "./grammar.ts";
 import { borrowMaxView, helpView, tickerView, balanceView, positionsView, type InfoContext } from "./info.ts";
 import { CARD_CAP_USDC, parseAction, SEND_CAP_UNITS, SEND_CAP_USDC, type Intent } from "./intent.ts";
-import { addressesIn, bareWord, cleanText, explicitRecipients, orderLike, typedAddress } from "./recipient.ts";
+import { addressesIn, bareWord, cleanText, explicitRecipients, typedAddress } from "./recipient.ts";
 import { symbolOfTicker as symbolOf, TICKER_ALIASES, tickerOf as tickerOfSymbol } from "./tickers.ts";
 
 /**
@@ -26,7 +26,6 @@ import { symbolOfTicker as symbolOf, TICKER_ALIASES, tickerOf as tickerOfSymbol 
  */
 
 export type { PositionLike };
-export { orderLike }; // SHIM: only the model guards and their tests use it, goes away with R2-C
 export type Need = "amount" | "asset" | "recipient" | "weeks";
 /** An open question. `pieces` is opaque to callers; `sourceText` held the recipient address the person typed. */
 export type Draft = { command: string; pieces: object; sourceText: string; wallet?: string; at: number; misses: number };
@@ -238,8 +237,8 @@ function askAsset(cmd: Cmd, p: Pieces, ctx: CommandContext): Ask {
   const what = { buy: "buy", weekly: "buy regularly", cancel_plan: "stop buying", sell: "sell", send: "send", borrow: "borrow against", lock: "lock", unlock: "unlock", withdraw: "take out" } as Partial<Record<Cmd, string>>;
   let question = `Which asset do you want to ${what[cmd] ?? "use"}?`;
   if (cmd === "send" && p.to && !p.amount) question = "What do you want to send, and how much? For example 5 USDC, or 1$ of NVDA.";
-  else if (cmd === "unlock" && !chips.length) question += " Nothing is locked right now.";
-  else if (cmd === "sell" && !chips.length) question += " There is nothing in your vault to sell right now.";
+  else if (cmd === "unlock" && !chips.length && ready(ctx)) question += " Nothing is locked right now.";
+  else if (cmd === "sell" && !chips.length && ready(ctx)) question += " There is nothing in your vault to sell right now.";
   else if (!chips.length) question += " Type its ticker, like $NVDA.";
   return askWith("asset", cmd, p, question, chips);
 }
@@ -311,8 +310,10 @@ function nextQuestion(cmd: Cmd, p: Pieces, ctx: CommandContext): { ask: Ask; p: 
 const error = (message: string, chips?: Chip[]): CommandResult => ({ kind: "error", message, ...(chips ? { chips } : {}) });
 const note = (message: string, chips?: Chip[]): CommandResult => ({ kind: "note", message, ...(chips ? { chips } : {}) });
 
+/** What a question that needs balances gets while they load: the dock keeps the message and asks again. */
+export const STILL_LOADING = "Still loading your balances...";
 /** Balances that are not here: still loading, or the read failed. Never zeros. */
-const noBalances = (ctx: CommandContext): CommandResult => (ctx.failed ? error("Your balances could not be read right now. Try again in a moment.") : note("Still loading your balances..."));
+const noBalances = (ctx: CommandContext): CommandResult => (ctx.failed ? error("Your balances could not be read right now. Try again in a moment.") : note(STILL_LOADING));
 const ready = (ctx: CommandContext): ctx is CommandContext & { info: InfoContext } => !ctx.failed && !ctx.loading && !!ctx.info;
 
 const CAPPED: ReadonlySet<Cmd> = new Set(["buy", "weekly", "borrow", "gift", "earn"]);

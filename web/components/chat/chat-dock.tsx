@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKe
 import { useQueryClient } from "@tanstack/react-query";
 import { useViewer } from "@/components/providers";
 import { Button, cx } from "@/components/ui";
-import { parseIntent, type Intent } from "@/lib/chat/intent";
+import type { Intent } from "@/lib/chat/intent";
 import { borrowInsteadChip, errorStep, followUpChips, type Chip } from "@/lib/chat/chips";
-import { interpret, type Draft } from "@/lib/chat/commands";
+import type { Draft } from "@/lib/chat/commands";
+import { exampleFor } from "@/lib/chat/examples";
 import { forModel } from "@/lib/chat/history";
 import { heldSymbols, infoContext } from "@/lib/chat/info";
 import { leadIn } from "@/lib/chat/leadIn";
@@ -15,19 +16,20 @@ import { useSession } from "@/lib/useAccount";
 import { usePortfolio } from "@/lib/usePortfolio";
 import { ActionCard, ActionCardSkeleton } from "./action-card";
 import { askServer } from "./ask";
-import { ChipRow, type StarterChip } from "./chips";
+import { ChipRow } from "./chips";
 import { Composer } from "./composer";
 import { cardNote, clearChat, leftAs, loadHistory, msg, receiptsOf, refuseCard, saveHistory, settleCard, visible, withReceipt, type Msg } from "./dock-state";
 import { EmptyState, type EmptyMode } from "./empty-state";
 import { InfoCard } from "./info-cards";
 import { ActivityList, ReceiptCard } from "./receipt-card";
+import { readTurn, UNREAD } from "./turn";
 
 /**
  * The chat assistant dock on every app page: a floating button that opens a panel (a bottom sheet on
  * phones). History stays on this device only (localStorage, per wallet; dock-state.ts). Every message is
- * first read in code (interpret): commands, answers to a question, look-ups. Only what is none of these
- * goes to the assistant, which answers or prepares one card at a time. Nothing is signed or sent without
- * the person confirming in their wallet.
+ * first read in code (readTurn in turn.ts): orders, answers to a question, look-ups. Only what is none of
+ * these goes to the assistant, which answers in text. A card is only ever made from what the person typed,
+ * one at a time, and nothing is signed or sent without the person confirming in their wallet.
  */
 
 /**
@@ -45,10 +47,7 @@ const INPUT_KEY = "stackday-chat-input";
 /** What Tab can land on inside the panel. */
 const FOCUSABLE = 'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
-/** The /help chip under a command error. */
-const HELP_CHIP: StarterChip = { label: "/help", text: "/help", kind: "question" };
 const LOADING = "Still loading your balances...";
-const UNREAD = "Could not read your balances.";
 
 /** The text saved before a page refresh, once. */
 function savedInput(): string {
@@ -341,7 +340,7 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
 
       // Every message is read in code first: no network call, no model.
       const box = draftRef.current.wallet === me ? draftRef.current : { wallet: me, draft: null };
-      const { result, draft } = interpret(userText, box.draft, {
+      const turnNow = readTurn(userText, box.draft, {
         held: heldSymbols(p.positions),
         info: !p.loading && !p.failed ? infoContext(p, me) : undefined,
         loading: p.loading,
@@ -350,42 +349,26 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
         wallet: me,
         now: Date.now(),
       });
-      // The answer needs balances that are still on their way: the message waits for them, right here.
-      // (Anything that does not need them, a question for the assistant included, goes on at once.)
-      if (p.loading && (result?.kind === "note" || result?.kind === "intent")) {
-        setHeld(userText);
-        return;
-      }
-      draftRef.current = { wallet: me, draft };
-      // Nothing can be prepared from balances that could not be read: say so, and keep the message.
-      const unreadable = p.failed && (result?.kind === "intent" || (result?.kind === "error" && /balances could not be read|could not read your balances/i.test(result.message)));
-      if (unreadable) {
-        draftRef.current = box;
+      if (turnNow.do === "wait") return setHeld(userText);
+      if (turnNow.do === "unread") {
         setInput(userText);
-        setError({ text: result.kind === "error" ? result.message : UNREAD, retry: userText });
-        return;
+        return setError({ text: turnNow.message, retry: userText });
       }
-
-      /** A new card: the sentence for it, the follow-up chips, and the old card folded into one line. */
-      const openCard = (intent: Intent, forEngine: string, next: Chip[], own?: Msg) => {
+      // Stored as it is, null included: a dropped order is gone.
+      draftRef.current = { wallet: me, draft: turnNow.draft };
+      if (turnNow.do === "card") {
+        // One card at a time: a new one folds the old one into one line.
+        const { intent, own, text: forEngine } = turnNow;
         const said = msg({ role: "assistant", text: leadIn(intent), card: { action: intent.action, outcome: "shown" } });
-        setMsgs((m) => [...settled(m, "Replaced by a newer card"), ...(own ? [own] : []), said]);
-        setChips(next);
+        setMsgs((m) => [...settled(m, "Replaced by a newer card"), own, said]);
+        setChips(followUpChips({ action: intent.action, tools: [] }, userText));
         setPending({ intent, id: nextId.current++, msgId: said.id, userText: forEngine });
-      };
-
-      if (result) {
-        const own = msg({ role: "user", text: userText, local: true });
-        if (result.kind === "intent") return openCard(result.intent, result.text, followUpChips({ action: result.intent.action, tools: [] }, userText), own);
-        let reply: Msg;
-        if (result.kind === "info") reply = msg({ role: "assistant", text: "", local: true, info: result.view });
-        else if (result.kind === "ask") reply = msg({ role: "assistant", text: result.question, local: true, chips: result.chips });
-        else if (result.kind === "note") reply = msg({ role: "assistant", text: result.message, local: true, chips: result.chips });
-        else reply = msg({ role: "assistant", text: result.message, local: true, failed: true, problem: true, chips: result.chips?.length ? result.chips : [HELP_CHIP] });
-        setMsgs((m) => [...m, own, reply]);
         return;
       }
+      if (turnNow.do === "say") return setMsgs((m) => [...m, ...turnNow.msgs]);
 
+      // An order the app could not read: whatever the assistant says, there is a line to type.
+      const example = exampleFor(userText);
       const own = msg({ role: "user", text: userText });
       setMsgs((m) => [...m, own]);
       asking.current = true;
@@ -408,30 +391,20 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
         // Error ladder: the second failure in a row is worded differently and offers question chips.
         failures.current += 1;
         const step = errorStep(failures.current, asked.message);
-        setError({ text: step.text, retry: userText });
-        setChips(step.chips);
+        setError({ text: example ? `${step.text} ${example.text}` : step.text, retry: userText });
+        setChips([...(example?.chips ?? []), ...step.chips]);
         return;
       }
       failures.current = 0;
       const { reply } = asked;
-      // Untrusted text never chooses an action: the server already refuses that, and so does the browser.
-      const checked = reply.intent ? (reply.untrusted ? ({ ok: false } as const) : parseIntent(reply.intent)) : null;
       // Follow-up chips are picked in code from the fixed catalogue (lib/chat/chips.ts), never from the reply.
-      const next = followUpChips({ action: checked?.ok ? checked.intent.action : undefined, tools: reply.tools, untrusted: reply.untrusted, research: reply.research }, userText);
-      if (checked?.ok) {
-        // A card turn: the model's own text is not shown. Code writes the sentence above the card, so
-        // only the card (built in code) carries numbers. One card at a time: a new one replaces the old.
-        openCard(checked.intent, userText, next);
-        return;
-      }
-      setChips(next);
-      if (checked) {
-        setMsgs((m) => [...m, msg({ role: "assistant", text: "The assistant suggested an action that is not allowed, so it was dropped.", failed: true, problem: true })]);
-        return;
-      }
-      if (!reply.text && !reply.research) return;
-      const failed = reply.kind === "failed";
-      setMsgs((m) => [...m, msg({ role: "assistant", text: reply.text, untrusted: reply.untrusted, research: reply.research, ...(failed ? { failed } : {}) })]);
+      setChips(followUpChips({ tools: reply.tools, untrusted: reply.untrusted, research: reply.research }, userText));
+      const empty = !reply.text.trim() && !reply.research;
+      const failed = reply.kind === "failed" || empty;
+      const answer = msg({ role: "assistant", text: empty ? "The assistant had no answer to that." : reply.text, untrusted: reply.untrusted, research: reply.research, ...(failed ? { failed } : {}) });
+      if (!example) setMsgs((m) => [...m, answer]);
+      else if (reply.text.includes(example.line)) setMsgs((m) => [...m, { ...answer, chips: example.chips }]);
+      else setMsgs((m) => [...m, answer, msg({ role: "assistant", text: example.text, local: true, chips: example.chips })]);
     },
     [msgs, held, me, session.signedIn, p, pending, draftRef, settled, queryClient],
   );

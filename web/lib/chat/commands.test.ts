@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assetFilterFor, COMMANDS, interpret, suggestAssets, symbolOfTicker, tickerOf, type CommandContext, type CommandResult, type Draft } from "./commands.ts";
-import { recipientProblem } from "./recipient.ts";
-import { parseIntent, type Intent } from "./intent.ts";
+import { explicitRecipients, typedAddress } from "./recipient.ts";
+import { parseAction, type Intent } from "./intent.ts";
 import { ASSETS } from "../contracts.ts";
 import { borrowInsteadChip, chip, researchChips, starterChips } from "./chips.ts";
 import { tickerView, type InfoContext } from "./info.ts";
@@ -26,12 +26,12 @@ const info = (over: Partial<InfoContext> = {}): InfoContext => ({
 const CTX: CommandContext = { held: ["mNVDA", "mAAPL"] };
 const parse = (t: string, ctx = CTX) => interpret(t, null, ctx).result;
 
-/** The result is an intent that also passes the network-side check, and matches. */
+/** The result is an intent that passes the schemas again, unchanged. */
 function intentOf(r: CommandResult): Intent {
   assert.ok(r, "expected a result");
   assert.equal(r.kind, "intent", r.kind === "error" ? r.message : r.kind === "ask" ? r.question : JSON.stringify(r));
   const i = (r as { intent: Intent }).intent;
-  const again = parseIntent(JSON.parse(JSON.stringify(i)));
+  const again = parseAction(i.action, JSON.parse(JSON.stringify(i.params)));
   assert.ok(again.ok, again.ok ? "" : again.error);
   assert.deepEqual(again.intent, i);
   return i;
@@ -130,8 +130,9 @@ test("every command's happy path is an intent that passes parseAction", () => {
   for (const [t, want] of cases) {
     const r = parse(t);
     assert.deepEqual(intentOf(r), want, t);
-    // The completed text names the recipient, so the agent's own recipient check passes too.
-    assert.equal(recipientProblem(want, (r as { text: string }).text), null, t);
+    // The text for the engine names the recipient, and nobody else.
+    const who = want.action === "gift" ? want.params.recipient_id : want.action === "send" && want.params.to.kind === "id" ? want.params.to.id : undefined;
+    if (who) assert.deepEqual(explicitRecipients((r as { text: string }).text), { address: [], id: [who] }, t);
   }
   // Command names are case-insensitive.
   assert.equal(intentOf(parse("/BUY $NVDA 1$")).action, "buy");
@@ -190,7 +191,8 @@ test("sends to a typed 0x address: typed_address, and no address anywhere in the
   const i = intentOf(r);
   assert.deepEqual(i.params, { to: { kind: "typed_address" }, asset: "USDC", amount: "5", unit: "usdc", from: "auto" });
   assert.doesNotMatch(JSON.stringify(i), /0x/i);
-  assert.equal(recipientProblem(i, (r as { text: string }).text), null);
+  const got = typedAddress((r as { text: string }).text, []);
+  assert.ok(got.ok && got.address === ADDR_A);
   errorOf(parse(`/send USDC 5 to ${ADDR_A} ${ADDR_B}`), /more than one address/);
   errorOf(parse(`/send USDC 5 to ${ADDR_A} from ${ADDR_B}`), /more than one address/);
   errorOf(parse(`/send USDC 5 to ${ADDR_A} @maria`), /not both/);

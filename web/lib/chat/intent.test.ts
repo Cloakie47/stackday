@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import deployment from "../deployment.json" with { type: "json" };
-import { ACTION_SCHEMAS, ASSET_SYMBOLS, parseAction, parseIntent } from "./intent.ts";
+import { ACTION_SCHEMAS, ASSET_SYMBOLS, parseAction } from "./intent.ts";
 
 test("the asset allowlist is exactly the deployed symbols", () => {
   assert.deepEqual([...ASSET_SYMBOLS], (deployment as { assetSymbols: string[] }).assetSymbols);
@@ -27,7 +27,6 @@ test("no intent can carry a receiver, address or to field: unknown fields refuse
     const keys = Object.keys(schema.shape);
     for (const bad of ["to", "receiver", "address"]) if (!(name === "send" && bad === "to")) assert.ok(!keys.includes(bad), `${name}.${bad}`);
   }
-  // SHIM (R2-C): the model has no action tools any more, so there are none to check here.
   // send.to cannot hold an address in any form.
   const send = (to: unknown) => parseAction("send", { to, asset: "USDC", amount: "5", unit: "usdc", from: "wallet" }).ok;
   assert.equal(send({ kind: "id", id: "SD-ABCD2345" }), true);
@@ -125,11 +124,9 @@ test("a gift recipient is a Stackday ID or username, never an address", () => {
   }
 });
 
-test("parseIntent (the browser check) refuses extra top-level fields", () => {
-  assert.equal(parseIntent({ action: "buy", params: { asset: "mAAPL", usdc: "5" } }).ok, true);
-  assert.equal(parseIntent({ action: "buy", params: { asset: "mAAPL", usdc: "5" }, to: "0x9999999999999999999999999999999999999999" }).ok, false);
-  assert.equal(parseIntent("buy").ok, false);
-  assert.equal(parseIntent(null).ok, false);
+test("an action that does not exist, or that is no object, is refused", () => {
+  for (const name of ["", "Buy", "toString", "__proto__", "send_money"]) assert.equal(parseAction(name, { asset: "mAAPL", usdc: "5" }).ok, false, name);
+  for (const input of [null, undefined, "buy", 5, [], [{ asset: "mAAPL", usdc: "5" }]]) assert.equal(parseAction("buy", input).ok, false, JSON.stringify(input));
 });
 
 test("send: from is wallet, vault or auto, and auto when it is not said", () => {

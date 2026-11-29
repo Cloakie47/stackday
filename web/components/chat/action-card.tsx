@@ -7,6 +7,7 @@ import { useAccount, useWalletClient } from "wagmi";
 import { BeforeAfter, Button, HealthMeter, Notice, Row, Skeleton, Spinner, TxStatus } from "@/components/ui";
 import type { Address } from "@/lib/contracts";
 import type { BuildResult, Destination } from "@/lib/chat/buildCalls";
+import { confirmEnd } from "@/lib/chat/confirmEnd";
 import { confirmAllowed, precheckLine, type PrecheckState } from "@/lib/chat/precheck";
 import { recipientName } from "@/lib/chat/recipient";
 import { searchPeople } from "@/lib/useAccount";
@@ -247,8 +248,9 @@ export function ActionCard({
   const plan = result;
   const headline = plan.headline || plan.title;
   const dest = plan.destination;
-  const suffix = dest.confirmSuffix?.trim();
-  const suffixOk = !suffix || typed.trim().toLowerCase() === suffix.toLowerCase();
+  // A send or gift: the end of the address or of the Stackday ID is typed by the person, never filled in.
+  const end = confirmEnd(dest);
+  const suffixOk = !end || end.matches(typed);
   const left = Math.max(0, plan.expiresAt - now);
   const expired = left === 0 && !finished;
   const rowValue = (r: { label: string; value: string }) => (giftName && r.value === plan.giftRecipient ? `${r.value} (${giftName})` : r.value);
@@ -343,11 +345,12 @@ export function ActionCard({
           </details>
         )}
 
-        {showFooter && suffix && (
+        {showFooter && end && (
           <div className="mt-3">
             <label htmlFor={suffixId} className="block text-xs font-medium text-ink">
-              Type the last {suffix.length} characters of the address to confirm
+              {end.label}
             </label>
+            {end.who && <p className="mt-0.5 break-all font-mono text-[11.5px] text-ink">{end.who}</p>}
             <input
               id={suffixId}
               value={typed}
@@ -355,13 +358,13 @@ export function ActionCard({
               autoComplete="off"
               autoCapitalize="off"
               spellCheck={false}
-              maxLength={suffix.length + 4}
+              maxLength={end.length + 4}
               required
               aria-invalid={typed.length > 0 && !suffixOk}
               className="mt-1.5 h-10 w-full rounded-xl border border-line bg-popover px-3 font-mono text-base text-ink placeholder:text-muted focus:border-[var(--focus)] focus:outline-none sm:text-sm"
-              placeholder={`${suffix.length} characters`}
+              placeholder={`${end.length} characters`}
             />
-            {typed.length >= suffix.length && !suffixOk && <p className="mt-1 text-xs text-danger">That does not match the end of the address.</p>}
+            {typed.length >= end.length && !suffixOk && <p className="mt-1 text-xs text-danger" role="alert">{end.wrong}</p>}
           </div>
         )}
 

@@ -105,8 +105,8 @@ export function EmptyState({
       <div>
         <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">What would you like to do?</h3>
         <p className="mt-1 text-[13px] leading-relaxed text-muted">
-          Ask about your balances and loans, or let me prepare an action. You check and sign every one in your own wallet. General information,
-          not financial advice.
+          Ask about your balances and loans, or type an order like /buy $AAPL 20$ and get a card. You check and sign every one in your own
+          wallet. General information, not financial advice.
         </p>
       </div>
 

@@ -54,7 +54,7 @@ test("the server code has no way to make an intent", () => {
     const src = readFileSync(new URL(f, import.meta.url), "utf8");
     assert.doesNotMatch(src, /parseAction|parseIntent|buildPlan|\bIntent\b|\bintent\s*[:?,}]/, f);
   }
-  for (const k of ["recipientProblem", "saysSend", "refusalText", "TYPED_ADDRESS_MARKER"]) assert.ok(!(k in agent), k);
+  for (const k of Object.keys(agent)) assert.doesNotMatch(k, /intent|action|propos/i, k);
 });
 
 test("a tool_use of any action name, valid or not, alone or among others, yields nothing", async () => {
