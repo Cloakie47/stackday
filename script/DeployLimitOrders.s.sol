@@ -41,6 +41,13 @@ contract DeployLimitOrders is Script {
         string memory obj = "limitOrders";
         vm.serializeUint(obj, "chainId", block.chainid);
         vm.serializeUint(obj, "limitOrdersMaxPriceAge", MAX_PRICE_AGE);
+        // What it was built against: gen-abis.py merges this file only while these still match the official
+        // deployment, so after a redeploy the app never drives a LimitOrders wired to retired contracts.
+        vm.serializeAddress(obj, "usdc", address(usdc));
+        vm.serializeAddress(obj, "vaultFactory", address(factory));
+        vm.serializeAddress(obj, "mockSwapAdapter", address(swap));
+        vm.serializeAddress(obj, "mockSellDesk", address(desk));
+        vm.serializeAddress(obj, "priceAdapter", address(prices));
         string memory written = vm.serializeAddress(obj, "limitOrders", address(orders));
         vm.writeJson(written, out);
         console2.log("LimitOrders", address(orders));

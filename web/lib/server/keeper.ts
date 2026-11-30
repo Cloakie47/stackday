@@ -111,13 +111,20 @@ export function cronAuthorized(header: string | null, secret: string | undefined
 export const MAX_ORDERS_PER_RUN = 1000;
 /** Orders read per multicall. */
 export const ORDER_READ_CHUNK = 50;
+/** Most order transactions one run sends, inside the run's overall MAX_TX_PER_RUN. */
+export const MAX_ORDER_TX_PER_RUN = 10;
+
+export type AttemptResult = "sent" | "failed" | "not-due" | "stop";
 
 export type OrderStepDeps = {
   nextId(): Promise<bigint>;
   /** The full orders (state, legs, sold legs) for these ids, in the same order. */
   ordersOf(ids: bigint[]): Promise<Order[]>;
-  /** Simulates one step; sends it only if the simulation passes. Returns true when sent. */
-  attempt(step: KeeperStep): Promise<boolean>;
+  /**
+   * Simulates one step and sends it only if the simulation passes: "sent", "failed" (sent but did not succeed),
+   * "not-due" (the simulation failed, nothing sent), or "stop" (out of time or transaction budget).
+   */
+  attempt(step: KeeperStep): Promise<AttemptResult>;
   skip(why: string): void;
 };
 
@@ -126,6 +133,7 @@ export type OrderStepDeps = {
  * (fill a limit order; latch a take profit, then sell each unsold part). Whether an order is really due is
  * decided by the contract in the simulation (oracle gate, the owner's floor, wallet and approval), never here,
  * so a "not due" order simply does not send. A take profit whose latch fails is not tried further this run.
+ * Stops reading and sending as soon as an attempt says "stop". Returns how many transactions were sent.
  */
 export async function runDueOrders(deps: OrderStepDeps): Promise<number> {
   const nextId = await deps.nextId();
@@ -141,8 +149,13 @@ export async function runDueOrders(deps: OrderStepDeps): Promise<number> {
         continue;
       }
       for (const step of steps) {
-        const ok = await deps.attempt(step);
-        if (ok) sent++;
+        const r = await deps.attempt(step);
+        if (r === "stop") {
+          deps.skip("order-run-limit");
+          return sent;
+        }
+        if (r === "sent") sent++;
+        else if (r === "failed") deps.skip(`order-${step.fn}-failed`);
         else {
           deps.skip(`order-${step.fn}-not-due`);
           if (step.fn === "latch") break; // target not reached: its parts cannot sell yet

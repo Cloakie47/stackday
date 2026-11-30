@@ -33,8 +33,15 @@ for extra in ["base-sepolia-limit-orders.json"]:
     extra_path = os.path.join(ROOT, "deployments", extra)
     if os.path.exists(extra_path):
         more = json.load(io.open(extra_path, encoding="utf-8"))
-        if more.get("chainId") == dep.get("chainId"):
-            dep.update({k: v for k, v in more.items() if k != "chainId"})
+        # Merge only while it was built against the current deployment (same chain and the same contracts),
+        # so after a redeploy the app never drives a contract wired to retired vaults or adapters.
+        wired = [k for k in ("usdc", "vaultFactory", "mockSwapAdapter", "mockSellDesk", "priceAdapter") if k in more]
+        stale = [k for k in wired if str(more[k]).lower() != str(dep.get(k, "")).lower()]
+        if more.get("chainId") != dep.get("chainId") or stale or len(wired) < 5:
+            print("WARNING: %s does not match deployments/base-sepolia.json (%s): NOT merged. Redeploy it."
+                  % (extra, ", ".join(stale) or "chain or missing fields"))
+        else:
+            dep.update({k: v for k, v in more.items() if k not in ("chainId",) + tuple(wired)})
 io.open(os.path.join(ROOT, "web", "lib", "deployment.json"), "w", encoding="utf-8", newline="\n").write(
     json.dumps(dep, indent=2) + "\n"
 )

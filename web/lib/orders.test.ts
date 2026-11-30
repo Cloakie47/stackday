@@ -65,8 +65,8 @@ test("value, target and leg floor match the contract", () => {
   assert.equal(legFloor(350n * U, 100), 346_500_000n);
 });
 
-test("expiry is capped at 90 days and at least one", () => {
-  assert.equal(expiryFrom(0, 500), 90 * 86_400);
+test("expiry is capped inside 90 days and at least one", () => {
+  assert.equal(expiryFrom(0, 500), 90 * 86_400 - 600, "10 minutes inside the contract's 90 days");
   assert.equal(expiryFrom(0, 0), 86_400);
   assert.equal(expiryFrom(100, 30), 100 + 30 * 86_400);
 });

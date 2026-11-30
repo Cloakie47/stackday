@@ -28,6 +28,9 @@ export const STATE_LABEL: Record<number, string> = {
 export const MAX_DAYS = 90;
 export const MAX_SLIPPAGE_BPS = 500;
 export const DEFAULT_SLIPPAGE_BPS = 100;
+/** Lowest slippage the screen offers. The testnet sell desk keeps a 0.5% spread and rounds down, so anything
+ * below 1% would leave a take profit part that has not moved in price unable to sell. */
+export const MIN_SLIPPAGE_BPS = 100;
 export const TAKE_PROFIT_PRESETS = [10, 50, 100, 200] as const;
 export const MIN_GAIN_PCT = 1;
 export const MAX_GAIN_PCT = 1000;
@@ -86,8 +89,13 @@ export function targetFor(start: bigint, gainPct: number): bigint {
 /** A take profit leg's floor: its value today minus slippage, rounded up. */
 export const legFloor = (value: bigint, slippageBps: number) => ceilDiv(value * (BPS - BigInt(slippageBps)), BPS);
 
-/** Expiry as a unix time `days` from `now`, capped at the contract's 90 days. */
-export const expiryFrom = (now: number, days: number) => now + Math.min(MAX_DAYS, Math.max(1, Math.floor(days))) * 86_400;
+/** Expiry as a unix time `days` from `now`, capped 10 minutes inside the contract's 90 days, so a computer clock
+ * running ahead of the chain (or a slow signature) cannot make the order revert with BadExpiry. */
+export const EXPIRY_MARGIN = 600;
+export const expiryFrom = (now: number, days: number) => {
+  const d = Math.min(MAX_DAYS, Math.max(1, Math.floor(days)));
+  return now + d * 86_400 - (d === MAX_DAYS ? EXPIRY_MARGIN : 0);
+};
 
 /** Still able to fill (Open, or a take profit whose target was reached). */
 export const isLive = (o: Pick<Order, "state">) => o.state === STATE.Open || o.state === STATE.Reached;

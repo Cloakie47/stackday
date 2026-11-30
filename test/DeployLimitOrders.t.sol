@@ -30,7 +30,10 @@ contract DeployLimitOrdersTest is LimitOrdersBase {
         assertEq(address(deployed.sellAdapter()), address(desk));
         assertEq(address(deployed.priceAdapter()), address(prices));
         assertEq(deployed.maxPriceAge(), 0);
-        assertEq(vm.parseJsonAddress(vm.readFile(OUT), ".limitOrders"), address(deployed));
+        string memory out = vm.readFile(OUT);
+        assertEq(vm.parseJsonAddress(out, ".limitOrders"), address(deployed));
+        assertEq(vm.parseJsonAddress(out, ".vaultFactory"), address(factory), "records what it was built against");
+        assertEq(vm.parseJsonAddress(out, ".mockSellDesk"), address(desk));
         assertEq(vm.readFile(SRC), before, "source file untouched");
 
         vm.setEnv("DEPLOYMENTS_FILE", SRC);

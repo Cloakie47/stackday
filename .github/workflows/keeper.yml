@@ -8,7 +8,8 @@ name: keeper trigger
 # GitHub may start scheduled runs a few minutes late, and only runs them from the default branch.
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    # Offset from the Vercel cron (16:00 UTC on weekdays) so the two runs never overlap.
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 
 permissions: {}
