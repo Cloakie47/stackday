@@ -105,6 +105,8 @@ export type PrivateRecord = {
   payday?: number;
   /** True for a private (Fairblock) payment, false for a normal Payroll payment. */
   private?: boolean;
+  /** "sent" when the wallet returned the hash, "confirmed" once mined, "failed" if it reverted. Missing on older records (all confirmed). */
+  status?: "sent" | "confirmed" | "failed";
 };
 const RECORDS_KEY = (a: string) => `stackday-private-records-${a.toLowerCase()}`;
 const RECORDS_EVENT = "stackday-private-records";
@@ -121,6 +123,17 @@ export function addPrivateRecord(address: string | undefined, r: PrivateRecord) 
   if (!address) return;
   try {
     const all = [r, ...loadPrivateRecords(address)].slice(0, 500);
+    window.localStorage.setItem(RECORDS_KEY(address), JSON.stringify(all));
+    window.dispatchEvent(new Event(RECORDS_EVENT));
+  } catch {
+    /* private window: not recorded */
+  }
+}
+/** Updates the status of every record of this payday and transaction (one tx can pay several people). */
+export function setRecordStatus(address: string | undefined, tx: string, status: NonNullable<PrivateRecord["status"]>) {
+  if (!address) return;
+  try {
+    const all = loadPrivateRecords(address).map((r) => (r.tx?.toLowerCase() === tx.toLowerCase() ? { ...r, status } : r));
     window.localStorage.setItem(RECORDS_KEY(address), JSON.stringify(all));
     window.dispatchEvent(new Event(RECORDS_EVENT));
   } catch {
@@ -351,7 +364,15 @@ export function usePrivatePay(address: string | undefined) {
      * Private payday, paid only from the private balance (never straight from the wallet): checks the
      * balance covers everyone, then pays each person in turn, waiting for Fairblock between steps.
      */
-    payMany: (items: { to: string; amount: bigint; name?: string }[], onProgress: (done: number, note: string) => void, payday = Date.now()) =>
+    /**
+     * `onSent` runs with each payment's hash the moment the wallet returns it (before any wait), and
+     * `onConfirmed` once that transfer is mined, so the caller's payday record never loses a payment.
+     */
+    payMany: (
+      items: { to: string; amount: bigint; name?: string }[],
+      onProgress: (done: number, note: string) => void,
+      hooks: { onSent: (item: { to: string; amount: bigint; name?: string }, hash: string) => void; onConfirmed: (item: { to: string; amount: bigint; name?: string }, hash: string) => void },
+    ) =>
       act(
         "Paying your team privately",
         async (c, s) => {
@@ -365,9 +386,17 @@ export function usePrivatePay(address: string | undefined) {
           }
           for (let i = 0; i < items.length; i++) {
             onProgress(i, `Paying ${i + 1} of ${items.length}`);
+            let sent: string | undefined;
+            s.onSent = (hash) => {
+              sent = hash;
+              hooks.onSent(items[i], hash);
+            };
             const r = await c.confidentialTransfer(s, items[i].to, ADDR.usdc, items[i].amount, { waitForFinalization: false });
+            s.onSent = undefined;
+            // The SDK returns once the transfer is mined and succeeded.
+            const hash = txHash(r) ?? sent;
+            if (hash) hooks.onConfirmed(items[i], hash);
             await waitForFairblock(me);
-            addPrivateRecord(me, { at: Date.now(), kind: "paid", who: items[i].to, name: items[i].name, amount: fmt6(items[i].amount), tx: txHash(r), payday, private: true });
           }
           onProgress(items.length, "Done");
           await readBalance(c, s);

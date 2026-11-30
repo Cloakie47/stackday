@@ -1,0 +1,123 @@
+/**
+ * One "Pay the team, once, now" payday, kept on this device across clicks and reloads, so that:
+ * - nobody is paid twice: a person already sent or confirmed in the open payday is never paid again;
+ * - every payment is saved the moment the wallet returns its hash ("sent"), then marked "confirmed"
+ *   (or "failed" if the chain says it reverted); a "sent" payment whose outcome is unknown blocks
+ *   Pay all until it is checked;
+ * - a private person is never paid publicly because a status or a readiness read changed: Pay all is
+ *   blocked instead, and only the employer's explicit untick pays them the normal way.
+ *
+ * Pure logic plus small storage helpers; unit tested in payday.test.ts.
+ */
+
+export type PayMode = "normal" | "private";
+export type PayStatus = "sent" | "confirmed" | "failed";
+
+export type PaydayItem = {
+  wallet: string;
+  name?: string;
+  /** USDC units as a decimal string (bigint does not survive JSON). */
+  amount: string;
+  mode: PayMode;
+  status: PayStatus;
+  /** Transaction hashes sent for this payment, in order (the last one is the payment). */
+  txs: string[];
+};
+
+export type Payday = { id: number; employer: string; items: Record<string, PaydayItem> };
+
+export type Member = { wallet: string; name: string; salary: string };
+
+const key = (w: string) => w.toLowerCase();
+
+export const newPayday = (employer: string, now: number): Payday => ({ id: now, employer: key(employer), items: {} });
+
+/** The person's entry in this payday, if any. */
+export const itemOf = (p: Payday | null, wallet: string) => p?.items[key(wallet)];
+
+/** True once this person must not be paid again in this payday (sent and not known to have failed). */
+export const alreadyPaid = (p: Payday | null, wallet: string) => {
+  const it = itemOf(p, wallet);
+  return !!it && it.status !== "failed";
+};
+
+/** Payments whose outcome is unknown: they block Pay all until checked. */
+export const unknownPayments = (p: Payday | null) => Object.values(p?.items ?? {}).filter((i) => i.status === "sent");
+
+export function markSent(p: Payday, m: { wallet: string; name?: string }, amount: bigint, mode: PayMode, hash: string): Payday {
+  const prev = p.items[key(m.wallet)];
+  const txs = [...(prev && prev.status !== "failed" ? prev.txs : prev?.txs ?? []), hash];
+  return { ...p, items: { ...p.items, [key(m.wallet)]: { wallet: key(m.wallet), name: m.name, amount: amount.toString(), mode, status: "sent", txs } } };
+}
+
+export function markStatus(p: Payday, wallet: string, status: PayStatus): Payday {
+  const it = p.items[key(wallet)];
+  if (!it) return p;
+  return { ...p, items: { ...p.items, [key(wallet)]: { ...it, status } } };
+}
+
+/** True when everyone on the team list is confirmed in this payday. */
+export const paydayComplete = (p: Payday | null, team: Member[]) => !!p && team.length > 0 && team.every((m) => itemOf(p, m.wallet)?.status === "confirmed");
+
+export type ModeInput = {
+  /** Can this person receive private pay? undefined while unknown (loading, or the read failed). */
+  ready: boolean | undefined;
+  /** The employer's own private pay status. */
+  employerStatus: "off" | "confirming" | "processing" | "on" | undefined;
+  /** The employer explicitly unticked Private for this person. */
+  untickedByEmployer: boolean;
+  /** Their entry in the open payday, if any. */
+  recorded?: PaydayItem;
+};
+
+export type ModeDecision = { mode: PayMode } | { blocked: string };
+
+/**
+ * How this person is paid. A recorded payday entry wins (a retry keeps the same mode). Otherwise a
+ * person who can receive privately is paid privately; if that cannot happen right now (unknown
+ * readiness, or the employer's private pay is not on), the result is BLOCKED, never normal pay. Only
+ * an explicit untick by the employer pays a private-ready person the normal way.
+ */
+export function decideMode(name: string, i: ModeInput): ModeDecision {
+  if (i.recorded) {
+    if (i.recorded.mode === "private" && i.employerStatus !== "on")
+      return { blocked: `${name} is being paid privately in this payday. ${employerWait(i.employerStatus)}` };
+    return { mode: i.recorded.mode };
+  }
+  if (i.untickedByEmployer) return { mode: "normal" };
+  if (i.ready === undefined) return { blocked: `Checking whether ${name} can be paid privately…` };
+  if (!i.ready) return { mode: "normal" };
+  if (i.employerStatus === "on") return { mode: "private" };
+  return { blocked: `${name} has private pay turned on. ${employerWait(i.employerStatus)} Or untick Private to pay them the normal way.` };
+}
+
+function employerWait(s: ModeInput["employerStatus"]) {
+  if (s === "off") return "Turn on your private pay first.";
+  if (s === "confirming" || s === "processing") return "Wait until your last private step is confirmed.";
+  return "Checking your private pay…";
+}
+
+// ------------------------------------------------------------------------------------------------
+// Storage: this browser only, one open payday per employer.
+// ------------------------------------------------------------------------------------------------
+
+const STORE_KEY = (employer: string) => `stackday-payday-${key(employer)}`;
+
+export function loadPayday(employer: string | undefined): Payday | null {
+  if (!employer) return null;
+  try {
+    const v = JSON.parse(window.localStorage.getItem(STORE_KEY(employer)) ?? "null") as Payday | null;
+    return v && typeof v.id === "number" && v.items && typeof v.items === "object" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePayday(p: Payday | null, employer: string) {
+  try {
+    if (p) window.localStorage.setItem(STORE_KEY(employer), JSON.stringify(p));
+    else window.localStorage.removeItem(STORE_KEY(employer));
+  } catch {
+    /* private window: the payday is only kept for this page visit */
+  }
+}

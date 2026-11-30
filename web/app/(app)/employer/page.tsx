@@ -1,7 +1,6 @@
 "use client";
 
 import { PaydayLog, PayNow, PrivateBalancePanel } from "@/components/private-payday";
-import { addPrivateRecord, fmt6 } from "@/lib/confidential";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { refreshAll } from "@/lib/refresh";
@@ -309,18 +308,15 @@ export default function EmployerPage() {
       "Treasury returned to your wallet.",
     );
 
-  /** One-off payday through the Payroll contract for these people, paid only from the treasury. */
-  async function payMembers(list: { wallet: string; salary: string; name?: string }[], payday = Date.now()) {
+  /**
+   * One-off payday through the Payroll contract for these people, paid only from the treasury.
+   * PayNow records each payment from `onSent` (the hash, before the receipt wait), so nothing is lost.
+   */
+  async function payMembers(list: { wallet: string; salary: string; name?: string }[], onSent: (hash: string) => void) {
     const who = list.map((m) => m.wallet as Address);
     const how = list.map((m) => parseUsdc(m.salary));
     const calls: Call[] = [{ label: "Pay the team now", address: ADDR.payroll, abi: payrollAbi, functionName: "createRun", args: [who, how] }];
-    const result = await tx.run(calls, "Payday created. Your team can claim now.");
-    if (result) {
-      const hash = typeof result === "string" ? result : undefined;
-      for (const m of list)
-        addPrivateRecord(me, { at: Date.now(), kind: "paid", who: m.wallet, name: m.name, amount: fmt6(parseUsdc(m.salary)), tx: hash, payday, private: false });
-    }
-    return result;
+    return tx.run(calls, "Payday created. Your team can claim now.", { onSent });
   }
 
 

@@ -62,7 +62,7 @@ export function useTx() {
   const lastHashes = useRef<`0x${string}`[]>([]);
 
   const run = useCallback(
-    async (calls: Call[], doneMessage = "Done.") => {
+    async (calls: Call[], doneMessage = "Done.", opts: { onSent?: (hash: `0x${string}`) => void } = {}) => {
       if (!address || !publicClient) {
         setState({ busy: false, error: "Connect your wallet first." });
         return false;
@@ -116,6 +116,8 @@ export function useTx() {
             gas: (gas * 16n) / 10n,
           });
           hashes.push(hash);
+          // Saved by the caller before the receipt wait, so a sent payment is never lost.
+          opts.onSent?.(hash);
           const receipt = await publicClient.waitForTransactionReceipt({ hash });
           if (receipt.status !== "success") throw new Error(`"${call.label}" failed on-chain.`);
         }
