@@ -42,17 +42,19 @@ A redeploy creates new Payroll, VaultFactory, SipRouter, mock tokens, mock feeds
      `$env:DEPLOYMENTS_FILE="deployments/rehearsal.json"; forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --broadcast --slow`
    - `$env:DEPLOYMENTS_FILE="deployments/rehearsal.json"; forge script script/DeployGifts.s.sol --rpc-url http://127.0.0.1:8545 --broadcast --slow`
    - `forge script script/E2E.s.sol --rpc-url http://127.0.0.1:8545 --broadcast --slow --gas-estimate-multiplier 250`
-   - `bash script/judge-sequence.sh` with `RPC_URL=http://127.0.0.1:8545` (it refuses anything but chain id 84532, which a Sepolia fork keeps).
+   - Do NOT run `script/judge-sequence.sh` against the fork: it loads `.env` (your real key and `BASE_SEPOLIA_RPC_URL`) and always reads `deployments/base-sepolia.json`, so it would send real Base Sepolia transactions against the live contracts. Run it only in step 9, after the real redeploy.
    - The fork test `test/fork/SepoliaDeploy.t.sol` already checks the new fees (10 / 0 / 0) on a deploy rehearsal: `$env:FOUNDRY_PROFILE="fork"; forge test --match-path test/fork/SepoliaDeploy.t.sol` (it passed on November 30, 2026).
-3. Before the real redeploy: repay the demo account's loan and note anything else open on the old contracts.
+3. Close the rehearsal window, or clear what it set: `Remove-Item Env:PRIVATE_KEY, Env:DEPLOYMENTS_FILE -ErrorAction SilentlyContinue`. Then, before the real redeploy, repay the demo account's loan and note anything else open on the old contracts.
 4. Redeploy on Base Sepolia with the real deployer key in your own environment:
-   `forge script script/Deploy.s.sol --rpc-url base_sepolia --broadcast --slow` (writes `deployments/base-sepolia.json`; keep the old file as `deployments/base-sepolia-v13-retired.json` first).
+   First keep the old file: `Copy-Item deployments/base-sepolia.json deployments/base-sepolia-v13-retired.json`. Then
+   `forge script script/Deploy.s.sol --rpc-url base_sepolia --broadcast --slow` (writes `deployments/base-sepolia.json`).
 5. `forge script script/DeployGifts.s.sol --rpc-url base_sepolia --broadcast --slow` (adds GiftBox and the sell desk to the same file). If limit orders merged, run their deploy script too.
 6. Copy the new file to the app: `Copy-Item deployments/base-sepolia.json web/lib/deployment.json`, then `forge build` and `python web/scripts/gen-abis.py`.
 7. Verify the sources on Sourcify (`forge verify-contract --verifier sourcify --chain 84532 <address> <path:Contract>`), as before.
 8. **Private payroll fee:** turn on a Fairblock account for the fee wallet (the deployer `0xC0F2...90df` on testnet), from the app's Private balance panel while connected with that wallet. Until then the app keeps each payday's fee as unpaid and collects it once later. Each fee is one extra confidential transfer per payday (Fairblock's own fee on Base Sepolia is about 1 wei; on Base mainnet 0.00004 ETH per transfer, read from its contract on November 29, 2026).
-9. Publish the site from `web/` as usual, then a smoke test: the risk page shows "Stackday fee on recurring buys 0.1%" and no borrow fee; the judge sequence runs on the live testnet.
+9. Publish the site from `web/` as usual, then a smoke test: the risk page shows "Stackday fee on recurring buys 0.1%" and no borrow fee; then `bash script/judge-sequence.sh` on the live testnet (it uses `.env` and the new `deployments/base-sepolia.json`).
 
 ## Not done by growth's sessions
 - Steps 2 to 9 were not run against the real Base Sepolia. Only the fork test in step 2 was run.
-- E2E.s.sol and judge-sequence.sh were not run on a fork for this plan yet (they need test USDC on the fork account).
+- E2E.s.sol was not run on a fork for this plan yet (it needs test USDC on the fork account). judge-sequence.sh is not fork-safe as written (see step 2).
+- The chat assistant's fee texts (web/lib/chat/*, PR #111) read the deployment file, so they are right once step 6 copies the new file.

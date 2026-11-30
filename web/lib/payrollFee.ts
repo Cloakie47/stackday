@@ -29,17 +29,38 @@ export function privatePaid(p: Payday | null): bigint {
     .reduce((a, i) => a + BigInt(i.amount), 0n);
 }
 
+/** True while the payday's fee transfer was sent or confirmed: nothing more may be charged for it. */
+export const feeSettled = (p: Payday | null) => !!p?.fee && (p.fee.status === "sent" || p.fee.status === "confirmed");
+
 /**
- * The fee this payday still owes, or 0. It is due once the payday's private part is finished: every
- * private payment confirmed and none still sent or failed, so it is charged once per payday.
+ * True when the payday's private part is finished: every person expected to be paid privately in it
+ * (`expectedPrivate`, wallets) has a confirmed private payment, and no private payment in the payday
+ * is still sent or failed. The fee is only charged then, so it is charged once, after ALL salaries.
  */
-export function feeDue(p: Payday | null): bigint {
-  if (!p) return 0n;
-  if (p.fee && p.fee.status !== "failed" && p.fee.status !== "unpaid") return 0n;
+export function privatePartDone(p: Payday | null, expectedPrivate: string[]): boolean {
+  if (!p) return false;
   const priv = Object.values(p.items).filter((i) => i.mode === "private");
-  if (priv.length === 0 || priv.some((i) => i.status !== "confirmed")) return 0n;
+  if (priv.some((i) => i.status !== "confirmed")) return false;
+  return expectedPrivate.every((w) => {
+    const it = p.items[w.toLowerCase()];
+    return !!it && it.mode === "private" && it.status === "confirmed";
+  });
+}
+
+/**
+ * The fee this payday still owes, or 0: due only once its private part is finished (see
+ * privatePartDone) and not already sent or confirmed.
+ */
+export function feeDue(p: Payday | null, expectedPrivate: string[]): bigint {
+  if (!p || feeSettled(p) || !privatePartDone(p, expectedPrivate)) return 0n;
   return payrollFee(privatePaid(p));
 }
+
+/**
+ * The fee to carry when a payday is closed without its fee paid: 0.1% of what it did pay privately
+ * (confirmed only), even if someone was removed or failed and never paid. 0 once sent or confirmed.
+ */
+export const feeToCarry = (p: Payday | null) => (!p || feeSettled(p) ? 0n : payrollFee(privatePaid(p)));
 
 /** Fees left unpaid by earlier paydays on this device, to collect once with the next fee transfer. */
 export type CarriedFee = { paydayId: number; amount: string };

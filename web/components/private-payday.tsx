@@ -6,7 +6,7 @@ import { usePublicClient } from "wagmi";
 import { Badge, Button, Card, Field, FillAmount, InfoTip, LabelTip, Notice, Row, Spinner } from "@/components/ui";
 import { addPrivateRecord, fmt6, isCents, readyToReceive, recordsCsv, setRecordStatus, toCents, useLastPrivateStepAt, usePrivatePay, usePrivateRecords, type PrivateRecord, type PrivateStatus } from "@/lib/confidential";
 import { alreadyPaid, decideMode, feeUnknown, itemOf, loadOrStartPayday, loadPayday, markSent, markStatus, paydayComplete, savePayday, setFee, storageWorks, unknownPayments, type Payday } from "@/lib/payday";
-import { carriedTotal, carry, feeDue, loadCarried, payrollFee, privatePaid, saveCarried } from "@/lib/payrollFee";
+import { carriedTotal, carry, feeDue, feeSettled as feeIsSettled, feeToCarry, loadCarried, payrollFee, privatePaid, privatePartDone, saveCarried } from "@/lib/payrollFee";
 import { fmtUsdc, parseUsdc, shortAddr } from "@/lib/format";
 
 type Member = { wallet: string; name: string; salary: string };
@@ -222,8 +222,14 @@ export function PayNow({
   // Private payroll fee (lib/payrollFee.ts): 0.1% of what this payday pays privately, on top, plus
   // any fee left unpaid by an earlier payday on this device. One encrypted transfer after the salaries.
   const carried = address ? loadCarried(address) : [];
-  const feeSettled = !!payday?.fee && (payday.fee.status === "sent" || payday.fee.status === "confirmed");
-  const feeNow = feeDue(payday);
+  const feeSettled = feeIsSettled(payday);
+  // Everyone this payday pays privately: already recorded as private, or about to be. The fee waits
+  // until all of them are confirmed, so it is never charged before the salaries are done.
+  const expectedPrivate = [
+    ...Object.values(payday?.items ?? {}).filter((i) => i.mode === "private").map((i) => i.wallet),
+    ...privateList.map((m) => m.wallet.toLowerCase()),
+  ];
+  const feeNow = feeDue(payday, expectedPrivate);
   const feeProjected = feeSettled ? 0n : (privateList.length > 0 ? payrollFee(privatePaid(payday) + privateTotal) : feeNow) + carriedTotal(carried);
   const feeOwedNow = feeSettled ? 0n : feeNow + carriedTotal(carried);
   const busy = !!pp.busy || !canAct || !!progress || checking;
@@ -283,11 +289,16 @@ export function PayNow({
       }
       const fee = payday?.fee;
       if (fee?.status === "sent" && fee.txs.length) {
+        const feeHash = fee.txs[fee.txs.length - 1] as `0x${string}`;
         try {
-          const r = await publicClient.getTransactionReceipt({ hash: fee.txs[fee.txs.length - 1] as `0x${string}` });
+          const r = await publicClient.getTransactionReceipt({ hash: feeHash });
           feeSettledAs(r.status === "success" ? "confirmed" : "failed");
         } catch {
-          /* not found yet */
+          const known = await publicClient.getTransaction({ hash: feeHash }).then(
+            () => true,
+            () => false,
+          );
+          setNotFound((n) => ({ ...n, [feeHash.toLowerCase()]: !known }));
         }
       }
     } finally {
@@ -296,27 +307,57 @@ export function PayNow({
   }
 
   /** Marks the fee transfer's outcome; a confirmed fee also settles the carried fees it included. */
-  function feeSettledAs(status: "confirmed" | "failed") {
+  function feeSettledAs(status: "confirmed" | "failed", hash?: string) {
     if (!address) return;
     const fee = loadPayday(address)?.fee;
     if (!fee) return;
-    updatePayday((p) => setFee(p, { ...fee, status }));
+    const txs = hash && !fee.txs.includes(hash) ? [...fee.txs, hash] : fee.txs;
+    updatePayday((p) => setFee(p, { ...fee, status, txs }));
     if (status === "confirmed") saveCarried(address, loadCarried(address).filter((f) => !fee.carried.includes(f.paydayId)));
   }
 
-  /** One confidential fee transfer for this payday (and any carried fees), after the salaries. */
-  async function collectFee() {
+  /**
+   * One confidential fee transfer for this payday (and any carried fees), after ALL its private
+   * salaries are confirmed. Refuses while any private payment of this payday is unfinished, so a
+   * carried fee can never be settled in place of this payday's own fee.
+   */
+  async function collectFee(expected: string[]) {
     if (!address) return;
     const current = loadPayday(address);
+    const hasPrivate = !!current && Object.values(current.items).some((i) => i.mode === "private");
+    if (hasPrivate && !privatePartDone(current, expected)) return;
+    if (feeUnknown(current)) return;
     const list = loadCarried(address).filter((f) => f.paydayId !== current?.id);
-    const amount = feeDue(current) + carriedTotal(list);
-    if (amount <= 0n || feeUnknown(current)) return;
+    const amount = feeDue(current, expected) + carriedTotal(list);
+    if (amount <= 0n) return;
     updatePayday((p) => setFee(p, { amount: amount.toString(), carried: list.map((f) => f.paydayId), status: "unpaid", txs: [] }));
     setProgress({ done: 0, note: "Paying Stackday's 0.1% private payroll fee" });
-    await pp.payFee(amount, {
-      onSent: (hash) => updatePayday((p) => setFee(p, { ...(p.fee ?? { amount: amount.toString(), carried: [], txs: [] }), status: "sent", txs: [...(p.fee?.txs ?? []), hash] })),
-      onConfirmed: () => feeSettledAs("confirmed"),
-    });
+    try {
+      await pp.payFee(amount, {
+        onSent: (hash) => updatePayday((p) => setFee(p, { ...(p.fee ?? { amount: amount.toString(), carried: [], txs: [] }), status: "sent", txs: [...(p.fee?.txs ?? []), hash] })),
+        onConfirmed: (hash) => feeSettledAs("confirmed", hash),
+      });
+    } finally {
+      setProgress(undefined);
+    }
+  }
+
+  /** The "Pay the fee" button: same storage check and one-tab lock as Pay all. */
+  async function payFeeNow() {
+    if (!address) return;
+    setPayError(undefined);
+    if (!storageWorks()) {
+      setPayError("Your browser blocks site storage, which Stackday needs to remember what was paid. Allow it and reload.");
+      return;
+    }
+    const run = () => collectFee(expectedPrivate).catch((e) => setPayError(e instanceof Error ? e.message : String(e)));
+    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+    if (locks)
+      await locks.request(`stackday-payday-${address.toLowerCase()}`, { ifAvailable: true }, async (lock) => {
+        if (!lock) setPayError("A payment is already running in another tab of this site.");
+        else await run();
+      });
+    else await run();
   }
 
   /** Only after the employer confirms their wallet shows it cancelled or failed: lets the person be paid again. */
@@ -385,9 +426,10 @@ export function PayNow({
         // A payment that was sent but not confirmed stays "sent" and is checked before any retry.
         if (!ok) return;
       }
+      let privateOk = true;
       if (privateList.length > 0) {
         setProgress({ done: 0, note: "Starting private pay" });
-        await pp.payMany(
+        privateOk = await pp.payMany(
           privateList.map((m) => ({ to: m.wallet, amount: toCents(amountOf(m)), name: m.name })),
           (done, note) => setProgress({ done, note }),
           {
@@ -402,8 +444,10 @@ export function PayNow({
           },
         );
       }
-      // Salaries first, then the fee. A failed fee is kept as unpaid and never blocks or undoes pay.
-      if (feeDue(loadPayday(address)) > 0n) await collectFee();
+      // Salaries first, then the fee, only once every private salary of this payday is confirmed.
+      // A failed fee is kept as unpaid and never blocks or undoes pay.
+      const expectedNow = [...Object.values(loadPayday(address)?.items ?? {}).filter((i) => i.mode === "private").map((i) => i.wallet), ...privateList.map((m) => m.wallet.toLowerCase())];
+      if (privateOk && feeDue(loadPayday(address), expectedNow) > 0n) await collectFee(expectedNow);
     } catch (e) {
       setPayError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -415,7 +459,7 @@ export function PayNow({
     if (!address) return;
     const p = loadPayday(address);
     if (p && feeUnknown(p)) return;
-    const unpaid = p && (!p.fee || p.fee.status === "unpaid" || p.fee.status === "failed") ? feeDue(p) : 0n;
+    const unpaid = feeToCarry(p);
     if (p && unpaid > 0n) saveCarried(address, carry(loadCarried(address), p.id, unpaid));
     savePayday(null, address);
     queryClient.setQueryData(paydayKey, null);
@@ -480,6 +524,21 @@ export function PayNow({
           <Button size="sm" variant="secondary" disabled={busy || !publicClient} onClick={checkUnknown}>
             {checking ? "Checking…" : "Check now"}
           </Button>
+          {payday?.fee?.status === "sent" && notFound[(payday.fee.txs[payday.fee.txs.length - 1] ?? "").toLowerCase()] && (
+            <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs text-muted">
+              <span>The chain does not know the fee transfer. If your wallet shows it cancelled or failed:</span>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => {
+                  if (window.confirm("Mark Stackday's fee transfer as not paid? Only do this if your wallet shows it cancelled or failed. If it went through, the fee would be paid twice.")) feeSettledAs("failed");
+                }}
+              >
+                Mark fee as not paid
+              </Button>
+            </div>
+          )}
           {unknown
             .filter((it) => notFound[(it.txs[it.txs.length - 1] ?? "").toLowerCase()])
             .map((it) => (
@@ -554,12 +613,12 @@ export function PayNow({
       {privateList.length > 0 && <p className="mt-2 px-1 text-xs text-muted">Private pay hides amounts only. Wallet addresses still show.</p>}
       {unevenCents && <p className="mt-2 px-1 text-xs text-muted">Private amounts are rounded down to whole cents.</p>}
 
-      {remaining.length === 0 && feeOwedNow > 0n && !feeUnknown(payday) && (
+      {remaining.length === 0 && unknown.length === 0 && feeOwedNow > 0n && !feeUnknown(payday) && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-popover px-4 py-3">
           <p className="max-w-md text-xs text-muted">
             Stackday&apos;s 0.1% private payroll fee of {fmtUsdc(feeOwedNow)} USDC is not paid yet. It is one encrypted transfer from your private balance. Employees already have their full pay.
           </p>
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => collectFee().catch((e) => setPayError(e instanceof Error ? e.message : String(e)))}>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={payFeeNow}>
             Pay the fee
           </Button>
         </div>
