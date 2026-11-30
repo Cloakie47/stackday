@@ -15,7 +15,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWalletClient } from "wagmi";
 import type { ConfidentialTransferClient as Client } from "@fairblock/stabletrust";
-import { ADDR, CHAIN_ID } from "./contracts";
+import { ADDR, CHAIN_ID, FEE_RECIPIENT } from "./contracts";
 import { isCall, isWalletRejection } from "./payday";
 import { signerForWallet } from "./walletChain";
 
@@ -450,6 +450,40 @@ export function usePrivatePay(address: string | undefined) {
           await readBalance(c, s);
         },
         `Paid ${items.length} ${items.length === 1 ? "person" : "people"} privately. Only each person can read their amount.`,
+      ),
+
+    /**
+     * The private payroll fee (lib/payrollFee.ts): ONE confidential transfer of `amount` from the
+     * private balance to Stackday's own Fairblock account, so the amount stays encrypted. Never a
+     * public transfer. Hooks report the hash when sent and when mined, for the payday record.
+     */
+    payFee: (amount: bigint, hooks: { onSent: (hash: string) => void; onConfirmed: (hash: string) => void }) =>
+      act(
+        "Paying Stackday's 0.1% private payroll fee",
+        async (c, s) => {
+          if (!FEE_RECIPIENT) throw new Error("Stackday's fee wallet is not set correctly in this deployment, so no fee was sent.");
+          if (!isCents(amount)) throw new Error("The fee must be whole cents.");
+          const me = await s.getAddress();
+          const ready = await readyToReceive([FEE_RECIPIENT]);
+          if (ready[FEE_RECIPIENT.toLowerCase()] !== true) throw new Error("Stackday's fee account is not set up at Fairblock yet. The fee is kept as unpaid and collected later.");
+          await waitForFairblock(me);
+          const bal = await readBalance(c, s);
+          if (bal.spendable < amount) throw new Error(`Your private balance holds ${fmt6(bal.spendable)} USDC; the fee is ${fmt6(amount)}. It is kept as unpaid and collected later.`);
+          const sel = transferSelector(c);
+          let sent: string | undefined;
+          s.onSent = (hash, tx) => {
+            if (!isCall(tx.data, sel)) return;
+            sent = hash;
+            hooks.onSent(hash);
+          };
+          const r = await c.confidentialTransfer(s, FEE_RECIPIENT, ADDR.usdc, amount, { waitForFinalization: false });
+          s.onSent = undefined;
+          const hash = sent ?? txHash(r);
+          if (hash) hooks.onConfirmed(hash);
+          await waitForFairblock(me);
+          await readBalance(c, s);
+        },
+        "Fee paid privately. Only you and Stackday can read the amount.",
       ),
 
     /** Withdraw `amount` from the private balance to the wallet and wait until Fairblock has delivered it. */

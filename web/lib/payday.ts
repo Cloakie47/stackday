@@ -24,7 +24,17 @@ export type PaydayItem = {
   txs: string[];
 };
 
-export type Payday = { id: number; employer: string; items: Record<string, PaydayItem> };
+/** The private payroll fee of this payday (lib/payrollFee.ts): one confidential transfer after the salaries. */
+export type PaydayFee = {
+  /** USDC units as a decimal string, including any fees carried from earlier paydays. */
+  amount: string;
+  /** The carried paydays this transfer also settles. */
+  carried: number[];
+  status: "unpaid" | PayStatus;
+  txs: string[];
+};
+
+export type Payday = { id: number; employer: string; items: Record<string, PaydayItem>; fee?: PaydayFee };
 
 export type Member = { wallet: string; name: string; salary: string };
 
@@ -46,6 +56,13 @@ export const alreadyPaid = (p: Payday | null, wallet: string) => {
 
 /** Payments whose outcome is unknown: they block Pay all until checked. */
 export const unknownPayments = (p: Payday | null) => Object.values(p?.items ?? {}).filter((i) => i.status === "sent");
+
+/** True while the payday's fee transfer was sent but its outcome is unknown (it blocks a second one). */
+export const feeUnknown = (p: Payday | null) => p?.fee?.status === "sent";
+
+export function setFee(p: Payday, fee: PaydayFee): Payday {
+  return { ...p, fee };
+}
 
 export function markSent(p: Payday, m: { wallet: string; name?: string }, amount: bigint, mode: PayMode, hash: string): Payday {
   const prev = p.items[key(m.wallet)];
