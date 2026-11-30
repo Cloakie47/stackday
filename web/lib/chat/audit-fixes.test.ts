@@ -153,6 +153,7 @@ test("chat fees come from the contracts, with the deployment file only for a rea
   const { explanations } = await import("./tools.ts");
   assert.deepEqual(feesFrom({ payrollSip: 10, routerSip: 10, borrow: 0, earn: 0 }), { sip: 10n, borrow: 0n, earn: 0n });
   assert.equal(feesFrom({ payrollSip: 10, routerSip: 15 }).sip, 15n, "the higher recurring fee when they differ");
+  assert.equal(feesFrom({ routerSip: 10 }).sip, 10n, "a chat card passes only the router's fee");
   assert.deepEqual(feesFrom({}), FILE_FEES);
   assert.deepEqual(feesFrom({ payrollSip: "x", borrow: -1, earn: 1.5 }), FILE_FEES);
   // The card shows the fee it is given.

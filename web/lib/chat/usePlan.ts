@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { BaseError, ContractFunctionRevertedError, ContractFunctionZeroDataError, erc20Abi, type Abi, type ReadContractParameters } from "viem";
 import { usePublicClient } from "wagmi";
-import { factoryAbi, mockSellDeskAbi, payrollAbi, routerAbi, vaultAbi } from "../abis";
+import { factoryAbi, mockSellDeskAbi, routerAbi, vaultAbi } from "../abis";
 import { ADDR, ASSETS, GIFT_BOX, ZERO, type Address } from "../contracts";
 import { parseUsdc } from "../format";
 import { surpriseMix } from "../gifts/mix";
@@ -168,13 +168,13 @@ export function usePlan(intent: Intent | null, nonce: number, p: Portfolio, me: 
       }
       // The fee a card shows comes from the contracts themselves (right before and after a redeploy).
       if (["recurring_buy", "borrow", "repay", "earn", "stop_earning"].includes(intent.action)) {
-        const [payrollSip, routerSip, borrow, earn] = await Promise.all([
-          read<number>({ address: ADDR.payroll, abi: payrollAbi, functionName: "sipFeeBps" }),
+        // A chat recurring buy is a SipRouter plan, so its fee is the router's own (not Payroll's).
+        const [routerSip, borrow, earn] = await Promise.all([
           read<number>({ address: ADDR.router, abi: routerAbi, functionName: "sipFeeBps" }),
           read<number>({ address: ADDR.factory, abi: factoryAbi, functionName: "borrowFeeBps" }),
           read<number>({ address: ADDR.factory, abi: factoryAbi, functionName: "earnFeeBps" }),
         ]);
-        reads.fees = feesFrom({ payrollSip, routerSip, borrow, earn });
+        reads.fees = feesFrom({ routerSip, borrow, earn });
       }
       if (intent.action === "earn" || intent.action === "stop_earning") {
         reads.yieldAdapter = await read<Address>({ address: ADDR.factory, abi: factoryAbi, functionName: "yieldAdapter" }, "earning");
