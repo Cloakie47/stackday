@@ -23,8 +23,9 @@ export async function assertWalletChain(request: Request, expected: number = CHA
 
 /**
  * An ethers signer for the wallet that checks the wallet's real network right before EVERY
- * transaction it sends (ethers routes each send through `sendUncheckedTransaction`), so a switch
- * after load, or in the middle of a private payday, is refused before the wallet is asked to sign.
+ * transaction it sends (ethers routes each send through `sendUncheckedTransaction`), after gas is
+ * estimated and just before the send, so a switch after load, during estimation, or in the middle of
+ * a private payday is refused before the wallet is asked to sign.
  * `ethers` is passed in so pages can keep loading it lazily.
  */
 export function chainCheckedSigner(
@@ -36,8 +37,13 @@ export function chainCheckedSigner(
   const provider = new ethers.BrowserProvider(wallet, { chainId: expected, name: "base-sepolia" });
   class Checked extends ethers.JsonRpcSigner {
     override async sendUncheckedTransaction(tx: TransactionRequest): Promise<string> {
+      // Order matters: ethers would estimate gas INSIDE super.sendUncheckedTransaction, after our
+      // check, so a switch during estimation used to slip through. Estimate first (Fairblock sets no
+      // gasLimit), then check the wallet's network, then send pinned to the expected chain id so the
+      // wallet itself refuses if it switches while its popup is open.
+      const gasLimit = tx.gasLimit ?? (await this.provider.estimateGas({ ...tx, from: address }));
       await assertWalletChain((a) => wallet.request(a), expected);
-      return super.sendUncheckedTransaction(tx);
+      return super.sendUncheckedTransaction({ ...tx, gasLimit, chainId: expected });
     }
   }
   return new Checked(provider, address);
