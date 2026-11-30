@@ -11,6 +11,7 @@ import {ERC4626YieldAdapter} from "../../src/adapters/ERC4626YieldAdapter.sol";
 import {IERC4626} from "@openzeppelin/contracts/interfaces/IERC4626.sol";
 import {VaultFactory} from "../../src/VaultFactory.sol";
 import {EmployeeVault} from "../../src/EmployeeVault.sol";
+import {IPriceAdapter} from "../../src/interfaces/IAdapters.sol";
 import {Payroll} from "../../src/Payroll.sol";
 
 /// @notice Runs Stackday against the REAL things on a local copy (fork) of Base mainnet:
@@ -70,7 +71,7 @@ contract BaseMainnetForkTest is Test {
         swapAdapter = new SlipstreamSwapAdapter(USDC, stocks, one);
         one[0] = AAPL_FEED;
         priceAdapter = new ChainlinkPriceAdapter(stocks, one);
-        payroll = new Payroll(USDC, factory, swapAdapter, treasury, 15, 1 days);
+        payroll = new Payroll(USDC, factory, swapAdapter, treasury, 15, 1 days, IPriceAdapter(address(0)), 0, 0);
 
         deal(address(USDC), employer, 100_000 * U);
         vm.prank(employer);
