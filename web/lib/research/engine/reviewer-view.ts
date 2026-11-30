@@ -38,11 +38,19 @@ export type WeeklyProgress = {
   /** Assets with a finished section. */
   done: number;
   failed: ProgressFailure[];
+  /** The asset a running step is researching right now (its placeholder section is not a failure). */
+  working: string | null;
+  /** The budget ran out for an asset: the next step may write the report straight away (weekly.ts). */
+  budgetOut: boolean;
   /** Assets with no section yet. */
   waiting: string[];
   /** A step is running right now (a run started less than one lease ago and has not finished). */
   runningNow: boolean;
-  /** The next cron step: the hour it runs in, and what it will do. */
+  /**
+   * The next cron step that does something: the hour it runs in, and what it will do. When too many
+   * sections failed their checks (`blocked`), the steps before the last write nothing, so this is
+   * the last slot.
+   */
   next: { slot: number; from: string; to: string; step: "asset" | "report"; blocked?: string } | null;
   /** Weekly runs of this week that failed or were stopped by the cost guard, newest first (first line of each). */
   problems: { startedAt: string; status: RunRow["status"]; detail: string }[];
@@ -62,8 +70,16 @@ export function weeklyProgress(i: {
   const ids = new Set(i.assets.map((a) => a.assetId));
   const sections = i.sections.filter((s) => ids.has(s.assetId));
   const byAsset = new Map(sections.map((s) => [s.assetId, s]));
+  const now = i.now.getTime();
+  const live = (r: RunRow) => r.status === "running" && now - Date.parse(r.startedAt) < LEASE_TTL_MS;
+  const runningNow = i.runs.some(live);
+  // A step saves a failed "unfinished" placeholder before it starts work on an asset (weekly.ts),
+  // so the section of a run that is still running is in progress, not failed.
+  const liveRuns = new Set(i.runs.filter(live).map((r) => r.runId));
+  const inProgress = (s: StoredSection) => s.failed && (s.result?.cause ?? "error") === "unfinished" && liveRuns.has(s.runId);
+  const working = sections.find(inProgress)?.assetId ?? null;
   const failed: ProgressFailure[] = sections
-    .filter((s) => s.failed)
+    .filter((s) => s.failed && !inProgress(s))
     .map((s) => {
       const cause = s.result?.cause ?? "error";
       return {
@@ -75,8 +91,6 @@ export function weeklyProgress(i: {
         notes: (s.result?.notes ?? []).slice(0, 3).map((n) => String(n).slice(0, 300)),
       };
     });
-  const now = i.now.getTime();
-  const runningNow = i.runs.some((r) => r.status === "running" && now - Date.parse(r.startedAt) < LEASE_TTL_MS);
   const problems = i.runs
     .filter((r) => r.status === "failed" || r.status === "aborted-cost")
     .slice(0, 3)
@@ -86,6 +100,8 @@ export function weeklyProgress(i: {
     total: i.assets.length,
     done: sections.filter((s) => !s.failed).length,
     failed,
+    working,
+    budgetOut: failed.some((f) => f.cause === "budget"),
     waiting: i.assets.filter((a) => !byAsset.has(a.assetId)).map((a) => a.assetId),
     runningNow,
     problems,
@@ -112,16 +128,14 @@ export function weeklyProgress(i: {
   const step: "asset" | "report" = slot >= WEEKLY_LAST_SLOT || (base.waiting.length === 0 && !retryDue) ? "report" : "asset";
   // Before the last slot, too many sections that failed their checks write nothing (weekly.ts).
   const errors = failed.filter((f) => f.cause === "error").length;
-  const blocked =
-    step === "report" && slot < WEEKLY_LAST_SLOT && errors > MAX_NO_READINGS
-      ? `${errors} assets failed their checks (limit ${MAX_NO_READINGS}), so the report is only written at the last step, around ${String(slotHourUtc(WEEKLY_LAST_SLOT)).padStart(2, "0")}:00 UTC.`
-      : undefined;
-  const from = slotStart(i.weekOf, slot);
-  return {
-    ...base,
-    state: now < slotStart(i.weekOf, 1) ? "not-started" : "running",
-    next: { slot, from: new Date(from).toISOString(), to: new Date(from + HOUR).toISOString(), step, ...(blocked ? { blocked } : {}) },
-  };
+  const state = now < slotStart(i.weekOf, 1) ? "not-started" : "running";
+  const hourOf = (n: number) => ({ slot: n, from: new Date(slotStart(i.weekOf, n)).toISOString(), to: new Date(slotStart(i.weekOf, n) + HOUR).toISOString() });
+  if (step === "report" && slot < WEEKLY_LAST_SLOT && errors > MAX_NO_READINGS) {
+    const last = hourOf(WEEKLY_LAST_SLOT);
+    const blocked = `${errors} assets failed their checks (limit ${MAX_NO_READINGS}), so the steps before the last one write nothing. The report is written at the last step, between ${last.from.slice(11, 16)} and ${last.to.slice(11, 16)} UTC.`;
+    return { ...base, state, next: { ...last, step: "report", blocked } };
+  }
+  return { ...base, state, next: { ...hourOf(slot), step } };
 }
 
 export type ReviewBody = {
@@ -149,9 +163,10 @@ export async function reviewReply(
 ): Promise<Reply> {
   if (!wallet) return { status: 401, body: { error: "Sign in with your wallet first." } };
   if (!reviewer) return { status: 403, body: { error: "Only research reviewers can open the review desk." } };
-  if (weekOfRaw !== null && !DATE.test(weekOfRaw)) return { status: 400, body: { error: "weekOf must be YYYY-MM-DD." } };
+  if (weekOfRaw !== null && (!DATE.test(weekOfRaw) || Number.isNaN(Date.parse(`${weekOfRaw}T00:00:00Z`)))) return { status: 400, body: { error: "weekOf must be YYYY-MM-DD." } };
   if (!store) return { status: 503, body: { error: "The account database is not connected yet." } };
-  const weekOf = weekOfRaw ?? mondayOf(now.toISOString().slice(0, 10));
+  // Weeks are stored under their Monday, so any day picked means the week that contains it.
+  const weekOf = mondayOf(weekOfRaw ?? now.toISOString().slice(0, 10));
   const problems: string[] = [];
   const why = (what: string, e: unknown) => problems.push(`${what}: ${e instanceof Error ? e.message.slice(0, 200) : "unknown error"}`);
 
