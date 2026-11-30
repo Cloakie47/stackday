@@ -129,6 +129,11 @@ export function addPrivateRecord(address: string | undefined, r: PrivateRecord) 
     /* private window: not recorded */
   }
 }
+/** A payment the employer confirmed went through although the wallet returned no hash: kept in the history. */
+export function recordPaidWithoutHash(address: string | undefined, p: { wallet: string; name?: string; amount: bigint; private: boolean; payday: number }) {
+  addPrivateRecord(address, { at: Date.now(), kind: "paid", who: p.wallet, name: p.name, amount: fmt6(p.amount), payday: p.payday, private: p.private, status: "confirmed" });
+}
+
 /** A wallet speed-up replaced `oldTx` with `newTx`: the records follow the new hash. */
 export function replaceRecordTx(address: string | undefined, oldTx: string, newTx: string) {
   if (!address) return;
