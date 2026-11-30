@@ -427,3 +427,15 @@ test("a step that reverted alone changed nothing; after an earlier step somethin
   await c.render().run([call("Approve"), call("Buy")]);
   assert.deepEqual([c.render().maybeSent(), c.render().lastRun().lost], [true, false]);
 });
+
+test("onSent hears every hash the moment it is known, one by one and for a batch", async () => {
+  const seen: string[][] = [];
+  let n = 0;
+  world.write = async () => hash(String.fromCharCode(99 + n++));
+  assert.ok(await component().render().run([call("Approve"), call("Buy")], "Done.", (h) => seen.push([...h])));
+  assert.deepEqual(seen, [[hash("c")], [hash("c"), hash("d")]]);
+  seen.length = 0;
+  world.capabilities = Promise.resolve({ atomic: { status: "supported" } });
+  assert.ok(await component().render().run([call("Approve"), call("Buy")], "Done.", (h) => seen.push([...h])));
+  assert.deepEqual(seen, [[hash("b")]]);
+});

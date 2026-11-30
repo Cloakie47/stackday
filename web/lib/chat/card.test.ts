@@ -375,3 +375,25 @@ test("on another network Confirm is off and the card says to switch", async () =
   assert.equal(c.enabled(), true);
   assert.doesNotMatch(c.text(), /Switch your wallet/);
 });
+
+test("while a step has no hash yet the hold stays lost, so a reload cannot clear it (re-audit, PR #111)", async () => {
+  const two = { ...plan, calls: [plan.calls[0], plan.calls[0]] };
+  world.run = (_c: unknown, _d: unknown, onSent: unknown) => {
+    (onSent as (h: `0x${string}`[]) => void)([H("b")]);
+    return new Promise(() => {});
+  };
+  const c = ready({ result: two });
+  void c.press();
+  await settle();
+  const h = readHold(ME, ORDER);
+  assert.ok(h && h.lost, "step 2 has no hash yet");
+  assert.deepEqual(h.hashes, [H("b")]);
+  // After a reload, step 1 mined: the hold stays, and the person may still say it did not go out.
+  world.receipt = async () => ({ status: "success" });
+  const again = ready({ result: two });
+  world.timers.forEach((f) => f());
+  await settle();
+  assert.ok(readHold(ME, ORDER));
+  assert.equal(again.enabled(), false);
+  assert.match(again.text(), /It did not go out/);
+});

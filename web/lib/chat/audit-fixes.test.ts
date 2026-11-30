@@ -137,3 +137,13 @@ test("the hold key never merges two people whose names differ only by leading ze
   assert.notEqual(send("007"), send("7"));
   assert.equal(send("007", "5"), send("007", "05.00"));
 });
+
+test("a chip whose text has no slash gets its kind from what its text does", async () => {
+  const { readTurn: turnOf } = await import("../../components/chat/turn.ts");
+  const turn = turnOf("/borrow", null, { ...CTX, info: { ...CTX.info!, positions: positions({ mNVDA: { idle: tokens(1, 8), collateral: tokens(1, 8), debt: usd(5) } }) } });
+  const all = turn.do === "say" ? (turn.msgs[1].chips ?? []) : [];
+  for (const c of all) assert.equal(c.kind, interpret(c.text, null, CTX).result?.kind === "intent" ? "action" : "question", c.label);
+  // A plain-text chip that opens only a question is not an action.
+  const r = readTurn("sennd 1$ NVDA", null, CTX);
+  if (r.do === "say") for (const c of r.msgs[1].chips ?? []) if (!c.text.startsWith("/")) assert.equal(c.kind, interpret(c.text, null, CTX).result?.kind === "intent" ? "action" : "question", c.label);
+});
