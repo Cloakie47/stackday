@@ -21,7 +21,7 @@ const world = {
   connected: ME as string | undefined,
   chainId: 84532 as number | undefined,
   runs: 0,
-  run: async (): Promise<unknown> => H("a"),
+  run: async (..._a: unknown[]): Promise<unknown> => H("a"),
   last: { maybeSent: false, lost: false, hashes: [] as `0x${string}`[] },
   receipt: async (): Promise<{ status: string }> => Promise.reject(new Error("none yet")),
   timers: [] as (() => void)[],
@@ -47,9 +47,9 @@ stub({
     canBatchAtomically: async () => false,
     useTx: () => ({
       state: { busy: false },
-      run: async () => {
+      run: async (...a: unknown[]) => {
         world.runs++;
-        return world.run();
+        return world.run(...a);
       },
       hashesOfLastRun: () => [H("a")],
       lastRun: () => world.last,
@@ -252,6 +252,29 @@ test("the order is held before the wallet is asked, so a reload in the middle ke
   // The card that is waiting does not accuse itself.
   assert.doesNotMatch(c.text(), /may already have gone through/);
   assert.equal(ready().enabled(), false);
+});
+
+test("each hash is held the moment it is known, so a reload while it is pending still finds the outcome (browser audit, PR #111)", async () => {
+  world.run = (_c: unknown, _d: unknown, onSent: unknown) => {
+    (onSent as (h: `0x${string}`[]) => void)([H("b")]);
+    return new Promise(() => {});
+  };
+  const c = ready();
+  void c.press();
+  await settle();
+  const h = readHold(ME, ORDER);
+  assert.ok(h && !h.lost, "every step has a hash, so the receipts decide");
+  assert.deepEqual(h.hashes, [H("b")]);
+  // After a reload: the card watches the hash, offers no "It did not go out", and the receipt settles it.
+  const again = ready();
+  await settle();
+  assert.equal(again.enabled(), false);
+  assert.doesNotMatch(again.text(), /It did not go out/);
+  world.receipt = async () => ({ status: "success" });
+  world.timers.forEach((f) => f());
+  await settle();
+  assert.equal(readHold(ME, ORDER), null);
+  assert.equal(world.runs, 1);
 });
 
 test("a timed out receipt is watched: mined means done, with its receipt, and nothing to press", async () => {

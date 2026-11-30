@@ -102,7 +102,8 @@ export function useTx() {
   const lost = useRef(false);
 
   const run = useCallback(
-    async (calls: Call[], doneMessage = "Done.") => {
+    /** `onSent` gets every hash known so far, the moment a new one is known (before its receipt). */
+    async (calls: Call[], doneMessage = "Done.", onSent?: (hashes: `0x${string}`[]) => void) => {
       if (!address || !publicClient) {
         setState({ busy: false, error: "Connect your wallet first." });
         return false;
@@ -171,6 +172,7 @@ export function useTx() {
           const result = await walletClient.waitForCallsStatus({ id, timeout: 180_000 });
           hash = result.receipts?.at(-1)?.transactionHash;
           for (const r of result.receipts ?? []) if (r.transactionHash && !hashes.includes(r.transactionHash)) hashes.push(r.transactionHash);
+          if (hashes.length) onSent?.([...hashes]);
           // 600: the wallet broke its promise and only part of the batch went through.
           if (result.status === "failure" && result.statusCode === 600) throw new Error("Only a part of the batch went through.");
           if (result.status === "failure") sent.current = unknown.current = lost.current = false; // all or nothing: nothing was applied
@@ -209,6 +211,7 @@ export function useTx() {
           );
           lost.current = false;
           hashes.push(hash);
+          onSent?.([...hashes]);
           const receipt = await publicClient.waitForTransactionReceipt({ hash });
           unknown.current = false;
           if (receipt.status !== "success") {

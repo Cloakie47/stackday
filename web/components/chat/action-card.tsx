@@ -305,7 +305,9 @@ export function ActionCard({
     setStarting(true);
     const asked: Hold = { hashes: [], steps: plan.calls.length, lost: true, at: nowMs(), receipt: { title: plan.title, headline: plan.headline, fee: plan.fee, rows: plan.rows } };
     writeHold(me, order, asked);
-    const ok = await tx.run(plan.calls, plan.doneMessage);
+    // Each hash is written down the moment it is known: after a reload while it is pending, the card can still
+    // find out what became of it (and once every step has a hash, the outcome is the receipts, not a guess).
+    const ok = await tx.run(plan.calls, plan.doneMessage, (hashes) => writeHold(me, order, { ...asked, hashes, lost: hashes.length < plan.calls.length }));
     setStarting(false);
     if (!ok) {
       const { maybeSent, lost, hashes } = tx.lastRun();
@@ -443,11 +445,13 @@ export function ActionCard({
                   {hold.lost ? "Your wallet did not say what became of it. Look in your wallet's activity before you send it again." : "It was sent and is not final yet. This card watches it and tells you."}
                 </p>
                 {hold.hashes.length > 0 && <TxLinks hashes={hold.hashes} />}
-                <div className="mt-2">
-                  <Button size="sm" variant="secondary" onClick={letGo}>
-                    It did not go out
-                  </Button>
-                </div>
+                {hold.hashes.length < hold.steps && (
+                  <div className="mt-2">
+                    <Button size="sm" variant="secondary" onClick={letGo}>
+                      It did not go out
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
             {busy && <p className="mt-3 text-xs leading-relaxed text-muted">Waiting for your wallet. If it shows nothing, refresh the page: the app remembers this order, so it is not sent twice by accident.</p>}
