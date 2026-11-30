@@ -58,11 +58,14 @@ contract DeployMainnet is Script {
     uint32 public constant MIN_SCHEDULE_INTERVAL = 1 days;
     /// Oldest stock price the pilot accepts: 26 hours. The feed updates at least once a day while the market is
     /// open, but stops when it closes: from Friday evening to Monday (and on US holidays) the price gets older
-    /// than this, so buys are refused over the weekend. No pilot contract reads it on-chain (Payroll has no price
-    /// check): the deploy refuses a stale feed, and the app refuses to prepare a buy with an older price.
+    /// than this, so buys are refused over the weekend. Payroll checks it on every buy (issue #117), the deploy
+    /// refuses a stale feed, and the app sends an impossible floor so a stale buy is skipped and paid in USDC.
     uint32 public constant MAX_PRICE_AGE = 26 hours;
-    /// Issue #117: Payroll refuses a buy more than 1% below the oracle amount, whatever minOut the caller sent.
-    uint16 public constant MAX_BUY_SLIPPAGE_BPS = 100;
+    /// Issue #117: Payroll refuses a buy more than 0.5% below the oracle amount, whatever minOut the caller sent.
+    /// The re-audit measured typical AAPLc fills at 99.72% to 100.02% of the oracle (31 to 44 bps short just before
+    /// an oracle move) and showed 1% left room to sandwich a large claim; 50 bps narrows it. Big buys during a
+    /// rally will be skipped and paid in USDC instead.
+    uint16 public constant PAYROLL_BUY_SLIPPAGE_BPS = 50;
 
     string public constant DEFAULT_FILE = "deployments/base-mainnet.json";
     string public constant DRY_RUN_FILE = "deployments/base-mainnet.DRY-RUN.json";
@@ -140,7 +143,7 @@ contract DeployMainnet is Script {
                 MIN_SCHEDULE_INTERVAL,
                 ChainlinkPriceAdapter(d.priceAdapter),
                 MAX_PRICE_AGE,
-                MAX_BUY_SLIPPAGE_BPS
+                PAYROLL_BUY_SLIPPAGE_BPS
             )
         );
         d.oracle = params.oracle;

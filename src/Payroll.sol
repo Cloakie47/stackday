@@ -45,6 +45,8 @@ contract Payroll is ReentrancyGuardTransient {
     /// @notice Least a buy must return: the oracle amount less this share, in basis points, whatever minOut says.
     uint16 public immutable maxBuySlippageBps;
     uint16 public constant MAX_BUY_SLIPPAGE_BPS = 1000;
+    /// @notice Longest price age the guard can be set to (one week), so it can never be switched off by a huge value.
+    uint32 public constant MAX_PRICE_AGE_LIMIT = 7 days;
 
     struct Run {
         address employer;
@@ -150,7 +152,13 @@ contract Payroll is ReentrancyGuardTransient {
         uint32 maxPriceAge_,
         uint16 maxBuySlippageBps_
     ) {
-        if (address(priceAdapter_) != address(0) && (maxPriceAge_ == 0 || maxBuySlippageBps_ > MAX_BUY_SLIPPAGE_BPS)) {
+        if (
+            address(priceAdapter_) != address(0)
+                && (
+                    maxPriceAge_ == 0 || maxPriceAge_ > MAX_PRICE_AGE_LIMIT || maxBuySlippageBps_ == 0
+                        || maxBuySlippageBps_ > MAX_BUY_SLIPPAGE_BPS
+                )
+        ) {
             revert BadPriceGuard();
         }
         priceAdapter = priceAdapter_;

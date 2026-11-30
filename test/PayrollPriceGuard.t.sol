@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {Vm} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {BaseTest} from "./Base.t.sol";
@@ -24,7 +25,7 @@ contract ShortSwap is ISwapAdapter {
     function swapExactUsdcForStock(address stock, uint256 usdcIn, uint256 minStockOut, address to) external returns (uint256 out) {
         usdc.transferFrom(msg.sender, address(this), usdcIn);
         (uint256 price, uint8 dec,) = prices.getPrice(stock);
-        out = Math.mulDiv(usdcIn, 1e8 * 10 ** dec, price * 1e6) * outBps / 10_000;
+        out = Math.mulDiv(usdcIn, 10 ** MockStockToken(stock).decimals() * 10 ** dec, price * 1e6) * outBps / 10_000;
         require(out >= minStockOut, "slippage");
         MockStockToken(stock).mint(to, out);
     }
@@ -60,6 +61,19 @@ contract PayrollPriceGuardTest is BaseTest {
         vm.stopPrank();
     }
 
+    /// The `reason` of the last SipSkipped event, so a test proves WHY a buy was refused (not just that it was).
+    function _skipReason() internal returns (bytes memory reason) {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 topic = keccak256("SipSkipped(uint256,address,address,uint256,bytes)");
+        for (uint256 i = logs.length; i > 0; --i) {
+            if (logs[i - 1].topics.length > 0 && logs[i - 1].topics[0] == topic) {
+                (, reason) = abi.decode(logs[i - 1].data, (uint256, bytes));
+                return reason;
+            }
+        }
+        revert("no SipSkipped");
+    }
+
     function _vaultStock() internal view returns (uint256) {
         address v = factory.vaultOf(alice);
         return v == address(0) ? 0 : stock.balanceOf(v);
@@ -84,8 +98,10 @@ contract PayrollPriceGuardTest is BaseTest {
 
     function test_guard_shortFillWithMinOutZero_isSkipped_paidInUsdc() public {
         uint256 runId = _pay(guardedShort, 1000 * U);
+        vm.recordLogs();
         vm.prank(alice);
         guardedShort.claimWithSip(runId, aliceBank, address(stock), 2000, 0);
+        assertEq(_skipReason(), abi.encodeWithSignature("Error(string)", "slippage"), "refused by the oracle floor");
         assertEq(usdc.balanceOf(aliceBank), 1000 * U, "the buy was refused and paid in USDC");
         assertEq(_vaultStock(), 0);
         assertEq(usdc.balanceOf(address(guardedShort)), 0);
@@ -106,9 +122,12 @@ contract PayrollPriceGuardTest is BaseTest {
 
     function test_guard_stalePrice_isSkipped_paidInUsdc() public {
         uint256 runId = _pay(guarded, 1000 * U);
-        vm.warp(block.timestamp + 26 hours + 1);
+        (,, uint256 updatedAt) = priceAdapter.getPrice(address(stock));
+        vm.warp(updatedAt + 26 hours + 1);
+        vm.recordLogs();
         vm.prank(alice);
         guarded.claimWithSip(runId, aliceBank, address(stock), 2000, 0);
+        assertEq(_skipReason(), abi.encodeWithSelector(Payroll.StalePrice.selector, address(stock), updatedAt));
         assertEq(usdc.balanceOf(aliceBank), 1000 * U);
         assertEq(_vaultStock(), 0);
     }
@@ -129,8 +148,10 @@ contract PayrollPriceGuardTest is BaseTest {
             abi.encodeWithSignature("latestRoundData()"),
             abi.encode(uint80(1), PRICE, block.timestamp, block.timestamp + 1, uint80(1))
         );
+        vm.recordLogs();
         vm.prank(alice);
         guarded.claimWithSip(runId, aliceBank, address(stock), 2000, 0);
+        assertEq(_skipReason(), abi.encodeWithSelector(Payroll.StalePrice.selector, address(stock), block.timestamp + 1));
         assertEq(usdc.balanceOf(aliceBank), 1000 * U);
     }
 
@@ -169,12 +190,34 @@ contract PayrollPriceGuardTest is BaseTest {
         assertEq(vault.collateralOf(address(stock)), lockedBefore);
     }
 
+    /// An 18-decimal asset (mock WETH at $3,500): the floor uses the asset's own decimals.
+    function test_guard_18DecimalAsset_fairBuysAndShortIsRefused() public {
+        uint256 runId = _pay(guarded, 1000 * U);
+        vm.prank(alice);
+        guarded.claimWithSip(runId, aliceBank, address(eth), 3500, 0); // 350 USDC -> 0.1 ETH
+        assertEq(eth.balanceOf(factory.vaultOf(alice)), 0.1e18);
+        vm.prank(demoAdmin);
+        eth.setMinter(address(shortSwap), true);
+        uint256 run2 = _pay(guardedShort, 1000 * U);
+        vm.recordLogs();
+        vm.prank(alice);
+        guardedShort.claimWithSip(run2, aliceBank, address(eth), 3500, 0);
+        assertEq(_skipReason(), abi.encodeWithSignature("Error(string)", "slippage"));
+        assertEq(eth.balanceOf(factory.vaultOf(alice)), 0.1e18, "nothing more bought");
+    }
+
     function test_constructor_refusesBadGuardSettings() public {
         IPriceAdapter pa = IPriceAdapter(address(priceAdapter));
         vm.expectRevert(Payroll.BadPriceGuard.selector);
         new Payroll(IERC20(address(usdc)), factory, swapAdapter, address(0), 0, 1 days, pa, 0, 100);
         vm.expectRevert(Payroll.BadPriceGuard.selector);
         new Payroll(IERC20(address(usdc)), factory, swapAdapter, address(0), 0, 1 days, pa, 26 hours, 1001);
+        vm.expectRevert(Payroll.BadPriceGuard.selector);
+        new Payroll(IERC20(address(usdc)), factory, swapAdapter, address(0), 0, 1 days, pa, 26 hours, 0);
+        vm.expectRevert(Payroll.BadPriceGuard.selector);
+        new Payroll(IERC20(address(usdc)), factory, swapAdapter, address(0), 0, 1 days, pa, 7 days + 1, 100);
+        // The limits themselves are accepted.
+        new Payroll(IERC20(address(usdc)), factory, swapAdapter, address(0), 0, 1 days, pa, 7 days, 1000);
         // Guard off ignores the other two settings.
         new Payroll(IERC20(address(usdc)), factory, swapAdapter, address(0), 0, 1 days, IPriceAdapter(address(0)), 0, 5000);
     }
