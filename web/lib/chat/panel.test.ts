@@ -130,6 +130,7 @@ test("the draft survives closing the panel and a reload, and never goes to anoth
   d = dock(); // a reload: nothing in memory
   await d.say("@maria");
   assert.equal(pendingIntent()?.action, "send");
+  await d.say("/send 1$ mSPCX");
   d.press("Clear the conversation");
   d = dock();
   await d.say("@maria");

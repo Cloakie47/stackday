@@ -20,6 +20,7 @@ const world = {
   reads: {} as Record<string, unknown>,
   fail: new Set<string>(),
   people: [] as object[],
+  lookups: 0,
   waits: [] as (() => void)[],
   slow: false,
 };
@@ -33,7 +34,7 @@ const client = {
 };
 stub({
   wagmi: { useReadContracts: () => (world.n++ % 2 ? world.detail : world.base), usePublicClient: () => client },
-  "../useAccount": { searchPeople: async () => ({ people: world.people }) },
+  "../useAccount": { searchPeople: async () => (world.lookups++, { people: world.people }) },
 });
 const { usePortfolio: hook } = await import(["..", "usePortfolio.ts"].join("/"));
 const { usePlan } = await import(["..", "chat", "usePlan.ts"].join("/"));
@@ -53,7 +54,7 @@ const load = (user: string | undefined = ME) => {
 const A = (symbol: string) => ASSETS.findIndex((a) => a.symbol === symbol) * PER;
 
 beforeEach(() => {
-  Object.assign(world, { base: good(base()), detail: good(detail()), n: 0, reads: {}, fail: new Set(), people: [], waits: [], slow: false });
+  Object.assign(world, { base: good(base()), detail: good(detail()), n: 0, reads: {}, fail: new Set(), people: [], lookups: 0, waits: [], slow: false });
 });
 
 test("everything read: not failed, nothing unread", () => {
@@ -143,10 +144,8 @@ test("usePlan: one's own wallet or vault is never a recipient", async () => {
   const soon = "0x52908400098527886E0F7030069857D2E4169EE7";
   const r = await plan({ t: `/send USDC 5$ to ${soon}`, p: portfolio({ vault: undefined, predictedVault: soon }) }).done();
   assert.ok(!r.result!.ok);
-  // It is refused where the address is read, before anything about it is looked up.
-  world.slow = true;
-  const early = plan({ t: `/send USDC 5$ to ${ME}` });
-  assert.ok(!(await early.done()).result!.ok);
+  // Refused where the address is read, before anything about it is looked up.
+  assert.equal(world.lookups, 0);
 });
 
 test("usePlan: a card is only shown for its own intent, refresh and wallet", async () => {

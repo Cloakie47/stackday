@@ -73,7 +73,7 @@ function saveDraft(box: DraftBox) {
 function savedDraft(me: string): DraftBox {
   try {
     const box = JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? "null") as DraftBox | null;
-    if (box && box.wallet === me && box.draft && typeof box.draft.command === "string") return { wallet: me, draft: box.draft };
+    if (box?.draft && typeof box.draft.command === "string") return { wallet: me, draft: box.draft };
   } catch {
     // nothing kept, or not readable
   }
@@ -224,14 +224,14 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
   }, [me, loadedFor, msgs]);
 
   // The wallet changed: its open question and any answer on its way belong to the other one.
-  const live = useRef<{ me?: string; mounted: boolean }>({ mounted: false });
+  const live = useRef<{ me?: string }>({});
   useEffect(() => {
-    live.current = { me, mounted: true };
+    live.current = { me };
     if (me && draftRef.current.wallet !== me) draftRef.current = savedDraft(me);
     turn.current += 1;
     asking.current = false;
     return () => {
-      live.current = { me: undefined, mounted: false };
+      live.current = {};
     };
   }, [me, draftRef]);
 
@@ -359,7 +359,8 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
       setChips([]);
 
       // Every message is read in code first: no network call, no model.
-      const box = draftRef.current.wallet === me ? draftRef.current : savedDraft(me);
+      // (A draft of another wallet is refused by interpret itself.)
+      const box = draftRef.current;
       const turnNow = readTurn(userText, box.draft, {
         held: heldSymbols(p.positions),
         info: !p.loading && !p.failed ? infoContext(p, me) : undefined,
@@ -569,7 +570,7 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
               onRefresh={refreshCard}
               onBusyChange={onBusyChange}
               onReceipt={(r) => {
-                if (!live.current.mounted || live.current.me !== cardMe) {
+                if (live.current.me !== cardMe) {
                   // The wallet changed or the page was left while it ran: the receipt goes to its own wallet.
                   saveHistory(cardMe, withReceipt(loadHistory(cardMe), r));
                   return;

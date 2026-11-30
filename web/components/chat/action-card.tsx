@@ -231,7 +231,7 @@ export function ActionCard({
     receiptRef.current = onReceipt;
   });
   useEffect(() => {
-    if (!hold || hold.lost || busy || !client) return;
+    if (!hold || busy || !client) return;
     let live = true;
     const look = async () => {
       const mined = await Promise.all(hold.hashes.map((hash): Promise<Mined> => client.getTransactionReceipt({ hash }).then((r) => r.status, () => null)));

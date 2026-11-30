@@ -334,6 +334,10 @@ test("receipts move to their own place once, and an old tab or a rollback cannot
   storage.set(oldKey(ME), JSON.stringify([{ role: "user", text: "hi" }, { role: "assistant", text: "Bought.", receipt }]));
   assert.deepEqual(receiptsOf(loadHistory(ME)), [receipt]);
   const before = storage.get(oldKey(ME));
+  // Safe from the moment it was read, before anything was saved.
+  storage.set(oldKey(ME), "[]");
+  assert.deepEqual(receiptsOf(loadHistory(ME)), [receipt]);
+  storage.set(oldKey(ME), before!);
   saveHistory(ME, loadHistory(ME));
   assert.equal(storage.get(oldKey(ME)), before, "the old copy is never written");
   oldTab();
