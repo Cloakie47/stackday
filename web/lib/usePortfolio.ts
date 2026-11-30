@@ -145,7 +145,7 @@ export function usePortfolio(user: Address | undefined) {
       feedFrozen: FEATURES.mocks
         ? r<boolean>(detail.data, o + 1)
         : round
-          ? !priceUsable(round[3], Math.floor(Date.now() / 1000))
+          ? !priceUsable(round[3], Math.floor(detail.dataUpdatedAt / 1000)) // age when the data was read
           : undefined,
       // Not readable on the real token (see the AAPLc restriction notes in the pilot PR); never assumed paused.
       transfersPaused: FEATURES.mocks ? r<boolean>(detail.data, o + 2) : false,
