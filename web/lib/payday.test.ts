@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { alreadyPaid, decideMode, markSent, markStatus, newPayday, paydayComplete, unknownPayments, type Member } from "./payday.ts";
+import { alreadyPaid, decideMode, isCall, loadPayday, markSent, markStatus, newPayday, paydayComplete, savePayday, storageWorks, unknownPayments, type Member } from "./payday.ts";
 
 const BOSS = "0x00000000000000000000000000000000000B0551";
 const A = "0x000000000000000000000000000000000000000A";
@@ -60,4 +60,53 @@ test("decideMode: a recorded private payment stays private on retry, even if unt
   assert.ok("blocked" in decideMode("Ana", { untickedByEmployer: true, ready: true, employerStatus: "processing", recorded }));
   const normal = { ...recorded, mode: "normal" as const };
   assert.deepEqual(decideMode("Ana", { untickedByEmployer: false, ready: true, employerStatus: "on", recorded: normal }), { mode: "normal" });
+});
+
+test("paydayComplete: never while any payment is unknown, even for someone removed from the team", () => {
+  let p = newPayday(BOSS, 1);
+  p = markStatus(markSent(p, { wallet: A }, 1n, "normal", "0x1"), A, "confirmed");
+  p = markSent(p, { wallet: B }, 1n, "normal", "0x2");
+  const onlyA = [team[0]!];
+  assert.equal(paydayComplete(p, onlyA), false, "B removed from the team but still unknown");
+  p = markStatus(p, B, "confirmed");
+  assert.equal(paydayComplete(p, onlyA), true);
+  assert.equal(paydayComplete(p, []), false, "an empty team is never a finished payday");
+});
+
+test("isCall: only the payment call counts, never a setup transaction sent first", () => {
+  assert.equal(isCall("0xABCDEF12deadbeef", "0xabcdef12"), true);
+  assert.equal(isCall("0x095ea7b3000000", "0xabcdef12"), false, "an approve is not the payment");
+  assert.equal(isCall(undefined, "0xabcdef12"), false);
+});
+
+/** A fake browser storage for the storage helpers. */
+function fakeStorage(opts: { broken?: boolean } = {}) {
+  const m = new Map<string, string>();
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => (opts.broken ? (() => { throw new Error("blocked"); })() : m.get(k) ?? null),
+      setItem: (k: string, v: string) => {
+        if (opts.broken) throw new Error("blocked");
+        m.set(k, v);
+      },
+      removeItem: (k: string) => void m.delete(k),
+    },
+  };
+  return m;
+}
+
+test("storage: a payday survives a reload; a broken or malformed copy is refused", () => {
+  const m = fakeStorage();
+  assert.equal(storageWorks(), true);
+  const p = markSent(newPayday(BOSS, 7), { wallet: A }, 5n, "private", "0x9");
+  assert.equal(savePayday(p, BOSS), true);
+  assert.deepEqual(loadPayday(BOSS), JSON.parse(JSON.stringify(p)), "same payday after a reload");
+  m.set(`stackday-payday-${BOSS.toLowerCase()}`, JSON.stringify({ id: "x", items: {} }));
+  assert.equal(loadPayday(BOSS), null, "wrong shape is ignored");
+  m.set(`stackday-payday-${BOSS.toLowerCase()}`, "{not json");
+  assert.equal(loadPayday(BOSS), null);
+  fakeStorage({ broken: true });
+  assert.equal(storageWorks(), false);
+  assert.equal(savePayday(p, BOSS), false, "the caller learns the save failed and stops paying");
+  delete (globalThis as { window?: unknown }).window;
 });

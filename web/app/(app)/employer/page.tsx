@@ -312,11 +312,11 @@ export default function EmployerPage() {
    * One-off payday through the Payroll contract for these people, paid only from the treasury.
    * PayNow records each payment from `onSent` (the hash, before the receipt wait), so nothing is lost.
    */
-  async function payMembers(list: { wallet: string; salary: string; name?: string }[], onSent: (hash: string) => void) {
+  async function payMembers(list: { wallet: string; salary: string; name?: string }[], onSent: (hash: string) => void, onReplaced: (hash: string) => void) {
     const who = list.map((m) => m.wallet as Address);
     const how = list.map((m) => parseUsdc(m.salary));
     const calls: Call[] = [{ label: "Pay the team now", address: ADDR.payroll, abi: payrollAbi, functionName: "createRun", args: [who, how] }];
-    return tx.run(calls, "Payday created. Your team can claim now.", { onSent });
+    return tx.run(calls, "Payday created. Your team can claim now.", { onSent, onReplaced });
   }
 
 

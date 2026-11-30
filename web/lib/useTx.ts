@@ -8,7 +8,7 @@ import { useAccount, usePublicClient, useWalletClient, useWriteContract } from "
 import { CHAIN_ID, type Address } from "./contracts";
 import { refreshAll } from "./refresh";
 import { explainTxError } from "./txError";
-import { WRONG_NETWORK } from "./walletChain";
+import { assertLiveChain, networkError, pinnedToChain } from "./walletChain";
 
 export type Call = {
   label: string;
@@ -62,26 +62,36 @@ export function useTx() {
   const lastHashes = useRef<`0x${string}`[]>([]);
 
   const run = useCallback(
-    async (calls: Call[], doneMessage = "Done.", opts: { onSent?: (hash: `0x${string}`) => void } = {}) => {
+    async (
+      calls: Call[],
+      doneMessage = "Done.",
+      opts: {
+        /** The hash the moment the wallet returns it (again with the new hash if the wallet speeds it up). */
+        onSent?: (hash: `0x${string}`) => void;
+        /** The wallet cancelled or replaced a sent transaction, so it did not run. */
+        onReplaced?: (hash: `0x${string}`) => void;
+      } = {},
+    ) => {
       if (!address || !publicClient) {
         setState({ busy: false, error: "Connect your wallet first." });
         return false;
       }
       // The pre-checks read Base Sepolia, so a wallet on any other network must not sign: it would
       // send to the wrong chain (with real gas on mainnet) while the receipt wait polls Base Sepolia.
-      if (chainId !== CHAIN_ID) {
-        setState({ busy: false, error: WRONG_NETWORK });
+      const wrong = networkError(chainId);
+      if (wrong) {
+        setState({ busy: false, error: wrong });
         return false;
       }
       let hash: `0x${string}` | undefined;
       const hashes: `0x${string}`[] = [];
       lastHashes.current = hashes;
       try {
-        if (calls.length > 1 && walletClient && (await canBatchAtomically(walletClient, address))) {
+        if (calls.length > 1 && !opts.onSent && walletClient && (await canBatchAtomically(walletClient, address))) {
           setState({ busy: true, step: `${calls.length} steps in one signature` });
           // viem does not stop sendCalls on another network (it passes the chain id and the wallet
           // must honour it), so read the wallet's live network right before asking it to sign.
-          if ((await walletClient.getChainId()) !== CHAIN_ID) throw new Error(WRONG_NETWORK);
+          await assertLiveChain(() => walletClient.getChainId());
           const { id } = await walletClient.sendCalls({
             account: address,
             chain: baseSepolia,
@@ -107,18 +117,33 @@ export function useTx() {
           };
           await publicClient.simulateContract(request);
           const gas = await publicClient.estimateContractGas(request);
-          hash = await writeContractAsync({
+          hash = await writeContractAsync(
+            pinnedToChain({
             address: request.address,
             abi: request.abi,
             functionName: request.functionName,
             args: request.args,
-            chainId: CHAIN_ID,
             gas: (gas * 16n) / 10n,
-          });
+          }),
+          );
           hashes.push(hash);
           // Saved by the caller before the receipt wait, so a sent payment is never lost.
           opts.onSent?.(hash);
-          const receipt = await publicClient.waitForTransactionReceipt({ hash });
+          // viem returns the replacement's receipt when the wallet replaces a transaction. A speed-up
+          // ("repriced") is the same payment; a cancel or a different transaction is not.
+          let replaced = false;
+          const sentHash = hash;
+          const receipt = await publicClient.waitForTransactionReceipt({
+            hash,
+            onReplaced: (r) => {
+              if (r.reason === "repriced") opts.onSent?.(r.transaction.hash);
+              else replaced = true;
+            },
+          });
+          if (replaced) {
+            opts.onReplaced?.(sentHash);
+            throw new Error(`Your wallet cancelled or replaced "${call.label}", so it did not run.`);
+          }
           if (receipt.status !== "success") throw new Error(`"${call.label}" failed on-chain.`);
         }
         await refreshAll(queryClient);
