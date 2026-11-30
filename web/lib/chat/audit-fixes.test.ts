@@ -1,0 +1,86 @@
+/** Fixes from the independent audits of November 30, 2026 (PR #111): each test fails without its fix. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { borrowCalls } from "../actions.ts";
+import { ASSETS } from "../contracts.ts";
+import { readTurn } from "../../components/chat/turn.ts";
+import { buildPlan, type Plan } from "./buildCalls.ts";
+import { interpret, type CommandContext } from "./commands.ts";
+import { orderKey } from "./hold.ts";
+import type { Intent } from "./intent.ts";
+import { ctx, ME, positions, tokens, usd, VAULT } from "./test-fixtures.ts";
+
+const X = "0x582fcE4Eb22Eb3DFA908cA397d16A4C6f511D34C";
+const CTX: CommandContext = {
+  held: ["mNVDA", "mAAPL", "mWETH", "mcbBTC"],
+  info: { me: ME, vault: VAULT, predictedVault: VAULT, positions: positions({ mNVDA: { idle: tokens(1, 8) }, mAAPL: { idle: tokens(2, 8) }, mWETH: { idle: 10n ** 18n }, mcbBTC: { idle: tokens(1, 8) } }), borrowCapBps: 5000n, walletUsdc: usd(100), vaultUsdc: 0n, earning: 0n, nowSec: 1_800_000_000 },
+  wallet: ME,
+  now: 1_800_000_000_000,
+};
+const plan = (i: Intent) => buildPlan(i, ctx({ positions: CTX.info!.positions, recipient: { ok: true, typed: true, wallet: X }, quotes: { deskSpreadBps: 50n, deskReserve: usd(100_000) } })) as Plan;
+const shown = (p: Plan) => [p.headline, ...p.rows.map((r) => `${r.label}: ${r.value}`)].join(" | ");
+
+test("a card shows every decimal of the token amount its calls move", () => {
+  for (const [i, units] of [
+    [{ action: "sell", params: { asset: "mAAPL", amount: "1.23456789", unit: "tokens" } }, "1.23456789 mAAPL"],
+    [{ action: "send", params: { to: { kind: "typed_address" }, asset: "mWETH", amount: "0.000000000000000001", unit: "tokens", from: "auto" } }, "0.000000000000000001 mWETH"],
+    [{ action: "send", params: { to: { kind: "typed_address" }, asset: "mcbBTC", amount: "0.00000199", unit: "tokens", from: "auto" } }, "0.00000199 mcbBTC"],
+    [{ action: "withdraw", params: { asset: "mWETH", amount: "0.000000000000000001", unit: "tokens" } }, "0.000000000000000001 mWETH"],
+  ] as [Intent, string][]) {
+    const p = plan(i);
+    assert.ok("headline" in p, String((p as { reason?: string }).reason));
+    assert.ok(shown(p).includes(units), `${units} not in: ${shown(p)}`);
+  }
+});
+
+test("a borrow step is labelled with the exact amount", () => {
+  const nvda = ASSETS.find((a) => a.symbol === "mNVDA")!;
+  const [c] = borrowCalls(VAULT, [{ asset: nvda, usdc: 12_345_678n }], ME, false);
+  assert.match(c.label, /^Borrow \$12\.345678 against/);
+});
+
+test('a "?" after a command name is a question, never a card', () => {
+  for (const m of ["/send? 5 usdc to @maria", "/repay? all", "/sell? all nvda", "/buy?? 5$ nvda", "/buy? nvda 5$"]) {
+    assert.notEqual(interpret(m, null, CTX).result?.kind, "intent", m);
+    assert.notEqual(readTurn(m, null, CTX).do, "card", m);
+  }
+  assert.equal(interpret("/balance?", null, CTX).result?.kind, "info");
+});
+
+test("three decimals after a 1 to 3 digit whole are refused for tokens too", () => {
+  for (const m of ["sell 1.250 nvda", "lock 1.125 nvda", "send 1.250 nvda to @maria", "withdraw 2.500 aapl", "sell 12.345 nvda"]) assert.notEqual(interpret(m, null, CTX).result?.kind, "intent", m);
+  assert.equal(interpret("sell 0.125 nvda", null, CTX).result?.kind, "intent");
+});
+
+test('"12" while "Is that 5 dollars?" is open is not the number of weeks', () => {
+  const open = interpret("/weekly nvda 5", null, CTX);
+  assert.equal(open.result?.kind, "ask");
+  const after = interpret("12", open.draft, CTX);
+  if (after.draft) assert.equal((after.draft.pieces as { weeks?: number }).weeks, undefined);
+});
+
+test("the hold key is the same for the same order however the numbers and names are written", () => {
+  const send = (amount: string, id = "maria") => orderKey({ action: "send", params: { to: { kind: "id", id }, asset: "USDC", amount, unit: "usdc", from: "auto" } } as Intent, "");
+  assert.equal(new Set([send("5"), send("5.0"), send("5.00"), send("05"), send("5", "Maria")]).size, 1);
+  assert.notEqual(send("5"), send("50"));
+  assert.notEqual(send("0.5"), send("5"));
+  const buy = (usdc: string) => orderKey({ action: "buy", params: { asset: "mNVDA", usdc } } as Intent, "");
+  assert.equal(buy("5"), buy("5.00"));
+  assert.equal(
+    orderKey({ action: "send", params: { to: { kind: "typed_address" }, asset: "USDC", amount: "5", unit: "usdc", from: "auto" } } as Intent, `send 5 usdc to ${X}`),
+    orderKey({ action: "send", params: { from: "auto", unit: "usdc", amount: "5.0", asset: "USDC", to: { kind: "typed_address" } } } as Intent, `/send USDC 5.0$ to ${X.toLowerCase()}`),
+  );
+});
+
+test("every chip under an answer says 'action' only when its text prepares a card", () => {
+  let seen = 0;
+  for (const t of ["/repay", "/weekly", "/borrow", "/send", "/buy", "sennd 1$ NVDA", "/lock"]) {
+    const turn = readTurn(t, null, CTX);
+    if (turn.do !== "say") continue;
+    for (const c of turn.msgs[1].chips ?? []) {
+      seen++;
+      assert.equal(c.kind, interpret(c.text, null, CTX).result?.kind === "intent" ? "action" : "question", `${t}: ${c.label}`);
+    }
+  }
+  assert.ok(seen > 5);
+});

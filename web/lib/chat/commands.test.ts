@@ -537,16 +537,17 @@ test("a draft from the future is expired, and a look-up never swallows the next 
   assert.equal(interpret("What are the fees?", interpret("/borrow $NVDA low", null, FULL).draft, FULL).result?.kind, "note");
 });
 
-test("three decimals are read in two ways, so dollars refuse them everywhere", () => {
+test("three decimals are read in two ways, so dollars and tokens refuse them everywhere", () => {
   for (const m of ["send 1.250$ nvda to @maria", "send 1.250 usdc to @maria", "send USDC 1.250 to @maria", "withdraw usdc 1.250", "earn 1.250", "lend 1.250$", "borrow 1.250 against nvda", "unlend 1.250", "repay 1.250", "withdraw usdc 1.250$", "send 1.250 tokens of usdc to @maria", "sell 1.500 nvda", "sell 12.300 nvda", "buy s&p 500$", "buy sp 500$", "buy nvda 0.1234567$", "earn 0.1234567", "buy 0.1234567$", "send 0.1234567$ to @maria", "send usdc 0.1234567 to @maria"]) {
     const { result, draft } = interpret(m, null, FULL);
     assert.deepEqual([result?.kind, draft], ["error", null], m);
   }
   chat(["buy nvda", ask("amount")], ["1.250", says(/two ways.*Buy \? of NVDA/)], ["0.1234567", says(/6 decimals/)], ["1.25", card("buy", { usdc: "1.25" })]);
-  chat(["sell nvda 1.250", ask("amount")], ["dollars", says(/two ways/)]);
+  chat(["sell nvda 1.250", says(/two ways/)]);
   cards(["earn 0.125"], "earn", { usdc: "0.125" });
   cards(["earn 1.2500"], "earn", { usdc: "1.2500" });
-  cards(["sell 1.125 nvda"], "sell", { amount: "1.125", unit: "tokens" });
+  assert.equal(interpret("sell 1.125 nvda", null, FULL).result?.kind, "error");
+  cards(["sell 0.125 nvda"], "sell", { amount: "0.125", unit: "tokens" });
   cards(["buy s&p 500 5$"], "buy", { asset: "mSPX", usdc: "5" });
 });
 

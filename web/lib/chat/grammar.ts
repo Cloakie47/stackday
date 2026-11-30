@@ -72,8 +72,8 @@ const DOLLAR = /^(?:\$|usd|dollars?|bucks?)$/;
 /** The amount in `x`, or why it cannot be read. */
 function readNumber(x: string, kind: "usd" | "tokens" | "bare" | "percent"): { amount: Amount } | { bad: string } {
   if (!NUMBER.test(x)) return { bad: WRITE_AMOUNT };
-  // "1.000$" is a thousand in some countries and one in others.
-  if (/^[1-9]\d{0,2}\.\d{3}$/.test(x) && (kind === "usd" || x.endsWith("00"))) return { bad: `${x} can be read in two ways. ${WRITE_AMOUNT}` };
+  // "1.000$" or "1.250 nvda" is a thousand-something in some countries and one-something in others.
+  if (/^[1-9]\d{0,2}\.\d{3}$/.test(x)) return { bad: `${x} can be read in two ways. ${WRITE_AMOUNT}` };
   const [whole, frac = ""] = x.replace(/,/g, "").split(".");
   if (whole.length > 9) return { bad: "That amount is too large." };
   if (kind === "percent") {

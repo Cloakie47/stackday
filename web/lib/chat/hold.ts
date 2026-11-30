@@ -23,8 +23,24 @@ export const nowMs = () => Date.now();
 export const HOLD_MS = 24 * 3600_000;
 const storeKey = (wallet: string) => `stackday-chat-sent:${wallet.toLowerCase()}`;
 
+/** One spelling for a number ("5", "5.0", "05.00" are one amount) and for a name or ID (case). */
+function canonical(v: unknown): unknown {
+  if (typeof v === "string") {
+    if (/^\d+(?:\.\d+)?$/.test(v)) {
+      const [w, f = ""] = v.split(".");
+      const whole = w.replace(/^0+(?=\d)/, "");
+      const frac = f.replace(/0+$/, "");
+      return frac ? `${whole}.${frac}` : whole;
+    }
+    return v.toLowerCase();
+  }
+  if (Array.isArray(v)) return v.map(canonical);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, canonical(x)]));
+  return v;
+}
+
 /** The same order, however it was typed. An address is not in the intent, so it is taken from the text. */
-export const orderKey = (intent: Intent, text: string): string => JSON.stringify([intent.action, intent.params, addressesIn(text).map((a) => a.toLowerCase())[0] ?? ""]);
+export const orderKey = (intent: Intent, text: string): string => JSON.stringify([intent.action, canonical(intent.params), addressesIn(text).map((a) => a.toLowerCase())[0] ?? ""]);
 
 /** Where storage is blocked, for as long as the page lives. */
 const memory = new Map<string, string>();

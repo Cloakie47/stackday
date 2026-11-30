@@ -719,7 +719,7 @@ function answer(d: Draft, s: string, st: State): Interpreted {
   const t = tokenize(cmd, body);
   const missing = (k: PieceName) => (k === "box" ? !had.asset && !had.box : k === "asset" ? !had.asset && !had.box : had[k] === undefined);
   // "12" alone: the weeks, once the amount is there.
-  if (cmd === "weekly" && t.length === 1 && t[0].code === "N" && had.amount && had.weeks === undefined) {
+  if (cmd === "weekly" && t.length === 1 && t[0].code === "N" && had.amount && !(had.amount.k === "num" && had.amount.unit === "bare") && had.weeks === undefined) {
     const weeks = [4, 12, 26, 52].find((n) => String(n) === body);
     return weeks ? settle(d, { ...had, weeks }, st) : again(d, st, "A recurring buy runs 4, 12, 26 or 52 weeks.");
   }
@@ -802,6 +802,7 @@ function slashMessage(s: string, d: Draft | null, st: State): Interpreted {
   const name = /^\S+/.exec(body)![0].toLowerCase().replace(/\?+$/, "");
   const rest = body.slice(/^\S+/.exec(body)![0].length).trim();
   const cmd = cmdByName("/" + name);
+  if (cmd && !INFO_CMDS.has(cmd) && /^\S+\?/.test(body)) return { result: error(`That reads as a question, so nothing was prepared. Type the command without the "?".`), draft: null };
   if (cmd && INFO_CMDS.has(cmd)) return { result: rest ? error(`That has extra words. Type just ${DEFS[cmd].names[0]}`, [HELP]) : infoResult(cmd as "balance", st.ctx), draft: rest ? null : d };
   if (nonAscii(body)) return { result: error("Commands use plain letters and numbers only. Type it again without special characters."), draft: null };
   if (CANCEL.test(body)) return cancel(d, st.ctx);

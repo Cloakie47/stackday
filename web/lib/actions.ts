@@ -115,7 +115,7 @@ export const raiseCapCall = (vault: Address): Call => ({
 export function borrowCalls(vault: Address, parts: { asset: Asset; usdc: bigint }[], to: Address, raiseCap: boolean): Call[] {
   const calls: Call[] = parts
     .filter((p) => p.usdc > 0n)
-    .map((p) => ({ label: `Borrow $${fmtUsdc(p.usdc)} against your ${p.asset.name}`, address: vault, abi: vaultAbi, functionName: "borrow", args: [p.asset.token, 0n, p.usdc, to] }));
+    .map((p) => ({ label: `Borrow $${fmtUsdc(p.usdc, 6).replace(/(\.\d\d\d*?)0+$/, "$1")} against your ${p.asset.name}`, address: vault, abi: vaultAbi, functionName: "borrow", args: [p.asset.token, 0n, p.usdc, to] }));
   // Owner-only setting of the person's own vault, within the contract's 85% maximum.
   if (raiseCap) calls.unshift(raiseCapCall(vault));
   return calls;

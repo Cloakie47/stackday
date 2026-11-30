@@ -21,7 +21,7 @@ export const UNREAD = "Could not read your balances.";
 const MAX_SHOWN = 2000;
 export const shortened = (t: string) => (t.length > MAX_SHOWN ? `${t.slice(0, MAX_SHOWN - 20).trimEnd()}... (shortened)` : t);
 /** Says "prepares a card" only on a chip that does: its text is read the same way as if it were typed. */
-const honest = (c: StarterChip, ctx: CommandContext): StarterChip => (c.text.startsWith("/") ? { ...c, kind: interpret(c.text, null, ctx).result?.kind === "intent" ? "action" : "question" } : c);
+const honest = (c: StarterChip, ctx: CommandContext): StarterChip => ({ ...c, kind: interpret(c.text, null, ctx).result?.kind === "intent" ? "action" : "question" });
 /** The /help chip under an error. */
 const HELP_CHIP: StarterChip = { label: "/help", text: "/help", kind: "question" };
 
