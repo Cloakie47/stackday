@@ -16,6 +16,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWalletClient } from "wagmi";
 import type { ConfidentialTransferClient as Client } from "@fairblock/stabletrust";
 import { ADDR, CHAIN_ID } from "./contracts";
+import { isCall } from "./payday";
 import { signerForWallet } from "./walletChain";
 
 /** Fairblock state lives on the real Base Sepolia chain, so reads always go there. */
@@ -186,21 +187,32 @@ export async function withdrawQuote(amount: bigint) {
   return c.getWithdrawalFeeQuote(ADDR.usdc, amount);
 }
 
-/** Can each of these addresses receive private pay right now? */
-export async function readyToReceive(addresses: string[]): Promise<Record<string, boolean>> {
+/**
+ * Can each of these addresses receive private pay right now? true: ready; false: never turned on;
+ * undefined: unknown (the read failed) or still being confirmed. Undefined must never be treated as
+ * "pay them normally": Pay the team blocks instead (lib/payday.ts decideMode).
+ */
+export async function readyToReceive(addresses: string[]): Promise<Record<string, boolean | undefined>> {
   const c = await getClient();
-  const out: Record<string, boolean> = {};
+  const out: Record<string, boolean | undefined> = {};
   await Promise.all(
     addresses.map(async (a) => {
       try {
         const info = await c.getAccountInfo(a);
-        out[a.toLowerCase()] = !!info.exists && !!info.finalized;
+        out[a.toLowerCase()] = !info.exists ? false : info.finalized ? true : undefined;
       } catch {
-        out[a.toLowerCase()] = false;
+        out[a.toLowerCase()] = undefined;
       }
     }),
   );
   return out;
+}
+
+/** The function selector of Fairblock's private payment, so only that transaction is recorded as the payment. */
+function transferSelector(c: Client): string {
+  const sel = (c as unknown as { contract?: { interface?: { getFunction(n: string): { selector: string } | null } } }).contract?.interface?.getFunction("transferConfidential")?.selector;
+  if (!sel) throw new Error("Could not identify Fairblock's payment call, so nothing was sent.");
+  return sel;
 }
 
 /**
@@ -381,17 +393,21 @@ export function usePrivatePay(address: string | undefined) {
           if (bal.spendable < total) {
             throw new Error(`Your private balance holds ${fmt6(bal.spendable)} USDC; this payday needs ${fmt6(total)}. Deposit the difference first.`);
           }
+          const sel = transferSelector(c);
           for (let i = 0; i < items.length; i++) {
             onProgress(i, `Paying ${i + 1} of ${items.length}`);
             let sent: string | undefined;
-            s.onSent = (hash) => {
+            // The SDK may first send other transactions through this signer (for example applying a
+            // pending balance, or a fee approval). Only the private payment itself is recorded.
+            s.onSent = (hash, tx) => {
+              if (!isCall(tx.data, sel)) return;
               sent = hash;
               hooks.onSent(items[i], hash);
             };
             const r = await c.confidentialTransfer(s, items[i].to, ADDR.usdc, items[i].amount, { waitForFinalization: false });
             s.onSent = undefined;
             // The SDK returns once the transfer is mined and succeeded.
-            const hash = txHash(r) ?? sent;
+            const hash = sent ?? txHash(r);
             if (hash) hooks.onConfirmed(items[i], hash);
             await waitForFairblock(me);
           }

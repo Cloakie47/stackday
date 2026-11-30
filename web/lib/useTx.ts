@@ -62,7 +62,16 @@ export function useTx() {
   const lastHashes = useRef<`0x${string}`[]>([]);
 
   const run = useCallback(
-    async (calls: Call[], doneMessage = "Done.", opts: { onSent?: (hash: `0x${string}`) => void } = {}) => {
+    async (
+      calls: Call[],
+      doneMessage = "Done.",
+      opts: {
+        /** The hash the moment the wallet returns it (again with the new hash if the wallet speeds it up). */
+        onSent?: (hash: `0x${string}`) => void;
+        /** The wallet cancelled or replaced a sent transaction, so it did not run. */
+        onReplaced?: (hash: `0x${string}`) => void;
+      } = {},
+    ) => {
       if (!address || !publicClient) {
         setState({ busy: false, error: "Connect your wallet first." });
         return false;
@@ -78,7 +87,7 @@ export function useTx() {
       const hashes: `0x${string}`[] = [];
       lastHashes.current = hashes;
       try {
-        if (calls.length > 1 && walletClient && (await canBatchAtomically(walletClient, address))) {
+        if (calls.length > 1 && !opts.onSent && walletClient && (await canBatchAtomically(walletClient, address))) {
           setState({ busy: true, step: `${calls.length} steps in one signature` });
           // viem does not stop sendCalls on another network (it passes the chain id and the wallet
           // must honour it), so read the wallet's live network right before asking it to sign.
@@ -120,7 +129,21 @@ export function useTx() {
           hashes.push(hash);
           // Saved by the caller before the receipt wait, so a sent payment is never lost.
           opts.onSent?.(hash);
-          const receipt = await publicClient.waitForTransactionReceipt({ hash });
+          // viem returns the replacement's receipt when the wallet replaces a transaction. A speed-up
+          // ("repriced") is the same payment; a cancel or a different transaction is not.
+          let replaced = false;
+          const sentHash = hash;
+          const receipt = await publicClient.waitForTransactionReceipt({
+            hash,
+            onReplaced: (r) => {
+              if (r.reason === "repriced") opts.onSent?.(r.transaction.hash);
+              else replaced = true;
+            },
+          });
+          if (replaced) {
+            opts.onReplaced?.(sentHash);
+            throw new Error(`Your wallet cancelled or replaced "${call.label}", so it did not run.`);
+          }
           if (receipt.status !== "success") throw new Error(`"${call.label}" failed on-chain.`);
         }
         await refreshAll(queryClient);

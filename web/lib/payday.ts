@@ -32,6 +32,9 @@ const key = (w: string) => w.toLowerCase();
 
 export const newPayday = (employer: string, now: number): Payday => ({ id: now, employer: key(employer), items: {} });
 
+/** The open payday from this browser, or a new one starting now. */
+export const loadOrStartPayday = (employer: string): Payday => loadPayday(employer) ?? newPayday(employer, Date.now());
+
 /** The person's entry in this payday, if any. */
 export const itemOf = (p: Payday | null, wallet: string) => p?.items[key(wallet)];
 
@@ -56,8 +59,15 @@ export function markStatus(p: Payday, wallet: string, status: PayStatus): Payday
   return { ...p, items: { ...p.items, [key(wallet)]: { ...it, status } } };
 }
 
-/** True when everyone on the team list is confirmed in this payday. */
-export const paydayComplete = (p: Payday | null, team: Member[]) => !!p && team.length > 0 && team.every((m) => itemOf(p, m.wallet)?.status === "confirmed");
+/**
+ * True when everyone on the team list is confirmed AND no payment in the payday (even for someone
+ * since removed from the team) is still unknown, so a new payday can never forget a sent payment.
+ */
+export const paydayComplete = (p: Payday | null, team: Member[]) =>
+  !!p && team.length > 0 && unknownPayments(p).length === 0 && team.every((m) => itemOf(p, m.wallet)?.status === "confirmed");
+
+/** True when a transaction's data calls the function with this selector (for example "0x12345678"). */
+export const isCall = (data: unknown, selector: string) => typeof data === "string" && data.toLowerCase().startsWith(selector.toLowerCase());
 
 export type ModeInput = {
   /** Can this person receive private pay? undefined while unknown (loading, or the read failed). */
@@ -113,11 +123,26 @@ export function loadPayday(employer: string | undefined): Payday | null {
   }
 }
 
-export function savePayday(p: Payday | null, employer: string) {
+/** Saves the payday; false if the browser refused (blocked storage or full), so the caller can stop paying. */
+export function savePayday(p: Payday | null, employer: string): boolean {
   try {
     if (p) window.localStorage.setItem(STORE_KEY(employer), JSON.stringify(p));
     else window.localStorage.removeItem(STORE_KEY(employer));
+    return true;
   } catch {
-    /* private window: the payday is only kept for this page visit */
+    return false;
+  }
+}
+
+/** Can this browser keep a payday? Paying is refused without it, because a reload would forget who was paid. */
+export function storageWorks(): boolean {
+  try {
+    const k = "stackday-storage-check";
+    window.localStorage.setItem(k, "1");
+    const ok = window.localStorage.getItem(k) === "1";
+    window.localStorage.removeItem(k);
+    return ok;
+  } catch {
+    return false;
   }
 }
