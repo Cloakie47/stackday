@@ -18,6 +18,15 @@ export type Call = {
   args?: readonly unknown[];
 };
 
+export type RunOptions = {
+  /** The hash the moment the wallet returns it (again with the new hash if the wallet speeds it up). Turns off one-signature batches. */
+  onSent?: (hash: `0x${string}`) => void;
+  /** The wallet cancelled or replaced a sent transaction, so it did not run. */
+  onReplaced?: (hash: `0x${string}`) => void;
+  /** Every hash known so far, the moment a new one is known (before its receipt). */
+  onHashes?: (hashes: `0x${string}`[]) => void;
+};
+
 export type TxState = {
   busy: boolean;
   step?: string;
@@ -69,6 +78,23 @@ export type LastRun = {
   hashes: `0x${string}`[];
 };
 
+/**
+ * The accounts the wallet itself reports right now. A real wallet is asked live (eth_accounts). The
+ * local-testing pretend wallet (wagmi's mock connector, only present when NEXT_PUBLIC_DEV_ACCOUNT is set,
+ * lib/wagmi.ts) passes eth_accounts on to the node (anvil's own accounts), so it is asked for the account
+ * it was set up with instead; it never exists on the live site.
+ */
+export async function liveAccounts(
+  walletClient: Pick<WalletClient, "getAddresses">,
+  connector: { type?: string; getProvider?: () => Promise<unknown> } | undefined,
+): Promise<readonly string[]> {
+  if (connector?.type === "mock" && connector.getProvider) {
+    const provider = (await connector.getProvider()) as { request: (a: { method: string }) => Promise<readonly string[]> };
+    return provider.request({ method: "eth_requestAccounts" });
+  }
+  return walletClient.getAddresses();
+}
+
 /** Errors thrown before the wallet is asked anything. */
 const NOT_ASKED = new Set(["ConnectorNotConnectedError", "ConnectorAccountNotFoundError", "ConnectorChainMismatchError", "ConnectorUnavailableReconnectingError", "AccountNotFoundError", "ChainMismatchError"]);
 
@@ -84,7 +110,7 @@ export function certainlyNotSent(e: unknown): boolean {
 export const CHECK_FIRST = "This may have gone through. Check your wallet's activity before you send it again.";
 
 export function useTx() {
-  const { address, chainId } = useAccount();
+  const { address, chainId, connector } = useAccount();
   const publicClient = usePublicClient();
   const { writeContractAsync } = useWriteContract();
   const { data: walletClient } = useWalletClient();
@@ -102,8 +128,13 @@ export function useTx() {
   const lost = useRef(false);
 
   const run = useCallback(
-    /** `onSent` gets every hash known so far, the moment a new one is known (before its receipt). */
-    async (calls: Call[], doneMessage = "Done.", onSent?: (hashes: `0x${string}`[]) => void) => {
+    async (
+      calls: Call[],
+      doneMessage = "Done.",
+      /** Either the options, or (the chat's form) a function that gets every hash known so far. */
+      optsOrOnHashes: RunOptions | ((hashes: `0x${string}`[]) => void) = {},
+    ) => {
+      const opts: RunOptions = typeof optsOrOnHashes === "function" ? { onHashes: optsOrOnHashes } : optsOrOnHashes;
       if (!address || !publicClient) {
         setState({ busy: false, error: "Connect your wallet first." });
         return false;
@@ -151,14 +182,14 @@ export function useTx() {
       const assertWallet = async () => {
         if (!walletClient) throw new Error("Your wallet is not ready yet. Try again.");
         await assertLiveChain(() => walletClient.getChainId());
-        const [now] = await walletClient.getAddresses();
+        const [now] = await liveAccounts(walletClient, connector);
         if (now?.toLowerCase() !== key) throw new Error("Your wallet switched to another account, so it was not asked. Switch back, or close this and start again.");
       };
       let hash: `0x${string}` | undefined;
       const hashes: `0x${string}`[] = [];
       lastHashes.current = hashes;
       try {
-        if (calls.length > 1 && walletClient && (await canBatchAtomically(walletClient, address))) {
+        if (calls.length > 1 && !opts.onSent && walletClient && (await canBatchAtomically(walletClient, address))) {
           setState({ busy: true, step: `${calls.length} steps in one signature` });
           // viem does not stop sendCalls on another network (it passes the chain id and the wallet
           // must honour it), so read the wallet's live network right before asking it to sign.
@@ -172,7 +203,7 @@ export function useTx() {
           const result = await walletClient.waitForCallsStatus({ id, timeout: 180_000 });
           hash = result.receipts?.at(-1)?.transactionHash;
           for (const r of result.receipts ?? []) if (r.transactionHash && !hashes.includes(r.transactionHash)) hashes.push(r.transactionHash);
-          if (hashes.length) onSent?.([...hashes]);
+          if (hashes.length) opts.onHashes?.([...hashes]);
           // 600: the wallet broke its promise and only part of the batch went through.
           if (result.status === "failure" && result.statusCode === 600) throw new Error("Only a part of the batch went through.");
           if (result.status === "failure") sent.current = unknown.current = lost.current = false; // all or nothing: nothing was applied
@@ -211,9 +242,30 @@ export function useTx() {
           );
           lost.current = false;
           hashes.push(hash);
-          onSent?.([...hashes]);
-          const receipt = await publicClient.waitForTransactionReceipt({ hash });
+          // Saved by the caller before the receipt wait, so a sent payment is never lost.
+          opts.onSent?.(hash);
+          opts.onHashes?.([...hashes]);
+          // viem returns the replacement's receipt when the wallet replaces a transaction. A speed-up
+          // ("repriced") is the same payment; a cancel or a different transaction is not.
+          let replaced = false;
+          const sentHash = hash;
+          const receipt = await publicClient.waitForTransactionReceipt({
+            hash,
+            onReplaced: (r) => {
+              if (r.reason === "repriced") {
+                hash = r.transaction.hash; // the returned value, the explorer link and receipt lookups follow the new one
+                hashes[hashes.length - 1] = r.transaction.hash;
+                opts.onSent?.(r.transaction.hash);
+                opts.onHashes?.([...hashes]);
+              } else replaced = true;
+            },
+          });
           unknown.current = false;
+          if (replaced) {
+            sent.current = i > 0; // the cancelled step did not run; an earlier one did
+            opts.onReplaced?.(sentHash);
+            throw new Error(`Your wallet cancelled or replaced "${call.label}", so it did not run.`);
+          }
           if (receipt.status !== "success") {
             sent.current = i > 0; // a reverted step changed nothing; an earlier one did
             throw new Error(`"${call.label}" failed on-chain.`);
@@ -232,7 +284,7 @@ export function useTx() {
         running.current = false;
       }
     },
-    [address, chainId, publicClient, writeContractAsync, walletClient, queryClient],
+    [address, chainId, connector, publicClient, writeContractAsync, walletClient, queryClient],
   );
 
   /** Adds a USDC or token approval step only when the current allowance is too small. */

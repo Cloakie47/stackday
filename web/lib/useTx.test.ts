@@ -43,9 +43,10 @@ const world = {
   noWallet: false,
   liveChain: () => 84532 as number,
   liveAccounts: () => [world.address] as (string | undefined)[],
+  connector: undefined as { type?: string; getProvider?: () => Promise<unknown> } | undefined,
   batchChain: undefined as unknown,
   simulate: undefined as (() => Promise<unknown>) | undefined,
-  receipt: undefined as (() => Promise<{ status: string }>) | undefined,
+  receipt: undefined as ((p: { hash: string; onReplaced?: (r: { reason: string; transaction: { hash: string } }) => void }) => Promise<{ status: string }>) | undefined,
   refresh: undefined as Promise<unknown> | undefined,
   asked: [] as { account?: string; chainId?: number }[],
   slots: [] as unknown[],
@@ -65,11 +66,11 @@ const world = {
   },
   useCallback: (f: unknown) => f,
   useQueryClient: () => ({ invalidateQueries: () => world.refresh ?? Promise.resolve(), refetchQueries: async () => {} }),
-  useAccount: () => ({ address: world.address, chainId: world.chainId }),
+  useAccount: () => ({ address: world.address, chainId: world.chainId, connector: world.connector }),
   usePublicClient: () => ({
     simulateContract: async () => world.simulate?.() ?? {},
     estimateContractGas: async () => 100n,
-    waitForTransactionReceipt: async () => (world.receipt ? world.receipt() : { status: "success" }),
+    waitForTransactionReceipt: async (p: { hash: string; onReplaced?: (r: { reason: string; transaction: { hash: string } }) => void }) => (world.receipt ? world.receipt(p) : { status: "success" }),
   }),
   useWriteContract: () => ({
     writeContractAsync: async (p: { account?: string; chainId?: number }) => {
@@ -130,7 +131,7 @@ function component() {
 }
 
 beforeEach(() => {
-  Object.assign(world, { address: A, sends: 0, batches: 0, capabilities: undefined, write: undefined, batchStatus: "success", statusCode: undefined, sendCalls: undefined, chainId: 84532, noWallet: false, liveChain: () => 84532, liveAccounts: () => [world.address], simulate: undefined, receipt: undefined, refresh: undefined, asked: [] });
+  Object.assign(world, { address: A, sends: 0, batches: 0, capabilities: undefined, write: undefined, batchStatus: "success", statusCode: undefined, sendCalls: undefined, chainId: 84532, noWallet: false, liveChain: () => 84532, liveAccounts: () => [world.address], connector: undefined, simulate: undefined, receipt: undefined, refresh: undefined, asked: [] });
 });
 
 test("two calls in one tick send once", async () => {
@@ -438,4 +439,70 @@ test("onSent hears every hash the moment it is known, one by one and for a batch
   world.capabilities = Promise.resolve({ atomic: { status: "supported" } });
   assert.ok(await component().render().run([call("Approve"), call("Buy")], "Done.", (h) => seen.push([...h])));
   assert.deepEqual(seen, [[hash("b")]]);
+});
+
+// Release candidate merge (#110 options with #111's function form): the options object.
+test("options onSent: no one-signature batch, every hash heard before its receipt", async () => {
+  const seen: string[] = [];
+  const hashesSeen: string[][] = [];
+  let n = 0;
+  world.capabilities = Promise.resolve({ atomic: { status: "supported" } });
+  world.write = async () => hash(String.fromCharCode(99 + n++));
+  assert.ok(await component().render().run([call("Approve"), call("Pay")], "Done.", { onSent: (h) => seen.push(h), onHashes: (h) => hashesSeen.push([...h]) }));
+  assert.equal(world.batches, 0, "a payday that records each hash is never batched");
+  assert.deepEqual(seen, [hash("c"), hash("d")]);
+  assert.deepEqual(hashesSeen, [[hash("c")], [hash("c"), hash("d")]]);
+});
+
+test("a sped-up transaction: the new hash is heard, returned and shown, and it counts as done", async () => {
+  const seen: string[] = [];
+  world.receipt = async (p) => {
+    p.onReplaced?.({ reason: "repriced", transaction: { hash: hash("e") } });
+    return { status: "success" };
+  };
+  const c = component();
+  const out = await c.render().run([call("Pay")], "Done.", { onSent: (h) => seen.push(h) });
+  assert.equal(out, hash("e"));
+  assert.deepEqual(seen, [hash("a"), hash("e")]);
+  const st = c.render().state;
+  assert.deepEqual([st.hash, st.hashes, st.done], [hash("e"), [hash("e")], "Done."]);
+});
+
+test("a cancelled or replaced transaction did not run: onReplaced gets the sent hash and the run fails", async () => {
+  for (const reason of ["cancelled", "replaced"]) {
+    const replacedSeen: string[] = [];
+    world.receipt = async (p) => {
+      p.onReplaced?.({ reason, transaction: { hash: hash("f") } });
+      return { status: "success" };
+    };
+    const c = component();
+    assert.equal(await c.render().run([call("Pay")], "Done.", { onReplaced: (h) => replacedSeen.push(h) }), false, reason);
+    assert.deepEqual(replacedSeen, [hash("a")], reason);
+    assert.equal(c.render().maybeSent(), false, `${reason}: a single cancelled step changed nothing`);
+    assert.match(c.render().state.error ?? "", /cancelled or replaced/);
+    let n = 0;
+    world.receipt = async (p) => {
+      if (n++) p.onReplaced?.({ reason, transaction: { hash: hash("f") } });
+      return { status: "success" };
+    };
+    assert.equal(await c.render().run([call("Approve"), call("Pay")], "Done.", {}), false);
+    assert.equal(c.render().maybeSent(), true, `${reason}: the earlier step did run`);
+  }
+});
+
+test("the local pretend wallet is asked for its own account, a real wallet still live (release audit 10)", async () => {
+  // wagmi's mock connector passes eth_accounts on to anvil, which answers with the node's accounts.
+  const mock = (accounts: string[]) => ({ type: "mock", getProvider: async () => ({ request: async ({ method }: { method: string }) => (method === "eth_requestAccounts" ? accounts : [B]) }) });
+  world.liveAccounts = () => [B];
+  world.connector = mock([A]);
+  assert.ok(await component().render().run([call()]));
+  assert.equal(world.sends, 1);
+  // The pretend wallet set up for another account is refused like a real one.
+  world.connector = mock([B]);
+  assert.equal(await component().render().run([call()]), false);
+  assert.equal(world.sends, 1);
+  // Any other connector is asked live, so a real wallet that switched is still refused.
+  world.connector = { type: "injected", getProvider: async () => ({ request: async () => [A] }) };
+  assert.equal(await component().render().run([call()]), false);
+  assert.equal(world.sends, 1);
 });
