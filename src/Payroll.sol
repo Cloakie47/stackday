@@ -4,7 +4,9 @@ pragma solidity ^0.8.24;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
-import {ISwapAdapter} from "./interfaces/IAdapters.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {ISwapAdapter, IPriceAdapter} from "./interfaces/IAdapters.sol";
 import {VaultFactory} from "./VaultFactory.sol";
 import {EmployeeVault} from "./EmployeeVault.sol";
 
@@ -36,6 +38,13 @@ contract Payroll is ReentrancyGuardTransient {
     address public immutable feeRecipient;
     /// @notice Shortest allowed time between two paydays of a schedule (1 day on mainnet, shorter on testnet for demos).
     uint32 public immutable minScheduleInterval;
+    /// @notice Price check on every buy (issue #117). Zero switches it off (Base Sepolia keeps today's behaviour).
+    IPriceAdapter public immutable priceAdapter;
+    /// @notice Oldest oracle price a buy may use, in seconds (26 hours on the mainnet pilot).
+    uint32 public immutable maxPriceAge;
+    /// @notice Least a buy must return: the oracle amount less this share, in basis points, whatever minOut says.
+    uint16 public immutable maxBuySlippageBps;
+    uint16 public constant MAX_BUY_SLIPPAGE_BPS = 1000;
 
     struct Run {
         address employer;
@@ -103,6 +112,8 @@ contract Payroll is ReentrancyGuardTransient {
     error ScheduleNotActive();
     error NotDueYet(uint256 nextPayAt);
     error TooManyEmployees();
+    error BadPriceGuard();
+    error StalePrice(address asset, uint256 updatedAt);
 
     event Deposited(address indexed employer, uint256 amount);
     event UnallocatedWithdrawn(address indexed employer, uint256 amount);
@@ -134,8 +145,17 @@ contract Payroll is ReentrancyGuardTransient {
         ISwapAdapter swapAdapter_,
         address feeRecipient_,
         uint16 sipFeeBps_,
-        uint32 minScheduleInterval_
+        uint32 minScheduleInterval_,
+        IPriceAdapter priceAdapter_,
+        uint32 maxPriceAge_,
+        uint16 maxBuySlippageBps_
     ) {
+        if (address(priceAdapter_) != address(0) && (maxPriceAge_ == 0 || maxBuySlippageBps_ > MAX_BUY_SLIPPAGE_BPS)) {
+            revert BadPriceGuard();
+        }
+        priceAdapter = priceAdapter_;
+        maxPriceAge = maxPriceAge_;
+        maxBuySlippageBps = maxBuySlippageBps_;
         if (sipFeeBps_ > MAX_SIP_FEE_BPS) revert BadFee();
         if (sipFeeBps_ > 0 && feeRecipient_ == address(0)) revert BadFee();
         if (minScheduleInterval_ == 0) revert BadInterval();
@@ -511,6 +531,7 @@ contract Payroll is ReentrancyGuardTransient {
             usdcIn -= fee;
             emit SipFeePaid(employee, fee);
         }
+        if (address(priceAdapter) != address(0)) minStockOut = _guardedMinOut(stock, usdcIn, minStockOut);
         uint256 beforeBal = IERC20(stock).balanceOf(address(this));
         usdc.forceApprove(address(swapAdapter), usdcIn);
         swapAdapter.swapExactUsdcForStock(stock, usdcIn, minStockOut, address(this));
@@ -520,6 +541,22 @@ contract Payroll is ReentrancyGuardTransient {
         IERC20(stock).forceApprove(vault, stockOut);
         if (lockAsCollateral) EmployeeVault(vault).depositStockAsCollateral(stock, stockOut);
         else EmployeeVault(vault).depositStock(stock, stockOut);
+    }
+
+    /// @dev Issue #117: refuses a stale or future price, and never accepts less than the oracle amount minus
+    /// `maxBuySlippageBps`, whatever minOut the caller sent (0 included, also for the emergency rule). A refusal
+    /// reverts this buy only: `_claim`'s try/catch pays that share in USDC, so a salary is never stuck.
+    function _guardedMinOut(address stock, uint256 usdcIn, uint256 minStockOut) internal view returns (uint256) {
+        (uint256 price, uint8 priceDecimals, uint256 updatedAt) = priceAdapter.getPrice(stock);
+        if (updatedAt > block.timestamp || block.timestamp - updatedAt > maxPriceAge) revert StalePrice(stock, updatedAt);
+        uint256 atOracle = Math.mulDiv(
+            usdcIn,
+            10 ** IERC20Metadata(stock).decimals() * 10 ** priceDecimals,
+            price * 10 ** IERC20Metadata(address(usdc)).decimals()
+        );
+        uint256 floor = (atOracle * (MAX_BPS - maxBuySlippageBps)) / MAX_BPS;
+        if (floor == 0) revert ZeroAmount();
+        return minStockOut > floor ? minStockOut : floor;
     }
 
     /// @dev Any listed asset can be bought, including invest-only ones (issue #60).

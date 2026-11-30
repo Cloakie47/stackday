@@ -8,6 +8,7 @@ import {IMorpho} from "../../src/interfaces/IMorpho.sol";
 import {DeployMainnet} from "../../script/DeployMainnet.s.sol";
 import {ChainlinkPriceAdapter} from "../../src/adapters/ChainlinkPriceAdapter.sol";
 import {MorphoLendingAdapter} from "../../src/adapters/MorphoLendingAdapter.sol";
+import {SlipstreamSwapAdapter} from "../../src/adapters/SlipstreamSwapAdapter.sol";
 import {VaultFactory} from "../../src/VaultFactory.sol";
 import {EmployeeVault} from "../../src/EmployeeVault.sol";
 import {Payroll} from "../../src/Payroll.sol";
@@ -180,6 +181,69 @@ contract MainnetRehearsalTest is Test {
         assertEq(usdc.balanceOf(aliceBank), 1000 * U, "the 20% buy was skipped and paid in USDC");
         assertEq(aaplc.balanceOf(VaultFactory(d.factory).predictVault(alice)), 0);
         assertEq(usdc.balanceOf(d.payroll), 0);
+    }
+
+    // ------------------------------------------------------------- issue #117: on-chain price guard
+
+    function _payAlice(Payroll payroll, uint256 amount) internal returns (uint256 runId) {
+        deal(address(usdc), employer, amount);
+        vm.prank(employer);
+        usdc.approve(address(payroll), amount);
+        address[] memory who = new address[](1);
+        uint256[] memory amt = new uint256[](1);
+        who[0] = alice;
+        amt[0] = amount;
+        vm.prank(employer);
+        runId = payroll.depositAndCreateRun(amount, who, amt);
+    }
+
+    function test_guard117_settingsDeployed() public {
+        d = script.deploy(A_REAL_SAFE, deployer);
+        Payroll payroll = Payroll(d.payroll);
+        assertEq(address(payroll.priceAdapter()), d.priceAdapter);
+        assertEq(payroll.maxPriceAge(), 26 hours);
+        assertEq(payroll.maxBuySlippageBps(), 100);
+    }
+
+    /// minOut 0 on the real pool: the buy still happens, at or above the oracle floor.
+    function test_guard117_minOutZero_realPool_buysAboveFloor() public {
+        d = script.deploy(A_REAL_SAFE, deployer);
+        Payroll payroll = Payroll(d.payroll);
+        uint256 runId = _payAlice(payroll, 1000 * U);
+        (uint256 price,,) = ChainlinkPriceAdapter(d.priceAdapter).getPrice(address(aaplc));
+        uint256 floor = ((200 * U * 1e8 * 1e8) / (price * U)) * 99 / 100;
+        vm.prank(alice);
+        payroll.claimWithSip(runId, aliceBank, address(aaplc), 2000, 0);
+        assertEq(usdc.balanceOf(aliceBank), 800 * U);
+        assertGe(aaplc.balanceOf(VaultFactory(d.factory).vaultOf(alice)), floor);
+    }
+
+    /// A large buy just before the claim moves the pool more than 1%: the claim's buy is refused, paid in USDC.
+    function test_guard117_frontRun_minOutZero_isSkipped() public {
+        d = script.deploy(A_REAL_SAFE, deployer);
+        Payroll payroll = Payroll(d.payroll);
+        uint256 runId = _payAlice(payroll, 1000 * U);
+        address attacker = makeAddr("attacker");
+        deal(address(usdc), attacker, 60_000 * U);
+        vm.startPrank(attacker);
+        usdc.approve(d.swapAdapter, 60_000 * U);
+        uint256 got = SlipstreamSwapAdapter(d.swapAdapter).swapExactUsdcForStock(address(aaplc), 60_000 * U, 0, attacker);
+        vm.stopPrank();
+        console2.log("attacker bought AAPLc for 60,000 USDC", got);
+        vm.prank(alice);
+        payroll.claimWithSip(runId, aliceBank, address(aaplc), 2000, 0);
+        assertEq(usdc.balanceOf(aliceBank), 1000 * U, "buy refused after the price moved, salary paid in USDC");
+        assertEq(aaplc.balanceOf(VaultFactory(d.factory).predictVault(alice)), 0);
+    }
+
+    function test_guard117_stalePrice_isSkipped() public {
+        d = script.deploy(A_REAL_SAFE, deployer);
+        Payroll payroll = Payroll(d.payroll);
+        uint256 runId = _payAlice(payroll, 1000 * U);
+        vm.warp(block.timestamp + 27 hours);
+        vm.prank(alice);
+        payroll.claimWithSip(runId, aliceBank, address(aaplc), 2000, 0);
+        assertEq(usdc.balanceOf(aliceBank), 1000 * U);
     }
 
     // ------------------------------------------------------------------------------- deploy guards

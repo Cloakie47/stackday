@@ -19,7 +19,7 @@ contract SipFeeTest is BaseTest {
 
     function setUp() public override {
         super.setUp();
-        feePayroll = new Payroll(IERC20(address(usdc)), factory, swapAdapter, treasury, FEE_BPS, 1 days);
+        feePayroll = new Payroll(IERC20(address(usdc)), factory, swapAdapter, treasury, FEE_BPS, 1 days, IPriceAdapter(address(0)), 0, 0);
         feeRouter = new SipRouter(
             IERC20(address(usdc)), factory, swapAdapter, IPriceAdapter(address(priceAdapter)), treasury, FEE_BPS, 0
         );
@@ -123,9 +123,9 @@ contract SipFeeTest is BaseTest {
         assertEq(feePayroll.sipFeeBps(), FEE_BPS);
         assertEq(feePayroll.feeRecipient(), treasury);
         vm.expectRevert(Payroll.BadFee.selector);
-        new Payroll(IERC20(address(usdc)), factory, swapAdapter, treasury, 21, 1 days);
+        new Payroll(IERC20(address(usdc)), factory, swapAdapter, treasury, 21, 1 days, IPriceAdapter(address(0)), 0, 0);
         vm.expectRevert(Payroll.BadFee.selector);
-        new Payroll(IERC20(address(usdc)), factory, swapAdapter, address(0), 15, 1 days);
+        new Payroll(IERC20(address(usdc)), factory, swapAdapter, address(0), 15, 1 days, IPriceAdapter(address(0)), 0, 0);
         vm.expectRevert(SipRouter.BadFee.selector);
         new SipRouter(IERC20(address(usdc)), factory, swapAdapter, IPriceAdapter(address(priceAdapter)), treasury, 21, 0);
     }
