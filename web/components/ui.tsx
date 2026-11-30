@@ -879,6 +879,24 @@ export function Notice({ tone = "info", children }: { tone?: "info" | "warn" | "
   return <div className={cx("rounded-xl px-3.5 py-2.5 text-[13px] leading-relaxed", styles)}>{children}</div>;
 }
 
+/**
+ * Shown when balances could not be read (issue #108): the page shows "–" instead of 0 and turns off the
+ * money actions that need the missing numbers. `show` is usually `portfolio.failed`.
+ */
+export function LoadError({ show, onRetry, what = "some of your balances" }: { show: boolean; onRetry: () => void; what?: string }) {
+  if (!show) return null;
+  return (
+    <div role="alert" className="mb-4">
+      <Notice tone="warn">
+        Could not load {what}. Numbers show &ndash; until they load, and the actions that need them are turned off.{" "}
+        <button type="button" onClick={onRetry} className="font-semibold underline underline-offset-2">
+          Try again
+        </button>
+      </Notice>
+    </div>
+  );
+}
+
 /** The loan risk line. Always visible wherever someone can borrow. */
 export function RiskNote({ compact = false }: { compact?: boolean }) {
   if (compact)

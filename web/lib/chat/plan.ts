@@ -13,7 +13,13 @@ import type { Intent } from "./intent.ts";
 export type PortfolioForCard = Pick<BuildContext, "vault" | "predictedVault" | "positions" | "borrowCapBps" | "walletUsdc" | "routerAllowance"> & {
   /** Idle USDC in the vault. */
   vaultUsdc?: bigint;
+  /** Which portfolio reads arrived (usePortfolio). A card is never built on a number that failed to load. */
+  known?: { wallet: boolean; allowance: boolean; vault: boolean; positions: boolean; plans: boolean };
 };
+
+/** Every card reads balances, loans, plans or the approval: refuse while any of them is missing (issue #108). */
+export const NOT_LOADED_REASON = "Could not load your balances just now, so no card was made. Try again in a moment.";
+const ready = (p: PortfolioForCard) => !p.known || (p.known.wallet && p.known.allowance && p.known.vault && p.known.positions && p.known.plans);
 
 /** What usePlan reads from the chain (and the people lookup) for one intent. */
 export type CardReads = {
@@ -29,6 +35,7 @@ export type CardReads = {
 };
 
 export function makeCard(intent: Intent, p: PortfolioForCard, me: Address, reads: CardReads, nowSec: number): BuildResult {
+  if (!ready(p)) return { ok: false, reason: NOT_LOADED_REASON };
   return buildPlan(intent, {
     me,
     vault: p.vault,
