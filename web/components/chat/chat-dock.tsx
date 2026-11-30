@@ -9,6 +9,7 @@ import { borrowInsteadChip, errorStep, followUpChips, type Chip } from "@/lib/ch
 import type { Draft } from "@/lib/chat/commands";
 import { exampleFor } from "@/lib/chat/examples";
 import { forModel } from "@/lib/chat/history";
+import { orderKey } from "@/lib/chat/hold";
 import { heldSymbols, infoContext } from "@/lib/chat/info";
 import { leadIn } from "@/lib/chat/leadIn";
 import { usePlan } from "@/lib/chat/usePlan";
@@ -58,6 +59,25 @@ function savedInput(): string {
   } catch {
     return "";
   }
+}
+
+const DRAFT_KEY = "stackday-chat-draft";
+/** The open question, kept for this tab so it survives a reload like the question on screen. interpret() checks its age and wallet. */
+function saveDraft(box: DraftBox) {
+  try {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(box));
+  } catch {
+    // storage blocked: the question lasts as long as the page
+  }
+}
+function savedDraft(me: string): DraftBox {
+  try {
+    const box = JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? "null") as DraftBox | null;
+    if (box && box.wallet === me && box.draft && typeof box.draft.command === "string") return { wallet: me, draft: box.draft };
+  } catch {
+    // nothing kept, or not readable
+  }
+  return { wallet: me, draft: null };
 }
 
 export function ChatDock() {
@@ -207,7 +227,7 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
   const live = useRef<{ me?: string; mounted: boolean }>({ mounted: false });
   useEffect(() => {
     live.current = { me, mounted: true };
-    if (me && draftRef.current.wallet !== me) draftRef.current = { wallet: me, draft: null };
+    if (me && draftRef.current.wallet !== me) draftRef.current = savedDraft(me);
     turn.current += 1;
     asking.current = false;
     return () => {
@@ -339,7 +359,7 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
       setChips([]);
 
       // Every message is read in code first: no network call, no model.
-      const box = draftRef.current.wallet === me ? draftRef.current : { wallet: me, draft: null };
+      const box = draftRef.current.wallet === me ? draftRef.current : savedDraft(me);
       const turnNow = readTurn(userText, box.draft, {
         held: heldSymbols(p.positions),
         info: !p.loading && !p.failed ? infoContext(p, me) : undefined,
@@ -356,6 +376,7 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
       }
       // Stored as it is, null included: a dropped order is gone.
       draftRef.current = { wallet: me, draft: turnNow.draft };
+      saveDraft(draftRef.current);
       if (turnNow.do === "card") {
         // One card at a time: a new one folds the old one into one line.
         const { intent, own, text: forEngine } = turnNow;
@@ -365,7 +386,12 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
         setPending({ intent, id: nextId.current++, msgId: said.id, userText: forEngine });
         return;
       }
-      if (turnNow.do === "say") return setMsgs((m) => [...m, ...turnNow.msgs]);
+      if (turnNow.do === "say") {
+        const { msgs: [own, answer], closeCard } = turnNow;
+        setMsgs((m) => [...(closeCard ? settled(m, "Card closed") : m), own, answer]);
+        if (closeCard) setPending(null);
+        return;
+      }
 
       // An order the app could not read: whatever the assistant says, there is a line to type.
       const example = exampleFor(userText);
@@ -490,6 +516,7 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
     setChips([]);
     setInput("");
     draftRef.current = { wallet: me, draft: null };
+    saveDraft(draftRef.current);
     failures.current = 0;
     // An answer still on its way belongs to the conversation that was cleared.
     turn.current += 1;
@@ -538,6 +565,7 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
               result={plan}
               check={check}
               me={me}
+              order={orderKey(pending.intent, pending.userText)}
               onRefresh={refreshCard}
               onBusyChange={onBusyChange}
               onReceipt={(r) => {

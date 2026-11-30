@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decodeFunctionData, type Abi } from "viem";
+import { decodeFunctionData, formatUnits, type Abi } from "viem";
 import { vaultAbi } from "../abis.ts";
 import { ADDR, ASSETS, GIFT_BOX, MAX_UINT, SIP_FEE_BPS } from "../contracts.ts";
 import { assetValue, WAD } from "../format.ts";
 import type { Call } from "../useTx.ts";
-import { buildPlan, capFor, checkCalls, CARD_TTL_SEC, earnFeeNow, minHealthFor, type Plan } from "./buildCalls.ts";
+import { buildPlan, capFor, checkCalls, CARD_TTL_SEC, earnFeeNow, exactUsdc, minHealthFor, type Plan } from "./buildCalls.ts";
 import type { Intent } from "./intent.ts";
 import { addressArgs, ATTACKER, ctx, ME, positions, tokens, usd, VAULT } from "./test-fixtures.ts";
 
@@ -63,7 +63,7 @@ test("buy: no approval step when the allowance already covers it; refused withou
 
 test("recurring buy: approval for exactly the planned buys, setPlan with 1% slippage, fee shown", () => {
   const plan = ok(buildPlan({ action: "recurring_buy", params: { asset: "mNVDA", usdc: "10", every: "weekly", weeks: 12 } }, ctx({ routerAllowance: usd(3) })));
-  assert.deepEqual(plan.calls[0].args, [ADDR.router, usd(3) + usd(120)]);
+  assert.deepEqual(plan.calls[0].args, [ADDR.router, usd(120)]);
   const [token, perBuy, interval, slippage, first] = plan.calls[1].args as [string, bigint, number, number, number];
   assert.equal(token, asset("mNVDA").token);
   assert.equal(perBuy, usd(10));
@@ -100,7 +100,7 @@ test("sell half: withdraw to my wallet, approve the desk, swap with the USDC to 
   assert.deepEqual(plan.calls[2].args, [gold.token, half, (value * (10_000n - 150n)) / 10_000n, ME]);
   assert.ok(plan.notes.some((n) => n.startsWith("You could borrow against it instead")));
   assert.match(plan.rows.find((r) => r.label === "You sell")!.value, /^0\.05 mPAXG \(Gold\) at \$4,060\.00 each$/);
-  assert.match(plan.rows.find((r) => r.label === "You get about")!.value, /^\$[\d,]+\.\d\d \(.+ USDC to your wallet\)$/);
+  assert.match(plan.rows.find((r) => r.label === "You get about")!.value, /^\$[\d,]+\.\d{2,6} \(.+ USDC to your wallet\)$/);
   assertOnlyMine(plan.calls);
 });
 
@@ -333,7 +333,7 @@ test("buy with a recurring plan running: approve the current allowance plus the 
   const p = ok(buildPlan({ action: "buy", params: { asset: "mAAPL", usdc: "20" } }, c));
   assert.deepEqual(p.calls.map((x) => x.functionName), ["approve", "invest"]);
   assert.deepEqual(p.calls[0].args, [ADDR.router, usd(140)]);
-  assert.ok(p.notes.some((n) => /plans keep running/.test(n)));
+  assert.ok(p.notes.some((n) => /your recurring buys may still take, plus this buy/.test(n)));
   // Unlimited approval: nothing to add.
   const unlimited = ok(buildPlan({ action: "buy", params: { asset: "mAAPL", usdc: "20" } }, { ...c, routerAllowance: MAX_UINT }));
   assert.deepEqual(unlimited.calls.map((x) => x.functionName), ["invest"]);
@@ -355,7 +355,6 @@ test("gift: real GiftBox calls to the one resolved recipient; one_stock needs an
   assert.equal(kind, 0);
   assert.deepEqual(assets, [asset("mNVDA").token]);
   assert.deepEqual(weights, [10_000]);
-  assert.equal(plan.handoff, undefined);
   assert.equal(plan.destination.kind, "recipient");
   assert.match(plan.headline, /to @maria \(SD-7KQ2M9XA\)$/);
   refused(buildPlan({ action: "gift", params: { recipient_id: "maria", usdc: "5", box: "one_stock" } }, c), /Which stock/);
@@ -452,4 +451,160 @@ test("refusals say what is in the wallet and the vault", () => {
   refused(buildPlan(sell("100", "percent"), ctx({ quotes: q, positions: positions({ mNVDA: { wallet: tokens(2, 8) } }) })), /no NVIDIA in your vault\. Your wallet has 2 mNVDA/);
   refused(buildPlan(sell("3", "tokens"), ctx({ quotes: q, positions: positions({ mNVDA: { idle: tokens(1, 8), wallet: tokens(2, 8) } }) })), /You have 1 mNVDA in your vault, less than 3 mNVDA\. Your wallet has 2 mNVDA/);
   refused(buildPlan({ action: "buy", params: { asset: "mNVDA", usdc: "10" } }, ctx({ quotes: q, walletUsdc: usd(5), vaultUsdc: usd(7) })), /wallet has 5\.00 USDC.*vault has 7\.00 USDC idle/);
+});
+
+// ---- reads that failed ----------------------------------------------------------------------------------
+
+test("a read that failed refuses the cards that stand on it, with a true sentence, and no others", () => {
+  const recurring = { usdcPerBuy: usd(5), interval: 604800, nextBuyAt: 0, slippageBps: 100 };
+  const base = {
+    positions: positions({ mAAPL: { idle: tokens(1, 8), collateral: tokens(1, 8), debt: usd(20), recurring }, mPAXG: { idle: tokens(1, 18), collateral: tokens(1, 18), debt: usd(20) } }),
+    quotes: { oracleOut: 1000n, deskSpreadBps: 50n, deskReserve: usd(10_000) },
+    yieldAdapter: ADDR.router,
+    earning: { balance: usd(10), principal: usd(10), feeOwed: 0n },
+    vaultUsdc: usd(50),
+    routerAllowance: usd(10),
+    recipient: { ok: true as const, typed: false, wallet: "0x7777777777777777777777777777777777777777" as const, uid: "SD-ABCDEFGH", username: "maria", vault: "0x8888888888888888888888888888888888888888" as const },
+    gift: { allowance: 0n, researchReady: true },
+  };
+  const all: Record<string, Intent> = {
+    buy: { action: "buy", params: { asset: "mNVDA", usdc: "5" } },
+    weekly: { action: "recurring_buy", params: { asset: "mNVDA", usdc: "5", every: "weekly", weeks: 12 } },
+    cancel: { action: "cancel_plan", params: { asset: "mAAPL" } },
+    sell: { action: "sell", params: { asset: "mAAPL", amount: "5", unit: "usdc" } },
+    withdraw: { action: "withdraw", params: { asset: "mAAPL", amount: "5", unit: "usdc" } },
+    cash: { action: "withdraw", params: { asset: "USDC", amount: "5", unit: "usdc" } },
+    borrow: { action: "borrow", params: { asset: "mAAPL", usdc: "1", risk: "mid" } },
+    repay: { action: "repay", params: { asset: "mAAPL", usdc: "1", all: false } },
+    repayAll: { action: "repay", params: { asset: "every_loan", usdc: "0", all: true } },
+    split: { action: "repay", params: { asset: "every_loan", usdc: "1", all: false } },
+    lock: { action: "lock", params: { asset: "mAAPL", amount: "5", unit: "usdc" } },
+    unlock: { action: "unlock", params: { asset: "mAAPL", amount: "5", unit: "usdc" } },
+    gift: { action: "gift", params: { recipient_id: "maria", usdc: "5", box: "one_stock", asset: "mNVDA" } },
+    research: { action: "gift", params: { recipient_id: "maria", usdc: "5", box: "research_pick" } },
+    mix: { action: "gift", params: { recipient_id: "maria", usdc: "5", box: "my_mix" } },
+    earn: { action: "earn", params: { usdc: "5" } },
+    stop: { action: "stop_earning", params: { usdc: "all" } },
+    send: { action: "send", params: { to: { kind: "id", id: "maria" }, asset: "mAAPL", amount: "5", unit: "usdc", from: "auto" } },
+    sendUsdc: { action: "send", params: { to: { kind: "id", id: "maria" }, asset: "USDC", amount: "5", unit: "usdc", from: "auto" } },
+  };
+  for (const [name, i] of Object.entries(all)) assert.ok(buildPlan(i, ctx(base)).ok, name);
+  const hit: Record<string, string[]> = {
+    routerAllowance: ["buy", "weekly"],
+    "plan:mAAPL": ["buy", "weekly", "cancel"],
+    "plan:mTSLA": ["buy", "weekly"],
+    quote: ["buy"],
+    desk: ["sell"],
+    allowance: ["sell", "borrow", "repay", "repayAll", "split", "gift", "research", "mix", "earn"],
+    "price:mAAPL": ["sell", "withdraw", "borrow", "split", "lock", "unlock", "mix", "send"],
+    "price:mTSLA": [],
+    borrowCap: ["borrow", "split", "unlock"],
+    "liquidity:mAAPL": ["borrow"],
+    "fee:mAAPL": ["repay", "repayAll", "split", "unlock"],
+    "fee:mPAXG": ["repayAll", "split"],
+    earning: ["earn", "stop"],
+    recipientVault: ["send"],
+    research: ["research"],
+  };
+  for (const [read, cards] of Object.entries(hit))
+    for (const [name, i] of Object.entries(all)) {
+      const r = buildPlan(i, ctx({ ...base, unread: new Set([read]) }));
+      assert.equal(r.ok, !cards.includes(name), `${read} ${name}`);
+      if (!r.ok) assert.match(r.reason, /could not be read right now, so nothing was prepared\. Try again in a moment\.$/);
+    }
+  // Before the vault exists, its predicted address is what is bought into.
+  for (const name of ["buy", "weekly", "earn"]) refused(buildPlan(all[name], ctx({ ...base, vault: undefined, unread: new Set(["vault"]) })), /vault's address could not be read/);
+  // A sell does not suggest a borrow limit it does not know.
+  const sale = ok(buildPlan(all.sell, ctx({ ...base, unread: new Set(["borrowCap"]) })));
+  assert.equal(sale.borrowInstead, undefined);
+  // A repay without a price never says that there is no loan.
+  const unpriced = positions({ mAAPL: { price: undefined, collateral: tokens(1, 8), debt: usd(20) } });
+  assert.equal(ok(buildPlan(all.repay, ctx({ ...base, positions: unpriced }))).health, undefined);
+});
+
+// ---- recurring buys and their one approval --------------------------------------------------------------
+
+const weekly = (asset: string, usdc: string, weeks: 4 | 12 | 26 | 52): Intent => ({ action: "recurring_buy", params: { asset, usdc, every: "weekly", weeks } });
+const planOf = (n: number) => ({ usdcPerBuy: usd(n), interval: 604800, nextBuyAt: 0, slippageBps: 100 });
+const approved = (p: Plan) => (p.calls.find((x) => x.functionName === "approve")?.args?.[1] as bigint | undefined);
+
+test("recurring buy: with no other plan the approval is exactly these buys, retried, replaced or left over", () => {
+  for (const [allowance, pos] of [
+    [0n, {}],
+    [usd(60), {}], // step 1 was mined, step 2 was not
+    [usd(3), {}],
+    [usd(480), { mNVDA: { recurring: planOf(40) } }], // replaces 12 x 40
+    [MAX_UINT, { mNVDA: { recurring: planOf(40) } }],
+    [MAX_UINT, {}],
+  ] as const) {
+    const p = ok(buildPlan(weekly("mNVDA", "5", 12), ctx({ routerAllowance: allowance, positions: positions(pos) })));
+    assert.equal(approved(p) ?? allowance, usd(60), String(allowance));
+    assert.equal(p.rows.find((r) => r.label === "Buys")!.value, "12, 60.00 USDC in total, then it stops");
+    assert.ok(p.notes.includes("The approval covers exactly these buys. You can cancel any time."));
+    assert.equal(p.calls.at(-1)!.functionName, "setPlan");
+  }
+  assert.equal(ok(buildPlan(weekly("mNVDA", "5", 12), ctx({ routerAllowance: usd(60) }))).calls.length, 1, "nothing to approve again");
+});
+
+test("recurring buy: another plan's share is never lowered, and the card says what all of them may take", () => {
+  const pos = positions({ mAAPL: { recurring: planOf(10) }, mNVDA: { recurring: planOf(40) } });
+  for (const left of [0n, usd(30), usd(120), usd(440)]) {
+    const p = ok(buildPlan(weekly("mNVDA", "5", 12), ctx({ routerAllowance: left, positions: pos })));
+    assert.equal(approved(p), left + usd(60));
+    assert.ok(approved(p)! <= usd(500));
+    const text = JSON.stringify([p.rows, p.notes]);
+    assert.ok(text.includes(`${Number(left) / 1e6 + 60}.00 USDC, for all your recurring buys together`), text);
+    assert.doesNotMatch(text, /then it stops|exactly these buys/);
+    assert.match(text, /share this approval/);
+  }
+  refused(buildPlan(weekly("mNVDA", "5", 12), ctx({ routerAllowance: usd(441), positions: pos })), /share one approval, now 441\.00 USDC.*Invest page/);
+  refused(buildPlan(weekly("mNVDA", "5", 12), ctx({ routerAllowance: MAX_UINT, positions: pos })), /without a limit/);
+});
+
+test("buy with plans running: the card states the approval it sets", () => {
+  const p = ok(buildPlan({ action: "buy", params: { asset: "mNVDA", usdc: "5" } }, ctx({ routerAllowance: usd(120), positions: positions({ mAAPL: { recurring: planOf(10) } }), quotes: { oracleOut: 1000n } })));
+  assert.equal(approved(p), usd(125));
+  assert.ok(p.notes.some((n) => n.includes("becomes 125.00 USDC: the 120.00 USDC your recurring buys may still take, plus this buy")));
+});
+
+// ---- exact amounts --------------------------------------------------------------------------------------
+
+test("what is shown is what is sent, to the last of USDC's 6 decimals", () => {
+  for (const [units, want] of [[0n, "0.00"], [1n, "0.000001"], [1000n, "0.001"], [1_000_000n, "1.00"], [1_500_000n, "1.50"], [1_999_999n, "1.999999"], [1_234_500n, "1.2345"], [1_234_567_890n, "1,234.56789"], [100_000_000n, "100.00"], [10_000_000_000n, "10,000.00"]] as const) assert.equal(exactUsdc(units), want);
+  const to = { ok: true as const, typed: true, wallet: "0x7777777777777777777777777777777777777777" as const };
+  for (const amount of ["1.999999", "0.001", "0.000001", "12.345"]) {
+    const p = ok(buildPlan({ action: "send", params: { to: { kind: "typed_address" }, asset: "USDC", amount, unit: "usdc", from: "auto" } }, ctx({ recipient: to })));
+    assert.equal(p.calls[0].args![1], BigInt(Math.round(Number(amount) * 1e6)));
+    assert.ok(p.headline.includes(amount), p.headline);
+    assert.ok(p.rows.some((r) => r.value.includes(amount)));
+  }
+});
+
+test("a send of 100 dollars works for every asset at any price, and never passes the cap", () => {
+  const to = { ok: true as const, typed: true, wallet: "0x7777777777777777777777777777777777777777" as const };
+  const CAP = 100_000_000n;
+  let n = 0;
+  for (const a of ASSETS)
+    for (const price of [a.startPrice, 1n, 99n, 12_345_678n, 33_333_333n, 100_000_000n, 18_999_999_999n, 35_712_345_678n, 9_999_999_999_999n]) {
+      for (const dollars of ["100", "99.999999", "33.333333"]) {
+        const p = positions({ [a.symbol]: { price, wallet: 10n ** 40n } });
+        const r = buildPlan({ action: "send", params: { to: { kind: "typed_address" }, asset: a.symbol, amount: dollars, unit: "usdc", from: "auto" } }, ctx({ positions: p, recipient: to }));
+        assert.ok(r.ok, `${a.symbol} ${price} ${dollars} ${r.ok ? "" : r.reason}`);
+        const units = r.calls[0].args![1] as bigint;
+        const scale = 10n ** BigInt(a.decimals + 2);
+        assert.ok(units * price <= CAP * scale, `${a.symbol} ${price}: over the cap`);
+        // Never more than one smallest unit away from what was asked.
+        const want = BigInt(Math.round(Number(dollars) * 1e6)) * scale;
+        assert.ok(units * price - want <= price && want - units * price <= price + scale, `${a.symbol} ${price} ${dollars}`);
+        n++;
+      }
+      const one = (CAP * 10n ** BigInt(a.decimals + 2)) / price;
+      for (const [units, good] of [[one, true], [one + 1n, false]] as const) {
+        if (one === 0n) continue;
+        const text = formatUnits(units, a.decimals);
+        const r = buildPlan({ action: "send", params: { to: { kind: "typed_address" }, asset: a.symbol, amount: text, unit: "tokens", from: "auto" } }, ctx({ positions: positions({ [a.symbol]: { price, wallet: 10n ** 40n } }), recipient: to }));
+        assert.equal(r.ok, good, `${a.symbol} ${price} ${text} tokens`);
+      }
+    }
+  assert.ok(n > 300);
 });

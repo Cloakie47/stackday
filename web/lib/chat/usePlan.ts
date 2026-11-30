@@ -16,7 +16,7 @@ import { decidePrecheck, needsPrecheck, PRECHECK_TIMEOUT_MS, type PrecheckState,
 import { pickRecipient, typedAddress } from "./recipient";
 
 type Client = NonNullable<ReturnType<typeof usePublicClient>>;
-type Read = <T>(c: ReadContractParameters) => Promise<T | undefined>;
+type Read = <T>(c: ReadContractParameters, name?: string) => Promise<T | undefined>;
 
 /** One shared object, so the state stays the same between renders while a check runs. */
 const CHECKING: PrecheckState = { status: "checking" };
@@ -54,7 +54,7 @@ async function byId(asked: string, me: Address, read: Read): Promise<RecipientIn
   }
   const picked = pickRecipient(asked, people, me);
   if (!picked.ok) return picked;
-  const vault = await read<Address>({ address: ADDR.factory, abi: factoryAbi, functionName: "vaultOf", args: [picked.person.wallet] });
+  const vault = await read<Address>({ address: ADDR.factory, abi: factoryAbi, functionName: "vaultOf", args: [picked.person.wallet] }, "recipientVault");
   return { ok: true, typed: false, wallet: picked.person.wallet, uid: picked.person.uid, username: picked.person.username, vault: vault && vault !== ZERO ? vault : undefined };
 }
 
@@ -90,7 +90,7 @@ async function byTypedAddress(userText: string | undefined, own: (string | undef
  */
 export function usePlan(intent: Intent | null, nonce: number, p: Portfolio, me: Address | undefined, userText?: string): { result: BuildResult | null; check?: PrecheckState } {
   const client = usePublicClient();
-  const [built, setBuilt] = useState<{ intent: Intent; nonce: number; result: BuildResult } | null>(null);
+  const [built, setBuilt] = useState<{ intent: Intent; nonce: number; me: Address; result: BuildResult } | null>(null);
   const [checked, setChecked] = useState<{ plan: Plan; state: PrecheckState } | null>(null);
   const latest = useRef({ p, userText });
   useEffect(() => {
@@ -105,44 +105,49 @@ export function usePlan(intent: Intent | null, nonce: number, p: Portfolio, me: 
     const { p, userText } = latest.current;
     (async () => {
       // Never build a card from balances that could not be read: they would look like zeros.
-      if (failed) return setBuilt({ intent, nonce, result: { ok: false, reason: "Your balances could not be read right now. Nothing was prepared. Try again in a moment." } });
+      if (failed) return setBuilt({ intent, nonce, me, result: { ok: false, reason: "Your balances could not be read right now. Nothing was prepared. Try again in a moment." } });
       const vault = p.vault ?? p.predictedVault;
       const assetSym = "asset" in intent.params ? (intent.params.asset as string | undefined) : undefined;
       const asset = assetSym ? assetBySymbol(assetSym) : undefined;
-      const read: Read = <T,>(c: ReadContractParameters) =>
+      /** A read of `name`, which the card needs: when it fails, a card that depends on it says so. */
+      const unread: string[] = [];
+      const read: Read = <T,>(c: ReadContractParameters, name?: string) =>
         client
           .readContract(c)
           .then((x) => x as T)
-          .catch(() => undefined);
+          .catch(() => {
+            if (name) unread.push(name);
+            return undefined;
+          });
       const quotes: BuildContext["quotes"] = {};
-      const reads: CardReads = { quotes, toVault: 0n, toDesk: 0n, vaultUsdcAllowance: 0n };
+      const reads: CardReads = { quotes, toVault: 0n, toDesk: 0n, vaultUsdcAllowance: 0n, unread };
       if (intent.action === "buy" && asset) {
-        quotes.oracleOut = await read<bigint>({ address: ADDR.router, abi: routerAbi, functionName: "quoteAtOracle", args: [asset.token, parseUsdc(intent.params.usdc)] });
+        quotes.oracleOut = await read<bigint>({ address: ADDR.router, abi: routerAbi, functionName: "quoteAtOracle", args: [asset.token, parseUsdc(intent.params.usdc)] }, "quote");
       }
       if (intent.action === "sell" && asset) {
         const [spread, reserve, allowance] = await Promise.all([
-          read<number>({ address: ADDR.sellDesk, abi: mockSellDeskAbi, functionName: "spreadBps" }),
-          read<bigint>({ address: ADDR.usdc, abi: erc20Abi, functionName: "balanceOf", args: [ADDR.sellDesk] }),
-          read<bigint>({ address: asset.token, abi: erc20Abi, functionName: "allowance", args: [me, ADDR.sellDesk] }),
+          read<number>({ address: ADDR.sellDesk, abi: mockSellDeskAbi, functionName: "spreadBps" }, "desk"),
+          read<bigint>({ address: ADDR.usdc, abi: erc20Abi, functionName: "balanceOf", args: [ADDR.sellDesk] }, "desk"),
+          read<bigint>({ address: asset.token, abi: erc20Abi, functionName: "allowance", args: [me, ADDR.sellDesk] }, "allowance"),
         ]);
         quotes.deskSpreadBps = spread === undefined ? undefined : BigInt(spread);
         quotes.deskReserve = reserve;
         reads.toDesk = allowance ?? 0n;
       }
       if (intent.action === "borrow" && asset && vault && vault !== ZERO) {
-        reads.toVault = (await read<bigint>({ address: asset.token, abi: erc20Abi, functionName: "allowance", args: [me, vault] })) ?? 0n;
+        reads.toVault = (await read<bigint>({ address: asset.token, abi: erc20Abi, functionName: "allowance", args: [me, vault] }, "allowance")) ?? 0n;
       }
       if ((intent.action === "repay" || intent.action === "earn") && vault && vault !== ZERO) {
-        reads.vaultUsdcAllowance = (await read<bigint>({ address: ADDR.usdc, abi: erc20Abi, functionName: "allowance", args: [me, vault] })) ?? 0n;
+        reads.vaultUsdcAllowance = (await read<bigint>({ address: ADDR.usdc, abi: erc20Abi, functionName: "allowance", args: [me, vault] }, "allowance")) ?? 0n;
       }
       if (intent.action === "earn" || intent.action === "stop_earning") {
-        reads.yieldAdapter = await read<Address>({ address: ADDR.factory, abi: factoryAbi, functionName: "yieldAdapter" });
+        reads.yieldAdapter = await read<Address>({ address: ADDR.factory, abi: factoryAbi, functionName: "yieldAdapter" }, "earning");
         if (p.vault) {
           const [balance, principal, owed, at] = await Promise.all([
-            read<bigint>({ address: p.vault, abi: vaultAbi, functionName: "earningBalance" }),
-            read<bigint>({ address: p.vault, abi: vaultAbi, functionName: "earnPrincipal" }),
-            read<bigint>({ address: p.vault, abi: vaultAbi, functionName: "earnFeeOwed" }),
-            read<number>({ address: p.vault, abi: vaultAbi, functionName: "earnFeeUpdatedAt" }),
+            read<bigint>({ address: p.vault, abi: vaultAbi, functionName: "earningBalance" }, "earning"),
+            read<bigint>({ address: p.vault, abi: vaultAbi, functionName: "earnPrincipal" }, "earning"),
+            read<bigint>({ address: p.vault, abi: vaultAbi, functionName: "earnFeeOwed" }, "earning"),
+            read<number>({ address: p.vault, abi: vaultAbi, functionName: "earnFeeUpdatedAt" }, "earning"),
           ]);
           if (balance !== undefined && principal !== undefined) {
             reads.earning = { balance, principal, feeOwed: earnFeeNow(owed ?? 0n, principal, BigInt(at ?? 0), EARN_FEE_BPS, Math.floor(Date.now() / 1000)) };
@@ -151,13 +156,16 @@ export function usePlan(intent: Intent | null, nonce: number, p: Portfolio, me: 
       }
       if (intent.action === "gift") {
         reads.recipient = await byId(intent.params.recipient_id, me, read);
-        const allowance = GIFT_BOX ? await read<bigint>({ address: ADDR.usdc, abi: erc20Abi, functionName: "allowance", args: [me, GIFT_BOX] }) : 0n;
+        const allowance = GIFT_BOX ? await read<bigint>({ address: ADDR.usdc, abi: erc20Abi, functionName: "allowance", args: [me, GIFT_BOX] }, "allowance") : 0n;
         let researchReady = false;
         if (intent.params.box === "research_pick") {
           researchReady = await fetch("/api/gifts/research")
             .then((r) => r.json())
             .then((b: { pick?: unknown }) => !!b.pick)
-            .catch(() => false);
+            .catch(() => {
+              unread.push("research");
+              return false;
+            });
         }
         reads.gift = { allowance: allowance ?? 0n, researchReady, ...(intent.params.box === "surprise" ? { surprise: surpriseMix(ASSETS.map((a) => a.token)) } : {}) };
       }
@@ -167,7 +175,7 @@ export function usePlan(intent: Intent | null, nonce: number, p: Portfolio, me: 
       const result = makeCard(intent, p, me, reads, Math.floor(Date.now() / 1000));
       if (cancelled) return;
       // Show the card at once; the pre-check result arrives a moment later.
-      setBuilt({ intent, nonce, result });
+      setBuilt({ intent, nonce, me, result });
       if (!needsPrecheck(result)) return;
       const outcome = await simulate(client, me, result);
       if (!cancelled) setChecked({ plan: result, state: decidePrecheck(outcome, result) });
@@ -177,7 +185,8 @@ export function usePlan(intent: Intent | null, nonce: number, p: Portfolio, me: 
     };
   }, [intent, nonce, me, client, ready, failed]);
 
-  const result = intent && built && built.intent === intent && built.nonce === nonce ? built.result : null;
+  // Only ever the card of this intent, this refresh and this wallet.
+  const result = intent && built && built.intent === intent && built.nonce === nonce && built.me === me ? built.result : null;
   // "checking" is derived: the card exists and its own check has not come back yet.
   const check: PrecheckState | undefined = !needsPrecheck(result) ? undefined : checked?.plan === result ? checked.state : CHECKING;
   return { result, check };

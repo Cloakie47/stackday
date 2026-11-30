@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { askServer } from "../../components/chat/ask.ts";
-import { cardNote, clearChat, formatHistory, leftAs, msg, parseHistory, receiptsOf, refuseCard, settleCard, visible, withReceipt, type Msg } from "../../components/chat/dock-state.ts";
+import { cardNote, clearChat, formatHistory, leftAs, loadHistory, msg, oldKey, parseHistory, receiptsOf, refuseCard, saveHistory, settleCard, storeKey, visible, withReceipt, type Msg } from "../../components/chat/dock-state.ts";
 import { enterDoes, inserted, pickDoes, popupAt, realMove, runsAlone, type Popup } from "../../components/chat/menu.ts";
 
 import { readTurn, type Turn } from "../../components/chat/turn.ts";
@@ -316,4 +316,65 @@ test("sends and gifts: Confirm needs the end of the address, or of the Stackday 
   for (const confirmSuffix of [undefined, "", " ", "9999"])
     for (const v of ["", "9999"]) assert.equal(confirmEnd({ kind: "recipient", address, id: "SD-MARA2345", confirmSuffix })!.matches(v), false);
   for (const kind of ["own_vault", "own_wallet", "none"] as const) assert.equal(confirmEnd({ kind }), null);
+});
+
+// ---- where the conversation is kept --------------------------------------------------------------------
+
+/** A browser's storage, and what c8dc520 does with it: anything that is not an array becomes []. */
+const storage = new Map<string, string>();
+Object.assign(globalThis, { localStorage: { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k) } });
+const oldTab = () => {
+  const k = oldKey(ME);
+  const data = JSON.parse(storage.get(k) ?? "[]");
+  storage.set(k, JSON.stringify(Array.isArray(data) ? data : []));
+};
+
+test("receipts move to their own place once, and an old tab or a rollback cannot destroy them", () => {
+  storage.clear();
+  storage.set(oldKey(ME), JSON.stringify([{ role: "user", text: "hi" }, { role: "assistant", text: "Bought.", receipt }]));
+  assert.deepEqual(receiptsOf(loadHistory(ME)), [receipt]);
+  const before = storage.get(oldKey(ME));
+  saveHistory(ME, loadHistory(ME));
+  assert.equal(storage.get(oldKey(ME)), before, "the old copy is never written");
+  oldTab();
+  storage.set(oldKey(ME), "[]");
+  assert.deepEqual(receiptsOf(loadHistory(ME)), [receipt]);
+  assert.notEqual(storeKey(ME), oldKey(ME));
+});
+
+test("two tabs do not wipe each other's receipts", () => {
+  storage.clear();
+  const other = { ...receipt, hashes: [`0x${"cd".repeat(32)}` as const], at: receipt.at + 1 };
+  saveHistory(ME, withReceipt([], receipt));
+  saveHistory(ME, withReceipt([msg({ role: "user", text: "hi" })], other));
+  assert.deepEqual(new Set(receiptsOf(loadHistory(ME)).map((r) => r.at)), new Set([receipt.at, other.at]));
+  saveHistory(ME, loadHistory(ME));
+  assert.equal(receiptsOf(loadHistory(ME)).length, 2, "never doubled");
+});
+
+test("storage that throws is an empty conversation", () => {
+  const ls = (globalThis as unknown as { localStorage: { getItem: unknown } }).localStorage;
+  const get = ls.getItem;
+  ls.getItem = () => {
+    throw new Error("blocked");
+  };
+  assert.deepEqual(loadHistory(ME), []);
+  saveHistory(ME, []);
+  ls.getItem = get;
+});
+
+// ---- a server that is older than the page ---------------------------------------------------------------
+
+test("an older server that does not know cards in the history gets the question alone", async () => {
+  const bodies: { messages: object[] }[] = [];
+  const send = (async (_: string, init: RequestInit) => {
+    const body = JSON.parse(init.body as string);
+    bodies.push(body);
+    return body.messages.some((m: { card?: unknown }) => m.card) ? new Response('{"error":"bad"}', { status: 400 }) : new Response('{"text":"a"}');
+  }) as unknown as typeof fetch;
+  const r = await askServer([{ role: "assistant", text: "", card: { action: "send", outcome: "signed" } }, { role: "user", text: "hi" }], ME, send);
+  assert.equal(r.outcome, "reply");
+  assert.deepEqual(bodies[1], { messages: [{ role: "user", text: "hi" }] });
+  // Without a card there is nothing to leave out: the 400 is the answer.
+  assert.equal((await ask(400, { error: "bad" })).outcome, "failed");
 });

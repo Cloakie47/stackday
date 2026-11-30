@@ -11,13 +11,18 @@ export type Turn =
   | { do: "unread"; message: string }
   /** A card. `text` goes to usePlan: it holds the typed address and nothing else of the kind. */
   | { do: "card"; intent: Intent; text: string; own: Msg; draft: Draft | null }
-  | { do: "say"; msgs: [own: Msg, answer: Msg]; draft: Draft | null }
+  /** `closeCard`: the message was "cancel", so the card on screen is closed too. */
+  | { do: "say"; msgs: [own: Msg, answer: Msg]; draft: Draft | null; closeCard?: boolean }
   /** Not an order, an answer or a look-up: the only messages that may be sent to the assistant. */
   | { do: "ask_ai"; draft: Draft | null };
 
 export const UNREAD = "Could not read your balances.";
 /** The /help chip under an error. */
 const HELP_CHIP: StarterChip = { label: "/help", text: "/help", kind: "question" };
+
+/** "cancel" in the ways people type it. With a card open it closes the card. */
+const CANCEL = /^\s*[/]?\s*(?:cancel|stop|no|nope|abort|never ?mind|nvm|forget it|cancel (?:it|that|this)|stop it|quit|no thanks|no thank you)[\s.!]*$/i;
+export const CARD_CLOSED = "I closed the card. Nothing new was sent.";
 
 export function readTurn(text: string, kept: Draft | null, ctx: CommandContext): Turn {
   const { result: r, draft } = interpret(text, kept, ctx);
@@ -29,6 +34,7 @@ export function readTurn(text: string, kept: Draft | null, ctx: CommandContext):
   const say = (m: Pick<Msg, "text"> & Partial<Msg>): Turn => ({ do: "say", msgs: [own, msg({ ...m, role: "assistant", local: true })], draft });
   if (r.kind === "info") return say({ text: "", info: r.view });
   if (r.kind === "ask") return say({ text: r.question, chips: r.chips });
+  if (r.kind === "note" && ctx.cardOpen && CANCEL.test(text)) return { ...say({ text: CARD_CLOSED }), closeCard: true } as Turn;
   if (r.kind === "note") return say({ text: r.message, chips: r.chips });
   return say({ text: r.message, failed: true, problem: true, chips: r.chips?.length ? r.chips : [HELP_CHIP] });
 }

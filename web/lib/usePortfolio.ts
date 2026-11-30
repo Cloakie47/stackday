@@ -190,10 +190,13 @@ export function usePortfolio(user: Address | undefined) {
   // A balance that could not be read arrives as a failed entry and shows as zero above, so say so. Only
   // the reads every balance depends on: a frozen price feed or an invest-only asset is not a failure.
   const bad = (data: readonly { status?: string }[] | undefined, i: number) => data?.[i]?.status === "failure";
+  const loading = base.isLoading || detail.isLoading;
   const failed =
     !!user &&
     (base.isError ||
       detail.isError ||
+      // Offline on the first load: nothing is loading, nothing failed, and there is nothing to show.
+      (!loading && (base.data === undefined || detail.data === undefined)) ||
       bad(base.data, 0) ||
       bad(base.data, 6) ||
       (hasVault && (bad(detail.data, vo + 1) || bad(detail.data, vo + 2))) ||
@@ -202,15 +205,29 @@ export function usePortfolio(user: Address | undefined) {
         if (bad(detail.data, o + 4)) return true;
         return hasVault && (bad(detail.data, o + 3) || (a.borrowable && (bad(detail.data, o + 5) || bad(detail.data, o + 6))));
       }));
+  // Other reads that failed: only the cards that depend on one of them are refused (lib/chat/buildCalls.ts).
+  const unread = new Set<string>();
+  if (bad(base.data, 1)) unread.add("vault");
+  if (bad(base.data, 10)) unread.add("routerAllowance");
+  if (hasVault && bad(detail.data, vo)) unread.add("borrowCap");
+  ASSETS.forEach((a, n) => {
+    const o = n * PER;
+    if (bad(detail.data, o)) unread.add(`price:${a.symbol}`);
+    if (bad(detail.data, o + 11)) unread.add(`plan:${a.symbol}`);
+    if (a.borrowable && bad(detail.data, o + 10)) unread.add(`liquidity:${a.symbol}`);
+    if (hasVault && a.borrowable && bad(detail.data, o + 14)) unread.add(`fee:${a.symbol}`);
+  });
 
   const plan = r<readonly [readonly Address[], readonly number[]]>(base.data, 3);
   const emergencyRule = r<readonly [Address, number, bigint]>(base.data, 4);
 
   return {
     user,
-    loading: base.isLoading || detail.isLoading,
+    loading,
     /** Some balances could not be read from the chain: the zeros in here may not be true. */
     failed,
+    /** Names of other reads that failed, such as "routerAllowance" or "fee:mNVDA". */
+    unread: unread as ReadonlySet<string>,
     vault: hasVault ? vault! : undefined,
     predictedVault,
     positions,

@@ -13,6 +13,8 @@ import type { Intent } from "./intent.ts";
 export type PortfolioForCard = Pick<BuildContext, "vault" | "predictedVault" | "positions" | "borrowCapBps" | "walletUsdc" | "routerAllowance"> & {
   /** Idle USDC in the vault. */
   vaultUsdc?: bigint;
+  /** Reads of the portfolio that failed (usePortfolio). */
+  unread?: ReadonlySet<string>;
 };
 
 /** What usePlan reads from the chain (and the people lookup) for one intent. */
@@ -26,6 +28,8 @@ export type CardReads = {
   yieldAdapter?: Address;
   recipient?: BuildContext["recipient"];
   gift?: BuildContext["gift"];
+  /** Names of these reads that failed. */
+  unread?: readonly string[];
 };
 
 export function makeCard(intent: Intent, p: PortfolioForCard, me: Address, reads: CardReads, nowSec: number): BuildResult {
@@ -46,5 +50,6 @@ export function makeCard(intent: Intent, p: PortfolioForCard, me: Address, reads
     yieldAdapter: reads.yieldAdapter,
     recipient: reads.recipient,
     gift: reads.gift,
+    unread: new Set([...(p.unread ?? []), ...(reads.unread ?? [])]),
   });
 }

@@ -30,7 +30,10 @@ export type Msg = StoredMsg & {
 
 export const MAX_KEPT = 40;
 export const MAX_RECEIPTS = 100;
-export const storeKey = (address: string) => `stackday-chat:${address.toLowerCase()}`;
+/** Where the conversation is kept. A name of its own: a page from before this version only knows OLD_KEY, and empties it. */
+export const storeKey = (address: string) => `stackday-chat-v2:${address.toLowerCase()}`;
+/** The earlier place. Read once, never written: an old tab, or a rollback, still finds its own data there. */
+export const oldKey = (address: string) => `stackday-chat:${address.toLowerCase()}`;
 
 let seq = 0;
 /** A new message. Its id is only for this page load. */
@@ -92,15 +95,28 @@ export function formatHistory(msgs: Msg[]): string {
 
 export function loadHistory(address: string): Msg[] {
   try {
-    return parseHistory(localStorage.getItem(storeKey(address)));
+    const kept = localStorage.getItem(storeKey(address));
+    if (kept !== null) return parseHistory(kept);
+    const moved = parseHistory(localStorage.getItem(oldKey(address)));
+    // Copied at once, so whatever an old tab does to its own copy later, the receipts are here.
+    localStorage.setItem(storeKey(address), formatHistory(moved));
+    return moved;
   } catch {
     return [];
   }
 }
 
+const sameReceipt = (a: ChatReceipt, b: ChatReceipt) => a.at === b.at && a.hashes.join() === b.hashes.join();
+/** Receipts another tab saved meanwhile stay (in Activity): nothing ever removes one. */
+export function withKeptReceipts(msgs: Msg[], kept: Msg[]): Msg[] {
+  const mine = receiptsOf(msgs);
+  const missing = receiptsOf(kept).filter((r) => !mine.some((m) => sameReceipt(m, r)));
+  return [...missing.map((r) => receiptMsg(r, true)), ...msgs];
+}
+
 export function saveHistory(address: string, msgs: Msg[]) {
   try {
-    localStorage.setItem(storeKey(address), formatHistory(msgs));
+    localStorage.setItem(storeKey(address), formatHistory(withKeptReceipts(msgs, parseHistory(localStorage.getItem(storeKey(address))))));
   } catch {
     // private window or storage blocked: the chat still works, it just is not kept
   }

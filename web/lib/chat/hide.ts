@@ -154,9 +154,11 @@ const ADDRESS_RULES: Rule[] = [
 /** Words that follow "user" or "username" without naming anyone. */
 const NOT_NAMES = new Set("interface rule rules name names account accounts guide experience data agreement and for the with can who are was not has have any that this there what which how one only also does please id".split(" "));
 const namedUser: Rule = (s) =>
-  [...s.matchAll(/(?<![a-z])(?:user(?:name)?|handle)(?:\s{1,3}(?:is|called|named)\s{1,3}|\s{0,3}[:=]\s{0,3}|\s{1,3})([a-z0-9_]{3,20})(?![a-z0-9_])/g)].flatMap((m): Hit[] => {
+  [...s.matchAll(/(?<![a-z])(user(?:name)?|handle)(\s{1,3}(?:is|called|named)\s{1,3}|\s{0,3}[:=]\s{0,3}|\s{1,3})([a-z0-9_]{3,20})(?![a-z0-9_])/g)].flatMap((m): Hit[] => {
     const end = m.index + m[0].length;
-    return NOT_NAMES.has(m[1]) ? [] : [[end - m[1].length, end, HIDDEN_PERSON]];
+    // "handle liquidations" and "a user borrow" are plain English: with only a space between, it must look like a name.
+    const plainWords = m[1] !== "username" && /^\s+$/.test(m[2]) && !/[\d_]/.test(m[3]);
+    return NOT_NAMES.has(m[3]) || plainWords ? [] : [[end - m[3].length, end, HIDDEN_PERSON]];
   });
 
 const PERSON_RULES: Rule[] = [
@@ -169,7 +171,7 @@ const PERSON_RULES: Rule[] = [
   rule(/(?<![\p{L}\p{N}])[a-z0-9]{8}(?![\p{L}\p{N}])/gu, (m) => (digitAndLetter(m[0]) && !/^\d+[a-z]+$|^[a-z]+\d+$/.test(m[0]) ? HIDDEN_PERSON : null)),
   // @names (and e-mail addresses): letter by letter, after a space, "(at)". The word "@username" names nobody.
   rule(re(`@${SEP}{0,3}[a-z0-9_](?:${SEP}{1,3}[a-z0-9_]${END}){2,}`), HIDDEN_PERSON),
-  rule(/[\p{L}\p{N}_.+-]{0,64}@(?:[^\s@,;!?()[\]{}"<>|][^\s,;!?()[\]{}"<>|]*|@+[^\s,;!?()[\]{}"<>|]+|\s{1,3}(?=[\p{L}_])[^\s,;!?()[\]{}"<>|]+)/gu, (m) => (/^@username[.:]?$/.test(m[0]) ? null : HIDDEN_PERSON)),
+  rule(/[\p{L}\p{N}_.+-]{0,64}@(?:[^\s@,;!?()[\]{}"<>|][^\s,;!?()[\]{}"<>|]*|@+[^\s,;!?()[\]{}"<>|]+|\s{1,3}(?=[\p{L}_])[^\s,;!?()[\]{}"<>|]+)/gu, (m) => (/^@username[.:]?$|^@\s{1,3}(?:market|price|limit|open|close|the|a|an|this|that|current|any|around|about|what|least|most)$/.test(m[0]) ? null : HIDDEN_PERSON)),
   rule(/[([{]\s{0,2}at\s{0,2}[)\]}]\s{0,2}[^\s,;!?()[\]{}"<>|]+/g, HIDDEN_PERSON),
 ];
 

@@ -18,13 +18,18 @@ export type Asked =
 const NO_ANSWER = "The assistant could not answer.";
 
 export async function askServer(messages: WireMsg[], me: string, send: typeof fetch = fetch): Promise<Asked> {
-  let res: Response;
-  try {
-    res = await send("/api/chat", {
+  const post = (list: WireMsg[]) =>
+    send("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json", [CHAT_HEADER]: String(CHAT_CLIENT) },
-      body: JSON.stringify({ messages: messages.slice(-MAX_WIRE_MSGS).map((m) => ({ ...m, text: m.text.slice(0, MAX_WIRE_CHARS) })) }),
+      body: JSON.stringify({ messages: list.slice(-MAX_WIRE_MSGS).map((m) => ({ ...m, text: m.text.slice(0, MAX_WIRE_CHARS) })) }),
     });
+  let res: Response;
+  try {
+    res = await post(messages);
+    // For a minute after an update the server may be older than this page and not know cards in the
+    // history. The question alone is something every version reads.
+    if (res.status === 400 && messages.some((m) => m.card)) res = await post(messages.slice(-1).map(({ role, text }) => ({ role, text })));
   } catch {
     return { outcome: "failed", message: "The assistant could not be reached. Check your connection." };
   }
