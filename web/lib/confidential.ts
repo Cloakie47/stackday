@@ -16,6 +16,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWalletClient } from "wagmi";
 import type { ConfidentialTransferClient as Client } from "@fairblock/stabletrust";
 import { ADDR, CHAIN_ID } from "./contracts";
+import { signerForWallet } from "./walletChain";
 
 /** Fairblock state lives on the real Base Sepolia chain, so reads always go there. */
 const RPC = "https://sepolia.base.org";
@@ -242,11 +243,12 @@ export function usePrivatePay(address: string | undefined) {
   const { data: balance } = useQuery<PrivateBalance | null>({ queryKey: balanceKey, queryFn: () => null, enabled: false, staleTime: Infinity });
   const setBalance = useCallback((b: PrivateBalance) => queryClient.setQueryData(["private-balance", b.owner], b), [queryClient]);
 
+  // The wagmi client is cached (a switch to an unconfigured network such as Base mainnet does not
+  // replace it), so the network is read from the wallet itself: once here, and again right before
+  // every transaction the signer sends, including each payment of a private payday.
   const signer = useCallback(async () => {
     if (!walletClient) throw new Error("Connect your wallet first.");
-    const { BrowserProvider, JsonRpcSigner } = await import("ethers");
-    const provider = new BrowserProvider(walletClient.transport, { chainId: CHAIN_ID, name: "base-sepolia" });
-    return new JsonRpcSigner(provider, walletClient.account.address);
+    return signerForWallet(await import("ethers"), walletClient);
   }, [walletClient]);
 
   const refresh = useCallback(() => {
