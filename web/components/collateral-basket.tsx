@@ -31,7 +31,8 @@ import {
 import { BRAND } from "@/lib/brand";
 import { HIGH_CAP_BPS, LEVELS, borrowCalls, createVaultCall, legOf, lockCalls, repayApprovalAmount, repayCalls, type Level } from "@/lib/actions";
 import { apyPpm, splitBorrow, splitRepay, summarize, yearly } from "@/lib/basket";
-import { MAX_UINT, ADDR, BORROW_FEE_BPS, feeLabel } from "@/lib/contracts";
+import { MAX_UINT, ADDR, feeLabel } from "@/lib/contracts";
+import { useFees } from "@/lib/useFees";
 import { assetForUsdc, assetValue, fmtAsset, fmtHealth, fmtUsdc, parseUsdc, usdcInput } from "@/lib/format";
 import type { Portfolio, Position } from "@/lib/usePortfolio";
 import { vaultBatch } from "@/lib/batch";
@@ -126,6 +127,7 @@ export function CollateralBasket({
   /** Which action the panel opens on, for links such as /borrow?tab=repay. */
   initialTab?: Tab;
 }) {
+  const { borrow: BORROW_FEE_BPS } = useFees();
   const viewer = useViewer();
   const tx = useTx();
   const me = viewer.address;

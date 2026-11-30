@@ -79,16 +79,18 @@ export function usePortfolio(user: Address | undefined) {
   });
 
   const data = toPortfolio(user, base.data as Reads, detail.data as Reads);
-  const loading = base.isLoading || detail.isLoading || (base.isSuccess && detail.isPending);
+  const loading = !!(base.isLoading || detail.isLoading || (base.isSuccess && detail.isPending));
   const allKnown = Object.values(data.known).every(Boolean);
   return {
     ...data,
     loading,
     /** Finished trying, and something could not be read: pages show "Could not load" with `retry`. */
-    failed: !loading && (base.isError || detail.isError || !allKnown),
+    failed: !!user && !loading && (base.isError || detail.isError || !allKnown),
     retry: () => {
       void base.refetch();
       void detail.refetch();
     },
+    /** True when reads failed (#110): amounts shown would be wrong, so money actions must wait. */
+    readFailed: !!user && (base.isError || detail.isError || (!loading && !allKnown)),
   };
 }

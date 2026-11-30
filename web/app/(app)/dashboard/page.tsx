@@ -5,6 +5,7 @@ import { GiftWaitingCard } from "@/components/gifts/gift-waiting";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { refreshAll } from "@/lib/refresh";
 import { legOf } from "@/components/collateral-basket";
 import { useViewer } from "@/components/providers";
 import {
@@ -34,7 +35,8 @@ import {
 } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import { apyPpm, summarize } from "@/lib/basket";
-import { BORROW_FEE_BPS, assetByToken, type Asset } from "@/lib/contracts";
+import { assetByToken, type Asset } from "@/lib/contracts";
+import { useFees } from "@/lib/useFees";
 import { fmtAsset, fmtHealth, fmtPct, fmtPrice, fmtUsdc, intervalLabel, until } from "@/lib/format";
 import { answerInvite, saveUsername, useAccountState, useAttendance, useLastDays, useNames } from "@/lib/useAccount";
 import { usePortfolio, type Portfolio } from "@/lib/usePortfolio";
@@ -70,7 +72,7 @@ function Invitations({ canAct }: { canAct: boolean }) {
     setError(undefined);
     try {
       await answerInvite(employer, action);
-      await queryClient.invalidateQueries();
+      await refreshAll(queryClient);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save your answer.");
     } finally {
@@ -411,6 +413,7 @@ function RecurringCard({ p, now }: { p: Portfolio; now: number }) {
 }
 
 function LoanCard({ p, health, available, rate, known }: { p: Portfolio; health: number | undefined; available: bigint; rate: number; known: boolean }) {
+  const { borrow: BORROW_FEE_BPS } = useFees();
   if (!known)
     return (
       <Card title="Loan">
@@ -475,6 +478,7 @@ function LoanCard({ p, health, available, rate, known }: { p: Portfolio; health:
 }
 
 export default function DashboardPage() {
+  const { borrow: BORROW_FEE_BPS } = useFees();
   // Business team members see this page as Holdings; Personal users as Home.
   const { mode } = useAccountState();
   const businessMode = mode !== "personal";

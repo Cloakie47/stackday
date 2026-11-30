@@ -17,7 +17,7 @@ A chat panel inside the app. The person types in plain words and the assistant a
 | "What do I have?" / "What's my balance?" | Wallet USDC, each asset in the vault (free and locked), its value, loans, health and running plans | read only, uses `usePortfolio` |
 | "How is my loan?" | Health, limit use, the price drop the loan survives, the borrow fee owed | read only |
 | "Buy $20 of Apple" | Card: buy 20 USDC of AAPL into my vault, the expected amount at the oracle price, the slippage floor, no fee | exists (`SipRouter.invest`) |
-| "Buy $10 of NVIDIA every week for 12 weeks" | Card: recurring plan, 0.15% fee shown | exists (`setPlan`) |
+| "Buy $10 of NVIDIA every week for 12 weeks" | Card: recurring plan, its fee shown (read from the deployment) | exists (`setPlan`) |
 | "Stop my Apple plan" | Card: cancel the plan | exists (`cancelPlan`) |
 | "Sell half my Apple" | Card: take it out of the vault to my wallet, then sell it for USDC to my wallet | **new**, see 1.4 |
 | "Borrow $50 against my gold" | Card: lock, borrow, the health after and the liquidation price | exists (`vault.borrow`) |

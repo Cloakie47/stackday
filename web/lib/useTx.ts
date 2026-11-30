@@ -3,9 +3,12 @@
 import { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { erc20Abi, type Abi, type WalletClient } from "viem";
+import { baseSepolia } from "viem/chains";
 import { useAccount, usePublicClient, useWalletClient, useWriteContract } from "wagmi";
 import { CHAIN_ID, type Address } from "./contracts";
+import { refreshAll } from "./refresh";
 import { explainTxError } from "./txError";
+import { assertLiveChain, networkError, pinnedToChain } from "./walletChain";
 
 export type Call = {
   label: string;
@@ -49,7 +52,7 @@ export async function canBatchAtomically(
 }
 
 export function useTx() {
-  const { address } = useAccount();
+  const { address, chainId } = useAccount();
   const publicClient = usePublicClient();
   const { writeContractAsync } = useWriteContract();
   const { data: walletClient } = useWalletClient();
@@ -59,19 +62,43 @@ export function useTx() {
   const lastHashes = useRef<`0x${string}`[]>([]);
 
   const run = useCallback(
-    async (calls: Call[], doneMessage = "Done.") => {
+    async (
+      calls: Call[],
+      doneMessage = "Done.",
+      opts: {
+        /** The hash the moment the wallet returns it (again with the new hash if the wallet speeds it up). */
+        onSent?: (hash: `0x${string}`) => void;
+        /** The wallet cancelled or replaced a sent transaction, so it did not run. */
+        onReplaced?: (hash: `0x${string}`) => void;
+        /** Right before the wallet is asked to sign a step (after the simulation and gas estimate). */
+        onAsking?: () => void;
+        /** The run failed; `e` says why (for example the person refused in the wallet). */
+        onFailed?: (e: unknown) => void;
+      } = {},
+    ) => {
       if (!address || !publicClient) {
         setState({ busy: false, error: "Connect your wallet first." });
+        return false;
+      }
+      // The pre-checks read Base Sepolia, so a wallet on any other network must not sign: it would
+      // send to the wrong chain (with real gas on mainnet) while the receipt wait polls Base Sepolia.
+      const wrong = networkError(chainId);
+      if (wrong) {
+        setState({ busy: false, error: wrong });
         return false;
       }
       let hash: `0x${string}` | undefined;
       const hashes: `0x${string}`[] = [];
       lastHashes.current = hashes;
       try {
-        if (calls.length > 1 && walletClient && (await canBatchAtomically(walletClient, address))) {
+        if (calls.length > 1 && !opts.onSent && walletClient && (await canBatchAtomically(walletClient, address))) {
           setState({ busy: true, step: `${calls.length} steps in one signature` });
+          // viem does not stop sendCalls on another network (it passes the chain id and the wallet
+          // must honour it), so read the wallet's live network right before asking it to sign.
+          await assertLiveChain(() => walletClient.getChainId());
           const { id } = await walletClient.sendCalls({
             account: address,
+            chain: baseSepolia,
             forceAtomic: true,
             calls: calls.map((c) => ({ to: c.address, abi: c.abi as Abi, functionName: c.functionName, args: c.args ?? [] })),
           });
@@ -79,7 +106,7 @@ export function useTx() {
           hash = result.receipts?.at(-1)?.transactionHash;
           for (const r of result.receipts ?? []) if (r.transactionHash && !hashes.includes(r.transactionHash)) hashes.push(r.transactionHash);
           if (result.status !== "success") throw new Error("The batch failed on-chain. Nothing in it was applied.");
-          await queryClient.invalidateQueries();
+          await refreshAll(queryClient);
           setState({ busy: false, hash, hashes, done: doneMessage });
           return hash ?? true;
         }
@@ -94,26 +121,46 @@ export function useTx() {
           };
           await publicClient.simulateContract(request);
           const gas = await publicClient.estimateContractGas(request);
-          hash = await writeContractAsync({
+          opts.onAsking?.();
+          hash = await writeContractAsync(
+            pinnedToChain({
             address: request.address,
             abi: request.abi,
             functionName: request.functionName,
             args: request.args,
             gas: (gas * 16n) / 10n,
-          });
+          }),
+          );
           hashes.push(hash);
-          const receipt = await publicClient.waitForTransactionReceipt({ hash });
+          // Saved by the caller before the receipt wait, so a sent payment is never lost.
+          opts.onSent?.(hash);
+          // viem returns the replacement's receipt when the wallet replaces a transaction. A speed-up
+          // ("repriced") is the same payment; a cancel or a different transaction is not.
+          let replaced = false;
+          const sentHash = hash;
+          const receipt = await publicClient.waitForTransactionReceipt({
+            hash,
+            onReplaced: (r) => {
+              if (r.reason === "repriced") opts.onSent?.(r.transaction.hash);
+              else replaced = true;
+            },
+          });
+          if (replaced) {
+            opts.onReplaced?.(sentHash);
+            throw new Error(`Your wallet cancelled or replaced "${call.label}", so it did not run.`);
+          }
           if (receipt.status !== "success") throw new Error(`"${call.label}" failed on-chain.`);
         }
-        await queryClient.invalidateQueries();
+        await refreshAll(queryClient);
         setState({ busy: false, hash, hashes, done: doneMessage });
         return hash ?? true;
       } catch (e) {
         setState({ busy: false, error: explainTxError(e), hash, hashes });
+        opts.onFailed?.(e);
         return false;
       }
     },
-    [address, publicClient, writeContractAsync, walletClient, queryClient],
+    [address, chainId, publicClient, writeContractAsync, walletClient, queryClient],
   );
 
   /** Adds a USDC or token approval step only when the current allowance is too small. */

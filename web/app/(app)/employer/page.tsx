@@ -1,9 +1,9 @@
 "use client";
 
 import { PaydayLog, PayNow, PrivateBalancePanel } from "@/components/private-payday";
-import { addPrivateRecord, fmt6 } from "@/lib/confidential";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { refreshAll } from "@/lib/refresh";
 import { isAddress, type ContractFunctionParameters } from "viem";
 import { useReadContracts } from "wagmi";
 import { useViewer } from "@/components/providers";
@@ -110,7 +110,7 @@ function BusinessProfile() {
     setError(undefined);
     try {
       await saveBusiness(name, description);
-      await queryClient.invalidateQueries();
+      await refreshAll(queryClient);
       setEditing(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save.");
@@ -322,18 +322,21 @@ export default function EmployerPage() {
       "Treasury returned to your wallet.",
     );
 
-  /** One-off payday through the Payroll contract for these people, paid only from the treasury. */
-  async function payMembers(list: { wallet: string; salary: string; name?: string }[], payday = Date.now()) {
+  /**
+   * One-off payday through the Payroll contract for these people, paid only from the treasury.
+   * PayNow records each payment from `onSent` (the hash, before the receipt wait), so nothing is lost.
+   */
+  async function payMembers(
+    list: { wallet: string; salary: string; name?: string }[],
+    onSent: (hash: string) => void,
+    onReplaced: (hash: string) => void,
+    onAsking: () => void,
+    onFailed: (e: unknown) => void,
+  ) {
     const who = list.map((m) => m.wallet as Address);
     const how = list.map((m) => parseUsdc(m.salary));
     const calls: Call[] = [{ label: "Pay the team now", address: ADDR.payroll, abi: payrollAbi, functionName: "createRun", args: [who, how] }];
-    const result = await tx.run(calls, "Payday created. Your team can claim now.");
-    if (result) {
-      const hash = typeof result === "string" ? result : undefined;
-      for (const m of list)
-        addPrivateRecord(me, { at: Date.now(), kind: "paid", who: m.wallet, name: m.name, amount: fmt6(parseUsdc(m.salary)), tx: hash, payday, private: false });
-    }
-    return result;
+    return tx.run(calls, "Payday created. Your team can claim now.", { onSent, onReplaced, onAsking, onFailed });
   }
 
 
@@ -600,9 +603,10 @@ export default function EmployerPage() {
               <Row label="Your treasury covers">{!treasuryKnown ? <NotLoaded /> : total > 0n ? `${(Number(p.employerBalance) / Number(total)).toFixed(1)} paydays` : "…"}</Row>
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-              <Button size="lg" disabled={!viewer.canAct || payable.length === 0 || tx.state.busy} onClick={startSchedule}>
+              <Button size="lg" disabled={!viewer.canAct || payable.length === 0 || tx.state.busy || p.loading || p.readFailed} onClick={startSchedule}>
                 Start {intervalLabel(Number(interval)).toLowerCase()} payroll
               </Button>
+              {p.readFailed && <span className="text-xs text-warn">Could not read your treasury. Reload, then try again.</span>}
               <span className="inline-flex items-center gap-1 text-xs text-muted">
                 Paid automatically, weekdays 16:00 UTC.
                 <InfoTip label="Automatic paydays">
