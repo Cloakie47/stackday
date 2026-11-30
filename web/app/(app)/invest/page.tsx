@@ -335,6 +335,8 @@ export default function InvestPage() {
               // The plan's part of the shared approval (split by pace), in buys. Undefined: old unlimited approval.
               const left = buysLeft(p.routerAllowance, chainPlans, x.asset.symbol);
               const ended = left === 0n;
+              // Shown before signing; the transaction itself recomputes it from a fresh read.
+              const afterCancel = nextRouterAllowance(p.routerAllowance, chainPlans, { kind: "cancel", key: x.asset.symbol });
               return (
                 <div key={x.asset.symbol} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
                   <div className="flex items-center gap-3">
@@ -352,6 +354,7 @@ export default function InvestPage() {
                                 : `${plans.length > 1 ? "about " : ""}${left} ${left === 1n ? "buy" : "buys"} left`
                             }`}
                       </div>
+                      <div className="text-xs text-muted tabular-nums">Cancelling sets the approval for all recurring buys to ${fmtUsdc(afterCancel)}.</div>
                     </div>
                   </div>
                   <div className="flex gap-2">
@@ -369,7 +372,7 @@ export default function InvestPage() {
                       variant="danger"
                       disabled={!viewer.canAct || tx.state.busy}
                       onClick={() => cancelPlan(x)}
-                      title={`Cancels this plan and lowers the approval for all recurring buys to $${fmtUsdc(nextRouterAllowance(p.routerAllowance, chainPlans, { kind: "cancel", key: x.asset.symbol }))}`}
+                      title={`Cancels this plan and lowers the approval for all recurring buys to $${fmtUsdc(afterCancel)}`}
                     >
                       Cancel
                     </Button>

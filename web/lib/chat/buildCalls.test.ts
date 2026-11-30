@@ -129,6 +129,10 @@ test("chat makes no card while the portfolio reads are missing (issue #108)", ()
   const fresh = makeCard(cancel, withPlan, c.me, { ...reads, routerAllowance: usd(60) }, c.nowSec);
   assert.ok(fresh.ok && fresh.calls[0].functionName === "approve" && (fresh.calls[0].args as bigint[])[1] === 0n);
   assert.equal(makeCard(cancel, withPlan, c.me, { ...reads, routerAllowance: null }, c.nowSec).ok, false);
+  // A buy while the plan runs adds to the freshly read 60, not to the stale 20.
+  const buyFresh = makeCard(intent, withPlan, c.me, { ...reads, routerAllowance: usd(60) }, c.nowSec);
+  assert.ok(buyFresh.ok, buyFresh.ok ? "" : buyFresh.reason);
+  assert.deepEqual(buyFresh.calls[0].args, [ADDR.router, usd(70)]);
 });
 
 test("sell half: withdraw to my wallet, approve the desk, swap with the USDC to my wallet; 18-decimal gold", () => {

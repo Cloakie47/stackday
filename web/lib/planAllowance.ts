@@ -73,8 +73,14 @@ const MAX_SPLIT_WEEKS = 5200;
  */
 export function partsOf(allowance: bigint, plans: readonly ActivePlan[]): bigint[] {
   if (isUnlimited(allowance)) throw new Error("partsOf needs a finite allowance");
+  // needFor grows with the weeks, so find the longest fully paid horizon by binary search.
   let weeks = 0;
-  while (weeks < MAX_SPLIT_WEEKS && needFor(plans, weeks + 1) <= allowance) weeks++;
+  let high = MAX_SPLIT_WEEKS;
+  while (weeks < high) {
+    const mid = Math.ceil((weeks + high) / 2);
+    if (needFor(plans, mid) <= allowance) weeks = mid;
+    else high = mid - 1;
+  }
   const base = plans.map((p) => p.usdcPerBuy * BigInt(buysFor(weeks, intervalDays(p))));
   const rest = allowance - base.reduce((s, x) => s + x, 0n);
   return plans.map((p, i) => base[i] + partOf(rest, plans, (q) => q === p));
