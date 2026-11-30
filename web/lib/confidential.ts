@@ -15,9 +15,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWalletClient } from "wagmi";
 import type { ConfidentialTransferClient as Client } from "@fairblock/stabletrust";
-import type { Eip1193Provider } from "ethers";
 import { ADDR, CHAIN_ID } from "./contracts";
-import { assertWalletChain, chainCheckedSigner } from "./walletChain";
+import { signerForWallet } from "./walletChain";
 
 /** Fairblock state lives on the real Base Sepolia chain, so reads always go there. */
 const RPC = "https://sepolia.base.org";
@@ -249,9 +248,7 @@ export function usePrivatePay(address: string | undefined) {
   // every transaction the signer sends, including each payment of a private payday.
   const signer = useCallback(async () => {
     if (!walletClient) throw new Error("Connect your wallet first.");
-    const wallet = walletClient.transport as unknown as Eip1193Provider;
-    await assertWalletChain((a) => wallet.request(a));
-    return chainCheckedSigner(await import("ethers"), wallet, walletClient.account.address);
+    return signerForWallet(await import("ethers"), walletClient);
   }, [walletClient]);
 
   const refresh = useCallback(() => {

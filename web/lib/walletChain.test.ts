@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as ethers from "ethers";
-import { assertWalletChain, chainCheckedSigner, WRONG_NETWORK } from "./walletChain.ts";
+import { assertLiveChain, assertWalletChain, chainCheckedSigner, networkError, pinnedToChain, signerForWallet, WRONG_NETWORK } from "./walletChain.ts";
 
 const SEPOLIA = 84532;
 const MAINNET = 8453;
@@ -94,4 +94,41 @@ test("chainCheckedSigner: a normal send with no gasLimit is estimated once and p
   const tx = (w.sent[0] as { tx: { chainId?: string; gas?: string } }).tx;
   assert.equal(BigInt(tx.chainId ?? "0x0"), BigInt(SEPOLIA), "chain id sent to the wallet");
   assert.equal(BigInt(tx.gas ?? "0x0"), 21000n, "the estimate is the gas sent");
+});
+
+test("networkError: only Base Sepolia passes; unknown (reconnecting) or another chain is refused", () => {
+  assert.equal(networkError(SEPOLIA, SEPOLIA), undefined);
+  assert.equal(networkError(MAINNET, SEPOLIA), WRONG_NETWORK);
+  assert.equal(networkError(undefined, SEPOLIA), WRONG_NETWORK);
+});
+
+test("assertLiveChain: the wallet's live chain must match right before sendCalls", async () => {
+  await assertLiveChain(async () => SEPOLIA, SEPOLIA);
+  await assert.rejects(assertLiveChain(async () => MAINNET, SEPOLIA), { message: WRONG_NETWORK });
+});
+
+test("pinnedToChain: every single write carries Base Sepolia's chain id", () => {
+  assert.deepEqual(pinnedToChain({ functionName: "x" }, SEPOLIA), { functionName: "x", chainId: SEPOLIA });
+});
+
+test("signerForWallet: refuses at once on another network, and returns the checked signer otherwise", async () => {
+  const w = fakeWallet(MAINNET);
+  await assert.rejects(signerForWallet(ethers, { transport: w, account: { address: ME } }, SEPOLIA), { message: WRONG_NETWORK });
+  const ok = fakeWallet(SEPOLIA);
+  const s = await signerForWallet(ethers, { transport: ok, account: { address: ME } }, SEPOLIA);
+  ok.chain = MAINNET;
+  await assert.rejects(s.sendUncheckedTransaction({ to: TO, value: 1n, gasLimit: 21000n }), { message: WRONG_NETWORK }, "not a plain signer");
+  assert.equal(ok.sent.length, 0);
+});
+
+test("chainCheckedSigner: an estimate that fails on the wrong network gives the wrong-network message", async () => {
+  const w = fakeWallet(MAINNET);
+  const orig = w.request;
+  w.request = async (a) => {
+    if (a.method === "eth_estimateGas") throw new Error("execution reverted");
+    return orig(a);
+  };
+  const s = chainCheckedSigner(ethers, w, ME, SEPOLIA);
+  await assert.rejects(s.sendUncheckedTransaction({ to: TO, value: 1n, data: "0x1234" }), { message: WRONG_NETWORK });
+  assert.equal(w.sent.length, 0);
 });

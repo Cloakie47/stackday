@@ -21,6 +21,17 @@ export async function assertWalletChain(request: Request, expected: number = CHA
   if (id !== expected) throw new Error(WRONG_NETWORK);
 }
 
+/** The wrong-network message for a wallet whose chain (from wagmi) is not `expected`, or undefined. */
+export const networkError = (chainId: number | undefined, expected: number = CHAIN_ID) => (chainId === expected ? undefined : WRONG_NETWORK);
+
+/** Reads the wallet's live chain (for example viem's `walletClient.getChainId`) and refuses another network. */
+export async function assertLiveChain(getChainId: () => Promise<number>, expected: number = CHAIN_ID): Promise<void> {
+  if ((await getChainId()) !== expected) throw new Error(WRONG_NETWORK);
+}
+
+/** Write arguments pinned to `expected`, so wagmi/viem make the wallet refuse a send on another network. */
+export const pinnedToChain = <T extends object>(args: T, expected: number = CHAIN_ID): T & { chainId: number } => ({ ...args, chainId: expected });
+
 /**
  * An ethers signer for the wallet that checks the wallet's real network right before EVERY
  * transaction it sends (ethers routes each send through `sendUncheckedTransaction`), after gas is
@@ -41,10 +52,33 @@ export function chainCheckedSigner(
       // check, so a switch during estimation used to slip through. Estimate first (Fairblock sets no
       // gasLimit), then check the wallet's network, then send pinned to the expected chain id so the
       // wallet itself refuses if it switches while its popup is open.
-      const gasLimit = tx.gasLimit ?? (await this.provider.estimateGas({ ...tx, from: address }));
+      let gasLimit = tx.gasLimit;
+      if (gasLimit == null) {
+        try {
+          gasLimit = await this.provider.estimateGas({ ...tx, from: address });
+        } catch (e) {
+          // An estimate that failed because the wallet is on another network says so plainly.
+          await assertWalletChain((a) => wallet.request(a), expected);
+          throw e;
+        }
+      }
       await assertWalletChain((a) => wallet.request(a), expected);
       return super.sendUncheckedTransaction({ ...tx, gasLimit, chainId: expected });
     }
   }
   return new Checked(provider, address);
+}
+
+/**
+ * The signer private pay uses (lib/confidential.ts): refuses at once if the wallet is on another
+ * network, then returns the network-checked signer (never a plain one).
+ */
+export async function signerForWallet(
+  ethers: Pick<typeof import("ethers"), "BrowserProvider" | "JsonRpcSigner">,
+  walletClient: { transport: unknown; account: { address: string } },
+  expected: number = CHAIN_ID,
+) {
+  const wallet = walletClient.transport as Eip1193Provider;
+  await assertWalletChain((a) => wallet.request(a), expected);
+  return chainCheckedSigner(ethers, wallet, walletClient.account.address, expected);
 }
