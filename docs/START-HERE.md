@@ -1,6 +1,6 @@
 # Stackday: start here
 
-For anyone joining the project. Last updated November 15, 2026 (anchor approved).
+For anyone joining the project. Last updated November 30, 2026 (release candidate; anchor approved November 15, 2026).
 Read this first. It tells you what Stackday is, what exists, what is left, and where everything lives.
 
 ## 1. What we are building
@@ -48,29 +48,30 @@ Built, tested and live on testnet:
 | Vault | One vault per person, no admin, no pooled money | src/EmployeeVault.sol, src/VaultFactory.sol |
 | Themes | /themes, the "My themes" tab inside Research: pick themes and a risk level, split with targets for new buys, buy from salary or wallet, market mood from a dated snapshot, rebalance with new money only. Weekly live news refresh planned | web/lib/themes, web/app/(app)/themes |
 | Borrowing | Lock collateral as one basket of any assets, then borrow, repay, unlock, withdraw through real Morpho markets. Conservative limit. Emergency rule | src/adapters/MorphoLendingAdapter.sol |
-| Investing without an employer | One-time and recurring buys from a wallet, one plan per asset | src/SipRouter.sol |
+| Investing without an employer | One-time and recurring buys from a wallet, one plan per asset. All recurring buys share one USDC approval, which the app SETS to what the active plans need for the chosen weeks (4, 12, 26 or 52), never adds to; no unlimited approval (PR #113) | src/SipRouter.sol, web/lib/planAllowance.ts |
 | Interest on idle USDC | USDC in the vault can be lent out | src/adapters/ERC4626YieldAdapter.sol |
-| Private pay | Fairblock confidential transfers (real on Base Sepolia, beside Payroll): set up from the team invite, private payday for the whole team with readiness badges and a normal-pay fallback, collect and invest a share in one flow on My pay, saved split for every payday, new-pay reminder, private pay record with CSV export | web/lib/confidential.ts, web/components/private-payday.tsx, web/components/private-collect.tsx |
-| Revenue | 0.1 percent on recurring buys (one-time free) and 0.1 percent on private payroll, paid by the business; no borrowing or lending fees (founder decision November 30, 2026; the live testnet keeps its older fees until the redeploy in docs/REDEPLOY-PLAN.md) | Payroll, SipRouter, EmployeeVault (settings in VaultFactory) |
-| Web app | Landing, Start (Personal or Business), Home, My pay, Invest (with real price chart), Borrow (collateral basket), Risk, Payroll, Docs, Testnet tools | web/app |
+| Private pay | Fairblock confidential transfers (real on Base Sepolia, beside Payroll): set up from the team invite, private payday for the whole team with readiness badges and a normal-pay fallback, collect and invest a share in one flow on My pay, saved split for every payday, new-pay reminder, private pay record with CSV export. Payday safety (PR #110): Pay all never pays anyone twice, saves each payment with its hash the moment it is sent, never pays a private person the normal way, blocks when readiness is unknown, does not count a cancelled or replaced transaction as paid, and runs in one tab at a time. Private payroll fee: 0.1 percent of what the payday paid privately, paid by the business on top of salaries (employees receive their full pay), one confidential transfer per payday, rounded up to the cent, collected by the app | web/lib/confidential.ts, web/lib/payday.ts, web/lib/payrollFee.ts, web/components/private-payday.tsx, web/components/private-collect.tsx |
+| Revenue | Founder decision November 30, 2026: 0.1 percent on recurring buys (one-time buys free), 0.1 percent on private payroll paid by the business (employees receive their full pay; collected by the app), and no borrow or earn fee from the next deployment. The live testnet charges 0.15 percent on recurring buys, 0.1 percent a year on loans and 0.1 percent a year on earning until the redeploy in docs/REDEPLOY-PLAN.md. Screens read the fees from the contracts | Payroll, SipRouter, EmployeeVault (settings in VaultFactory), web/lib/payrollFee.ts, web/lib/useFees.ts |
+| Web app | Landing, Start (Personal or Business), Home, My pay, Invest (with real price chart), Borrow (collateral basket), Risk, Payroll, Research (with My themes), Gifts, the chat dock, Docs, Testnet tools. The app refuses to send a transaction unless the wallet itself says it is on Base Sepolia (PR #97), and a number that could not be read shows as a dash with Retry or Try again, never as 0 (PR #113) | web/app |
 | Account database | Unique name per wallet, saved team lists, attendance check-in. Connected on the live site | web/app/api, supabase/schema.sql |
 | Gift boxes | /gifts: send a box of test USDC (one stock, my mix, surprise or research pick) to a Stackday ID or wallet, the recipient opens it into their own vault with a box animation, or declines; the sender can take it back; expired boxes are refunded by the trigger bot. Optional message kept in the `gifts` table (the founder adds it to the live database). Contract src/GiftBox.sol on Base Sepolia | src/GiftBox.sol, web/lib/gifts, web/app/(app)/gifts, web/app/api/gifts |
-| Chat assistant (merged; card pre-check, chips and dock polish on branch gg/chat-ux, in review) | Answers about your own balances, loans, prices, fees and the approved weekly research. The AI only reads and explains. The app itself turns an order you type (buy, recurring buy, stop plan, sell on the testnet mock sell desk, withdraw, lock, unlock, borrow, repay, earn, gift, send) into a card you check and sign in your own wallet. 500 test USDC per card, 100 per send; a send or gift asks for the end of the address or Stackday ID before Confirm works (branch cloakie/chat-fix2, not merged). Receipts and an Activity list keep every transaction link. On gg/chat-ux: each card is simulated on Base Sepolia when shown (passes, blocked with the reason, or could not check), expired cards refresh without asking the model again, and suggestion chips come from a fixed list in code | web/app/api/chat, web/lib/chat, web/components/chat |
+| Chat assistant (in this release candidate, with the repair and audit fixes of PR #111) | Base Sepolia only: the app's network setting decides it, so on a site set up for another network the dock is not shown and POST /api/chat refuses on the server before anything else. A wallet on the wrong network still sees the dock, but Confirm stays off until it switches. Answers about your own balances, loans, prices, fees and the approved weekly research. The AI only reads and explains: it has no action tool. The app itself, in code, turns an order you type (buy, recurring buy, stop plan, sell on the testnet MOCK sell desk, withdraw, lock, unlock, borrow, repay, earn, stop earning, gift, send) into a card you check and sign in your own wallet. At most 500 test USDC per card and 100 per send; a send or gift asks for the end of the address or Stackday ID before Confirm works. Each card is simulated on Base Sepolia when shown and expires after 2 minutes. Receipts and an Activity list keep every transaction link. Real wallets, phones and the live model are not tested yet | web/app/api/chat, web/lib/chat, web/components/chat |
 
 Tests: run `forge test` for the contracts and `npm test` in web/ for the app (the numbers grow, so they are not repeated here). Separate tests run the same code against the real AAPLc token, a real Aerodrome pool and the real Morpho market on a private copy of Base mainnet.
 
 What is real and what is mocked on testnet:
 
-- Real: our contracts, Morpho, Circle test USDC.
-- Mocked and labelled as such: the asset tokens (stand-ins for AAPLc, NVDAc, cbBTC, WETH), their price feeds, the exchange, the interest venue. The mocks pay no dividends.
+- Real: our own contracts (Payroll, SipRouter, VaultFactory, the vaults, GiftBox, the adapters), the Morpho markets (Morpho's own contract on Base Sepolia, 0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb, with markets Stackday created and funded), Circle test USDC, and Fairblock confidential transfers for private pay.
+- Mocked and labelled as such (src/mocks/Mocks.sol): the asset tokens (MockStockToken, testnet stand-ins for the Coinbase tokenized stocks, the S&P 500 and Treasury fund tokens, gold, cbBTC and WETH), their prices (MockPriceFeed, set by the demo wallet), the exchange for buys (MockSwapAdapter; the real SlipstreamSwapAdapter is for mainnet only), the sell desk (MockSellDesk, testnet selling) and the interest venue (MockYieldVault). The mocks pay no dividends.
 
 ## 4. What is not built
 
 - The Themes weekly live news refresh (plan in docs/themes/weekly-plan.md). Selling on mainnet needs a sell adapter (issue #35, after the deadline); on testnet the chat assistant sells through the mock sell desk (issue #77).
 - Aave, for borrowing or for interest.
 - Confidential salaries inside the Payroll contract (private pay runs beside it through Fairblock, phase 1 built).
-- An automation service to release paydays. Today someone presses a button when a payday is due.
-- The six security fixes in docs/SECURITY-CHECKLIST.md.
+- An outside automation service. The app's own trigger bot (/api/keeper, a Vercel cron on weekdays at 16:00 UTC) runs due paydays, recurring buys and gift refunds once it has CRON_SECRET and KEEPER_PRIVATE_KEY set in Vercel; otherwise someone presses a button when a payday is due.
+- The open items in docs/SECURITY-CHECKLIST.md (the dependency upgrade to wagmi 3, and no independent audit yet: audit pending).
+- The testnet redeploy that switches the fees to 0.1 percent recurring and no borrow or earn fee (docs/REDEPLOY-PLAN.md, founder only).
 - The submission pack (README polish, video script, X posts, form answers).
 
 ## 5. The plan from here
@@ -99,7 +100,7 @@ These are the founder's to make. Until they are answered, the working assumption
 3. Whether one wallet can be both an Individual and a Business account.
 4. Whether an employee must accept being added to a team.
 5. Whether Bitcoin and Ether are part of the core or a side feature.
-6. Which wallet receives the fee, and which revenue streams to build (see "Revenue model" in README.md).
+6. Which wallet receives the fee on mainnet. The revenue streams were decided on November 30, 2026 (see "Revenue model" in README.md); on testnet the fee wallet is the demo wallet.
 7. Whether to deploy anything to mainnet for the submission.
 
 ## 7. Setting up on your computer
@@ -149,7 +150,7 @@ Product:
 - No admin or owner function may move funds out of a vault.
 - We do not build a lending pool. Loans come from an existing market.
 - No forced repayment. Investing a share of salary is always optional.
-- The fee is fixed at deployment. Never add a way to change it. Never charge salary paid out.
+- On-chain fees are fixed at deployment and capped in code at 0.2 percent. Never add a way to change them. Never charge salary paid out, and never take a fee from money in a vault or from collateral.
 
 Safety:
 
