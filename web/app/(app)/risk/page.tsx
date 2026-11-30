@@ -23,7 +23,8 @@ import {
   cx,
 } from "@/components/ui";
 import { apyPpm } from "@/lib/basket";
-import { ADDR, BORROWABLE, BORROW_FEE_BPS, EXPLORER, SIP_FEE_BPS, feeLabel } from "@/lib/contracts";
+import { ADDR, BORROWABLE, EXPLORER, feeLabel } from "@/lib/contracts";
+import { useFees } from "@/lib/useFees";
 import { WAD, ago, assetValue, fmtAsset, fmtPct, fmtPrice, fmtUsdc, parseUsdc } from "@/lib/format";
 import { usePortfolio } from "@/lib/usePortfolio";
 import { BRAND } from "@/lib/brand";
@@ -41,6 +42,7 @@ function status(health: number) {
 const usd2 = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default function RiskPage() {
+  const { sip: SIP_FEE_BPS, borrow: BORROW_FEE_BPS } = useFees();
   const personal = useAccountState().mode === "personal";
   const viewer = useViewer();
   const p = usePortfolio(viewer.address);
@@ -114,7 +116,10 @@ export default function RiskPage() {
         <p className="text-[13px] text-muted">
           {hasLoan
             ? `Showing your real position: ${fmtAsset(pos.collateral, asset.decimals)} ${asset.symbol} locked as collateral.`
-            : `You have no loan against ${asset.name}. The numbers below use the example you type in.`}
+            : p.user && !pos.known
+              ? // Issue #108: a failed read is not "no loan".
+                `Could not load your ${asset.name} position${p.loading ? " yet" : ""}, so this is not your loan. The numbers below use the example you type in.`
+              : `You have no loan against ${asset.name}. The numbers below use the example you type in.`}
         </p>
         {!hasLoan && (
           <div className="mt-4 grid gap-4 sm:grid-cols-2">

@@ -2,16 +2,16 @@ import { z } from "zod";
 import deployment from "../deployment.json" with { type: "json" };
 
 /**
- * The only things the chat model can ask for (docs/features/CHAT-AND-GIFTS.md, section 1.3).
+ * The only things a chat card can do (docs/features/CHAT-AND-GIFTS.md, section 1.3).
  *
- * Read tools are answered on the server. Action intents become a confirmation card in the browser;
- * they are never a transaction by themselves. Every schema is strict: an unknown field such as
+ * Intents are made in the browser, in code, from what the person types (commands.ts). The assistant
+ * cannot make one. An intent becomes a confirmation card, never a transaction by itself. Every schema is strict: an unknown field such as
  * "to", "receiver" or "address" makes the whole intent invalid instead of being dropped silently.
  *
  * No intent carries an address. Most actions pay the connected wallet or its own vault, set in code.
  * The two that go to someone else (gift, send) name a Stackday ID or username the person typed, or
  * (send only) say "the 0x address the person typed in this message" (kind typed_address): the browser
- * reads that address from the person's own text, never from the model.
+ * reads that address from the person's own text.
  *
  * Assets are only the symbols in web/lib/deployment.json, matched exactly (no case folding or
  * Unicode tricks), so a look-alike name or an address is refused. Before the check, amounts written
@@ -91,8 +91,8 @@ export const earnSchema = z.strictObject({ usdc: usdcSchema });
 export const stopEarningSchema = z.strictObject({ usdc: z.union([z.literal("all"), anyUsdcSchema]) });
 /**
  * Send USDC or an asset to someone else. `to` is a Stackday ID or username the person typed, or
- * "the one 0x address the person typed in this message" (typed_address). The model never writes an
- * address: the browser reads it from the person's own text (lib/chat/recipient.ts typedAddress).
+ * "the one 0x address the person typed in this message" (typed_address). An intent never
+ * holds an address: the browser reads it from the person's own text (lib/chat/recipient.ts typedAddress).
  */
 export const sendToSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("id"), id: recipientSchema }),
@@ -103,7 +103,8 @@ export const sendSchema = z.strictObject({
   asset: assetOrUsdcSchema,
   amount: decimal,
   unit: z.enum(["tokens", "usdc"]),
-  from: z.enum(["wallet", "vault"]),
+  /** "auto": wherever there is enough of it, the vault first (buildCalls.ts send). */
+  from: z.enum(["wallet", "vault", "auto"]).default("auto"),
 });
 
 export const ACTION_SCHEMAS = {
@@ -127,21 +128,22 @@ export const ACTION_NAMES = Object.keys(ACTION_SCHEMAS) as ActionName[];
 export type Intent = { [K in ActionName]: { action: K; params: z.infer<(typeof ACTION_SCHEMAS)[K]> } }[ActionName];
 
 /**
- * What went wrong, safe to send back to the model: the field path (schema names only) and zod's issue
+ * What went wrong, safe to log: the field path (schema names only) and zod's issue
  * code. Never the input itself, so an injected address or instruction is not echoed.
  */
 export type SafeIssue = { path: string; code: string };
 export type ParseResult = { ok: true; intent: Intent } | { ok: false; error: string; issues: SafeIssue[] };
 
-/** An amount the way people and models write it: "$1,000.50 USDC" -> "1000.50". Anything else is left alone. */
+/** An amount the way people write it: "$1,000.50 USDC" -> "1000.50". Anything else is left alone. */
 export function normalizeAmount(v: unknown): unknown {
   if (typeof v !== "string") return v;
-  return v
+  const s = v
     .trim()
     .replace(/\s*usdc$/i, "")
     .trim()
-    .replace(/^\$\s*/, "")
-    .replace(/,/g, "");
+    .replace(/^\$\s*/, "");
+  // A comma is only dropped as a true thousands separator: "0,050" is never 50.
+  return /^[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/.test(s) ? s.replace(/,/g, "") : s;
 }
 
 /**
@@ -164,7 +166,7 @@ function normalize(input: unknown): unknown {
 
 const SAFE_SEGMENT = /^([a-z_]{1,24}|\d{1,3})$/;
 
-/** Validates one action the model asked for. Formatting is normalized first; anything outside the schema is refused. */
+/** Validates one action read from the person's message. Formatting is normalized first; anything outside the schema is refused. */
 export function parseAction(name: string, input: unknown): ParseResult {
   if (!(ACTION_NAMES as string[]).includes(name))
     return { ok: false, error: `unknown action ${JSON.stringify(name).slice(0, 40)}`, issues: [{ path: "action", code: "unknown_action" }] };
@@ -178,13 +180,4 @@ export function parseAction(name: string, input: unknown): ParseResult {
     return { ok: false, error: r.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ").slice(0, 300), issues };
   }
   return { ok: true, intent: { action: name, params: r.data } as Intent };
-}
-
-/** Checks an intent received from the network (the browser side of the same rule). */
-export function parseIntent(raw: unknown): ParseResult {
-  const bad = (error: string): ParseResult => ({ ok: false, error, issues: [{ path: "input", code: "invalid" }] });
-  if (!raw || typeof raw !== "object") return bad("no intent");
-  const o = raw as { action?: unknown; params?: unknown };
-  if (Object.keys(o).some((k) => k !== "action" && k !== "params")) return bad("unexpected field");
-  return typeof o.action === "string" ? parseAction(o.action, o.params) : bad("no action");
 }

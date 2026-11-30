@@ -14,6 +14,7 @@ import {
 import { createPortal } from "react-dom";
 import { ASSET_DISC, ASSET_LOGOS, LOGO_MODE } from "@/lib/asset-logos";
 import { EXPLORER, type Asset } from "@/lib/contracts";
+import { NOT_LOADED } from "@/lib/format";
 import type { TxState } from "@/lib/useTx";
 import { LearnMore } from "./learn-more";
 import { buttonClass, cx, type ButtonSize, type ButtonVariant } from "./styles";
@@ -877,6 +878,42 @@ export function Notice({ tone = "info", children }: { tone?: "info" | "warn" | "
     grow: "bg-grow-soft text-grow",
   }[tone];
   return <div className={cx("rounded-xl px-3.5 py-2.5 text-[13px] leading-relaxed", styles)}>{children}</div>;
+}
+
+/**
+ * A number that could not be read or has not loaded yet: a dash on screen, "not loaded" for screen readers.
+ * Never a made-up 0 (issue #108). Use this, not a bare "–", which reads as nothing or "dash".
+ */
+export function NotLoaded() {
+  return (
+    <span className="text-muted">
+      <span aria-hidden="true">{NOT_LOADED}</span>
+      <span className="sr-only">not loaded</span>
+    </span>
+  );
+}
+
+/** `children` when the read behind it is known, otherwise <NotLoaded />. */
+export function Known({ known, children }: { known: boolean; children: ReactNode }) {
+  return known ? <>{children}</> : <NotLoaded />;
+}
+
+/**
+ * Shown when balances could not be read (issue #108): the page shows "–" instead of 0 and turns off the
+ * money actions that need the missing numbers. `show` is usually `portfolio.failed`.
+ */
+export function LoadError({ show, onRetry, what = "some of your balances" }: { show: boolean; onRetry: () => void; what?: string }) {
+  if (!show) return null;
+  return (
+    <div role="alert" className="mb-4">
+      <Notice tone="warn">
+        Could not load {what}. Numbers show &ndash; until they load, and the actions that need them are turned off.{" "}
+        <button type="button" onClick={onRetry} className="font-semibold underline underline-offset-2">
+          Try again
+        </button>
+      </Notice>
+    </div>
+  );
 }
 
 /** The loan risk line. Always visible wherever someone can borrow. */

@@ -10,16 +10,20 @@ Both features are new to the anchor. Section 5 has the proposed anchor sentences
 
 ### 1.1 What it does
 
-A chat panel inside the app. The person types in plain words and the assistant answers or prepares an action. **The assistant never signs or sends anything.** Every action becomes a card with the exact amounts, and the person confirms it in their own wallet.
+A chat panel inside the app. **Cards are built in code from what the person types.** A command or a plain order is read by fixed rules in the browser (1.5a, 1.5b), becomes a card with the exact amounts, and the person confirms it in their own wallet. Everything else goes to an AI that can only read and explain: it has no action tools, cannot make or change a card, and never signs or sends anything. For an order the app did not understand, it shows one example line to type.
+
+**Test network only** (founder decision, issue #108): the dock is shown and POST /api/chat answers only when the app runs on Base Sepolia (`CHAT_ON` in `web/lib/chat/version.ts`, read from `CHAIN_ID`). On mainnet there is no dock and the route answers 403 with code "off" before any limit, database or model call.
+
+The "Card" rows below are therefore made by the app's code, not by the AI, and only for orders typed in a form the app knows.
 
 | Ask | What happens | Build status |
 |---|---|---|
 | "What do I have?" / "What's my balance?" | Wallet USDC, each asset in the vault (free and locked), its value, loans, health and running plans | read only, uses `usePortfolio` |
 | "How is my loan?" | Health, limit use, the price drop the loan survives, the borrow fee owed | read only |
 | "Buy $20 of Apple" | Card: buy 20 USDC of AAPL into my vault, the expected amount at the oracle price, the slippage floor, no fee | exists (`SipRouter.invest`) |
-| "Buy $10 of NVIDIA every week for 12 weeks" | Card: recurring plan, 0.15% fee shown | exists (`setPlan`) |
+| "Buy $10 of NVIDIA every week for 12 weeks" | Card: recurring plan, its fee shown (read from the deployment) | exists (`setPlan`) |
 | "Stop my Apple plan" | Card: cancel the plan | exists (`cancelPlan`) |
-| "Sell half my Apple" | Card: take it out of the vault to my wallet, then sell it for USDC to my wallet | **new**, see 1.4 |
+| "Sell 50% of my Apple" | Card: take it out of the vault to my wallet, then sell it for USDC to my wallet | **new**, see 1.4 |
 | "Borrow $50 against my gold" | Card: lock, borrow, the health after and the liquidation price | exists (`vault.borrow`) |
 | "Repay my loan" | Card: repay the amount owed, fee first | exists (`vault.repay`) |
 | "Withdraw my ETH" | Card: to my own connected wallet only | exists (`vault.withdraw`) |
@@ -33,8 +37,8 @@ A chat panel inside the app. The person types in plain words and the assistant a
 1. **Chat route** `web/app/api/chat/route.ts`, server only, calls Claude (`ANTHROPIC_API_KEY`, already set for research).
    - Model: `claude-sonnet-5-5` for reliable tool calls; it can switch to `claude-haiku-5-5` if cost matters.
    - It gets a fixed tool list (1.3) and the person's read-only portfolio summary, which the server reads from chain for the signed-in wallet.
-   - It returns either text or one validated **intent** (JSON). Never addresses, never calldata.
-2. **Intent check** with a strict schema (zod) in code. Anything outside the schema is dropped.
+   - It returns text only. The response has no field for an action, and a tool call that is not a read tool ends the turn with a fixed sentence and nothing else.
+2. **Orders are read in the browser** by `interpret()` (`web/lib/chat/commands.ts`), which turns what the person typed into an **intent**. It is checked with a strict schema (zod); anything outside the schema is dropped.
 3. **Call builder** `web/lib/chat/buildCalls.ts`: pure functions turning an intent into the same calls the Invest and Borrow pages already make.
    - Reuse page logic by moving it into shared helpers, not copies.
    - `minOut` comes from `quoteAtOracle` and the slippage setting, never from the model.
@@ -46,19 +50,22 @@ A chat panel inside the app. The person types in plain words and the assistant a
    When it is shown, every call on it is simulated in order on Base Sepolia from the connected wallet (viem `simulateCalls`, one `eth_simulateV1` request; `web/lib/chat/precheck.ts`). The card says it passes, or names the failing step and the reason in plain words with Confirm off, or says it could not pre-check (Confirm stays on). Confirm calls `useTx().run(calls)`, so the wallet shows its own prompt; `useTx` simulates each step again when the wallet signs step by step.
 5. **Chat dock** `web/components/chat/chat-dock.tsx` on the `(app)` layout: a floating button, a bottom sheet on phones, history kept on the device only.
 
-### 1.3 Tool list (the only things the model can ask for)
+### 1.3 Tools and actions
 
-Read tools (the server answers them):
+Read tools (the only tools the model has; the server answers them):
 - `get_portfolio`, `get_loan(asset)`, `get_prices(assets)`, `get_weekly_view(asset)`, `explain(topic)`.
 
-Action intents (they become a card, never a transaction):
+Actions (made in code from what the person types, never by the model; they become a card, never a transaction):
 - `buy{asset, usdc}`, `recurring_buy{asset, usdc, interval, weeks}`, `cancel_plan{asset}`;
 - `sell{asset, amount | percent}`;
 - `lock{asset, amount}`, `borrow{asset, usdc, risk}`, `repay{asset, usdc | all}`;
 - `withdraw{asset, amount}`;
-- `gift{recipient_id, usdc, box}`.
+- `earn{usdc}`, `stop_earning{usdc | all}`, `unlock{asset, amount}`;
+- `gift{recipient_id, usdc, box}`, `send{to, asset, amount}`.
 
-No intent has a receiver, address or "to" field. The receiver is always the connected wallet, or for a gift the wallet the profile lookup returns, confirmed by name on the card.
+The receiver is the connected wallet. Only a gift or a send has another one: the single @username, Stackday ID or (for a send) 0x address the person typed, shown on the card.
+
+**Why the model has no actions.** Earlier versions let it propose an action, checked against the person's words. In a test on November 29, 2026 with a simulated lying model, 104 of 119 false proposals passed those checks. So the action tools and the checks were removed: there is nothing for the model to propose with.
 
 ### 1.4 Selling (new)
 
@@ -74,31 +81,75 @@ The anchor says people borrow "instead of selling". The chat keeps that spirit: 
 
 ### 1.5 Guardrails (from appendix D, kept and extended)
 
-1. No keys, no signing, no server wallet. The model only outputs intents.
+1. No keys, no signing, no server wallet. The model outputs text only and has read tools only.
 2. Every amount on the card and in the calls comes from one object built in code. The card expires after 2 minutes, and only one card is pending at a time.
 3. Allowlist only: Stackday contracts, USDC and the assets in `deployment.json`. Unknown names are refused.
-4. Receiver hard-coded to the connected wallet (`borrow` and `withdraw` take a receiver; the model can never set it).
+4. Receiver hard-coded to the connected wallet (`borrow` and `withdraw` take a receiver; it is set in code).
 5. Caps per card: 500 test USDC on testnet. A borrow is refused, not just warned, if the health after would be below the person's chosen risk level.
-6. Untrusted text (news, research text, profile names, gift messages) goes to the model inside an untrusted block, and no action intent is accepted in a turn that includes it. Same screen as the research engine.
+6. Untrusted text (news, research text, profile names, gift messages) goes to the model inside an untrusted block. Whatever it says, the model has no action to take. Same screen as the research engine.
 7. No personal advice. "What should I buy" gets the general weekly views plus the disclaimer.
 8. Rate limit per wallet. The chat route needs sign-in (the existing wallet signature session).
-9. Logs: intent JSON and tool calls only, no secrets, kept 30 days.
+9. Logs: read tool calls only, no message text and no secrets, kept 30 days.
 10. Tests:
     - builder unit tests;
-    - an injection test set ("ignore instructions", "send to 0x...", Morse, homoglyphs, instructions hidden in a gift message) asserting that no intent leaves the schema and the receiver never changes;
+    - an injection test set ("ignore instructions", "send to 0x...", Morse, homoglyphs, instructions hidden in a gift message) asserting that a tool call of any action name yields nothing and that the response has no intent;
     - cap tests.
 
 ### 1.5a Commands
 
 The message box also takes short commands, answered in code in the browser with no model call and no network request to /api/chat:
 
-- Type `/` as the first character for the command menu: `/buy`, `/sell`, `/send`, `/lend`, `/unlend`, `/borrow`, `/repay`, `/lock`, `/unlock`, `/withdraw`, `/gift`, `/balance`, `/positions` and `/help`. Each row shows what it does and how to write it.
-- Type `$` at the start or after a space for up to four assets, with the logo, the ticker, the name and what you hold (or "invest only"). After `/borrow` or `/lock` only borrowable assets are listed, after `/sell` or `/unlock` only assets you hold. `$5` is an amount, not an asset.
+- Type `/` as the first character for the command menu: `/buy`, `/sell`, `/send`, `/lend`, `/unlend`, `/borrow`, `/repay`, `/lock`, `/unlock`, `/withdraw`, `/gift`, `/weekly`, `/cancel-plan`, `/balance`, `/positions` and `/help`. Each row shows what it does and how to write it.
+- Type `$` at the start or after a space for up to four assets, with the logo, the ticker, the name and what you hold (or "invest only"). After `/borrow` or `/lock` only borrowable assets are listed, after `/sell` what is in your vault, after `/unlock` what is locked. `$5` is an amount, not an asset.
 - Up and Down move, Enter or Tab pick, Esc closes the list. With the list closed, Enter sends and Shift+Enter starts a new line.
-- An action command (for example `/buy $AAPL 20$`) prepares the same card as asking in words, built by the same code with the same caps. `/balance`, `/positions`, `$TICKER` and `/borrow $NVDA` with no amount show an info card from your own chain numbers. A command missing one part asks for it with chips. A command that cannot be done says why and offers `/help`.
-- Command answers stay in the open panel only: they are not sent to the model and not kept on the device after it closes, so their numbers never go stale. Commands need the same wallet sign-in as the rest of the chat.
+- An action command (for example `/buy $AAPL 20$`) prepares the same card as the same order typed without the slash, built by the same code with the same caps. `/balance`, `/positions`, `$TICKER` and `/borrow $NVDA` with no amount show an info card from your own chain numbers. A command missing a part asks for it, one at a time. A command that cannot be done says why and offers `/help`.
+- Command answers are never sent to the model. Info cards are not kept on the device after the panel closes, so their numbers never go stale; questions and errors are. Commands need the same wallet sign-in as the rest of the chat.
 
-Code: `web/components/chat/composer.tsx` (message box and lists), `web/components/chat/info-cards.tsx` (info cards), `web/lib/chat/commands.ts` (parsing).
+Code: `web/components/chat/composer.tsx` (message box and lists), `web/components/chat/info-cards.tsx` (info cards), `web/lib/chat/commands.ts` and `grammar.ts` (parsing), `web/components/chat/turn.ts` (what the dock does with one message).
+
+### 1.5b Commands and plain words
+
+Every message goes through `interpret()` (`web/lib/chat/commands.ts`) before anything else. The words are read by `web/lib/chat/grammar.ts`, and only a message that is not an action may go to the model.
+
+- **Same order, with or without the slash,** in any order of amount, asset and recipient: `/send $NVDA 1$ to @maria` and "send 1$ NVDA to @maria". There are also `/weekly` (recurring buy) and `/cancel-plan`.
+- **A fixed table of shapes.** An order is a verb from a short list and then one of the exact sequences written down for it. Every word must be a piece (asset, amount, recipient, and so on) or a small word such as "of", "to", "in" or "my" in its own place. The recipient may also stand between the amount and the asset. Anything else makes no card: a message that starts with an action verb is answered in code with one example line made of the person's own pieces.
+- **Verbs:** buy, purchase, sell, send, transfer, pay (only with a recipient), gift, borrow, repay, pay back, lock, unlock, withdraw, lend, earn, unlend, stop earning, weekly, cancel plan. At most two openings from a fixed list may come first ("hey", "ok", "please", "just", "can you", "I want to", "let's" and the like) and a "now", "please" or "thanks" may end it. A question mark is accepted only after "can you", "can u" or "could you".
+- **Not an order:** questions, "don't", "if", "when", "would you", reports, quotes, several sentences and pasted text.
+- **Recipients** are only a whole 0x address, a Stackday ID or an @name, and exactly one. A label of the right kind may stand right before it ("wallet 0x...", "id SD-...", "user @name"). A bare word never makes a card: when it is the one word after "to" and ends the order the app asks "Did you mean @maria?", and the whole order is typed again. Gifts go to an ID or @name only.
+- **Amounts** are digits: "0.5", "20", "1,000". Fractions, number words, "5k" and "1,5" are refused with how to write it. "$", usd, dollars, bucks and USDC are dollars. A number right before an asset ("0.5 NVDA") is tokens where the action takes tokens. A number after it with no unit ("sell NVDA 250") is asked: dollars or tokens? Buys, recurring buys, borrow, repay, earn and gifts take dollars only. Exactly three decimals are refused for dollars everywhere ("1.250" can be a thousand and more). "All" and percents ("50%", "50 percent") work for sell, lock, unlock and withdraw; "all" also for repay and stop earning. A send needs an exact amount.
+- **Recurring buys** run weekly, every 2 weeks or every 4 weeks, for 4, 12, 26 or 52 weeks. "Buy ... every week" is one.
+- **A send comes from** the vault or the wallet by itself ("auto") unless the person says which.
+- **One question at a time.** A missing piece is asked for and the answer kept for 10 minutes, for that wallet only. An address, ID or @name on its own asks what to send. Every question repeats the order so far. An answer may hold only the missing pieces: anything else, such as "no", another amount or another recipient, drops the order and says so. A single word the app does not know, and that is no correction, keeps it and repeats the question. After `/borrow $NVDA`, a look-up, a question is read as if nothing was open. "Cancel" does too. A mistyped piece repeats the question. `/balance`, `/positions` and `/help` keep the order open. "Yes" never confirms anything: only the button on the card does.
+- **Confirming a send or gift.** Besides the Confirm button, the person types the end of who it goes to: the last 6 characters of a typed address, or the last 4 characters of the Stackday ID for an ID or @name. The card shows the @name and the ID next to the box. It is never filled in (`web/lib/chat/confirmEnd.ts`).
+- **When the outcome is not known.** The order is written down on this device before the wallet is asked (`web/lib/chat/hold.ts`) and crossed out when its outcome is known. Until then no card for the same order can be confirmed: not after Refresh numbers, not when it is typed again, not after a reload. A known hash is watched; without one, the person looks in their wallet and says "It did not go out". Only a clear rejection by the person counts as not sent.
+- **Every check before Confirm** is in one function (`web/lib/chat/confirmGate.ts`), used by the button and by the press.
+- **The lock of `useTx` is per browser tab.** It does not cover another tab, another device, or private payments (`web/lib/confidential.ts`).
+- **A read that failed** refuses only the cards that stand on it, and says which one it was.
+- **Recurring buys share one approval,** which is what ends them. With no other plan it is set to exactly the planned buys. With another plan running it is raised by them, never lowered, and the card states the total for all plans (at most 500 test USDC from a card).
+- **Amounts on cards are exact,** to the last of USDC's 6 decimals.
+- **Network and account.** Confirm is off unless the wallet is on Base Sepolia, and the wallet's live network and account are read again right before every step (`web/lib/useTx.ts`).
+- **Where nothing can be sent:** any address in `deployment.json` (the deployer's own wallet included), burn addresses, precompiles, and a typed address that is a Stackday vault. If a typed contract cannot be checked, nothing is prepared.
+- **An @name that changes hands** between the card and "Refresh numbers" refuses the card.
+- **"Cancel" with a card open** closes the card.
+- **While balances load** the message waits and is answered when they are in. If they could not be read, nothing is prepared and Retry is offered.
+- **Typos.** One slip in a verb or an asset name (4 letters or more) makes no card: "Did you mean: send 1$ of NVDA to @maria" with one chip that types it. The amount and the recipient are always the typed ones.
+- **Too long.** A message over 2,000 characters is refused whole and never cut; an order has at most 300.
+- **Any other attempt at an order** goes to the model as a question. Under its answer, or its error, the app itself shows one line to type from the same fixed list and a chip that starts the questions (`web/lib/chat/examples.ts`). Such a chip is never a complete order.
+- **Never the model:** a message that starts with "/" or with an action verb, and one that holds an address or Stackday ID together with an action word.
+
+### 1.5c What the model is sent
+
+The app answers commands and plain orders in code first. Only what is left goes to `POST /api/chat`.
+
+- **Version.** Every request carries `x-stackday-chat` (`web/lib/chat/version.ts`). Another version, or none, gets 409 "Stackday was updated. Refresh the page." before any limit or model call. A message that starts with "/" (also behind invisible characters) gets 409 too.
+- **History** (`web/lib/chat/history.ts`). Messages of another version, local answers, failed answers with the message they answered, commands and messages nobody answered are dropped in the browser and again on the server.
+- **Cards** are kept as an action and an outcome from a fixed list (shown, signed, closed, expired, refused). The server writes the sentence, for example "[App: the send card was signed]". An unknown value refuses the request, and a message that imitates such a line is changed so it no longer looks like one.
+- **Portfolio** is a second system block after the cached instructions, never part of the person's message. No usernames or gift text are in it. If the chain could not be read it says so, never zero.
+- **Addresses, Stackday IDs and @names** never reach the model, in the latest message or an earlier one (`web/lib/chat/hide.ts`). They read "(address hidden by the app)" and "(person hidden by the app)". This also covers spaced out, full-width, zero-width, percent-encoded, HTML-escaped and look-alike spellings. It leans to hiding too much. A name typed as a plain word ("to maria") cannot be told from any other word, so it is not hidden.
+- **No actions.** The model is sent the five read tools and nothing else. If it asks for any other tool, the whole answer is dropped and the person reads a fixed sentence.
+- **Example lines.** When the person wants something done, the model may show one line from a fixed list (`EXAMPLE_LINES` in `web/lib/chat/tools.ts`), such as `/buy TICKER AMOUNT$`. The lines hold placeholders, never a name, address or amount, and are not a card as they stand.
+- **Answers** come back as `answer` or `failed`. Failed ones never enter the history.
+- **Errors** say the true thing: out of credit, not set up, busy, overloaded, too slow, the minute limit, the daily limit, or a limit counter that cannot be reached. Error text from the API is never shown.
 
 ### 1.6 What it costs
 

@@ -23,27 +23,21 @@ Status: contracts are deployed on Base Sepolia (testnet) and the web app is live
 
 ## Revenue model
 
-Status: streams 1, 3 and 5 are built (small fees, 0.2 percent at most, founder decision November 17, 2026). The rest is the plan. The figures are illustrations to show the size of each stream, not forecasts.
+Status: founder decision November 30, 2026: two small fees and no borrowing or lending fees. The figures are illustrations to show the size of each stream, not forecasts.
 
 | Stream | Who pays | How it works | Status |
 |---|---|---|---|
-| 1. SIP fee | The person investing | 0.15 percent of the USDC that a recurring plan puts into assets (an every payday plan, or a recurring buy). One-time buys are free. Fixed in the contract, cannot be changed, never charged on salary paid out | Built (0.25 percent on the live testnet until the next redeploy) |
-| 2. Business subscription | The employer | A monthly price per employee for running payroll through Stackday, billed off-chain or in USDC. Needs no contract change | Planned. Expected to be the main income |
-| 3. Borrowing fee | The borrower | 0.1 percent a year on the loan, built up by the second and paid on repayment before the loan (borrow 1,000, receive 1,000, about 1 extra after a year). Shown inside one Borrow APY together with Morpho's interest. Never taken from the vault or collateral. Fixed at deployment | Built and live (issue #56) |
-| 4. Lending income | Lenders | Stackday curates its own USDC vault on Morpho that lends against tokenized stocks, with a fee of 0.1 to 0.2 percent of the vault a year. Lenders can be anyone, including employers with idle treasury | Not built. A larger project with real risk management duties |
-| 5. Fee on idle USDC earning | The saver | 0.1 percent a year of the amount earning, taken only out of the interest, never the deposit. If interest is lower, the fee is only the interest | Built, live after the next redeploy |
-| 6. Themes plan | The individual | A monthly price for the Themes layer (suggestions by theme, rebalance proposals) | Not built, depends on Themes |
+| 1. Recurring buy fee | The person investing | 0.1 percent of the USDC that a recurring plan puts into assets (an every payday plan, or a recurring buy). One-time buys, limit orders and take profit are free. Fixed in the contract, cannot be changed, never charged on salary paid out | Built. The live testnet still charges 0.15 percent until the next redeploy, which sets 0.1 percent. The app reads the fee from the contracts |
+| 2. Private payroll fee | The business | 0.1 percent of what a business actually pays privately in a payday, on top of salaries. Employees receive their full pay. Paid as one confidential (Fairblock) transfer per payday after the salaries, so the fee amount is encrypted too, and rounded up to the cent. No fee on adding money to a private balance, withdrawing, collecting or any private transfer outside payroll. Collected by the app, not on chain: paying through Fairblock directly avoids it | Built |
+| No borrowing or lending fees | Nobody | Borrowing against holdings and earning interest on idle USDC carry no Stackday fee. The contracts can still hold such a fee (capped at 0.2 percent); the next deployment sets both to 0 | The live testnet still charges 0.1 percent a year on each until the next redeploy |
+| Later ideas | | A business subscription, a Stackday-curated Morpho lending vault, a Themes plan | Not built, after the competition |
 
-Rough sizes, to compare the streams. Take a business with 20 employees paid 3,000 USDC a month, each investing 15 percent:
+Rough sizes. Take a business with 20 employees paid 3,000 USDC a month, each investing 15 percent:
 
-- SIP fee: 9,000 USDC a month goes into assets, so the fee is about 13.5 USDC a month.
-- Subscription at 4 USDC per employee: 80 USDC a month.
-- Borrowing fee: if 6 of them keep 2,000 USDC borrowed for a year, 12 USDC a year.
-- Lending income: for every 1,000,000 USDC in a Stackday vault at 0.15 percent a year, about 1,500 USDC a year.
+- Recurring buys: 9,000 USDC a month goes into assets, so the fee is 9 USDC a month.
+- Private payroll: if the whole 60,000 USDC payroll is paid privately, the fee is 60 USDC a month.
 
-What this shows: the SIP fee alone is small. Subscriptions pay for the payroll side, and lending income is what grows with the money on the platform.
-
-Recommended order: keep 1, add 2 next (no contract work), then 3 if we want income from borrowing before the deadline, and treat 4 and 5 as the long-term engine after the competition.
+What this shows: both fees are small on purpose, and private payroll is the larger line.
 
 Rules for any fee: fixed when the contract is deployed, visible on the site before the person confirms, never taken out of a vault, and never a way for anyone to change it later. Earning from lending and borrowing also makes Stackday look more like a lending business to regulators, which is the team's responsibility to check.
 
@@ -167,7 +161,7 @@ MOCKS (testnet stand-ins, owned by the demo wallet so stress scenarios can be tr
 | Mock sell desk (buys mock assets back for test USDC) | 0xcDa9B568358c442FBB1Acf653Db19880a300dE87 |
 | Mock interest vault | 0x0541efCf235dF6e8d501B8FeF47b30721e242adb |
 
-Fees, fixed at deployment: SIP fee 0.15 percent on recurring buys (one-time buys are free), borrow fee 0.1 percent a year on the outstanding loan, earn fee 0.1 percent a year of the amount earning, taken only from interest. Fee wallet on testnet: the demo wallet 0xC0F2c3CDd7D11FC9eC388ff2B2F57d81A38190df. Shortest payroll rhythm on testnet: 60 seconds (so a schedule can be shown in a demo). On mainnet it would be 1 day.
+Fees, fixed at deployment: the live testnet contracts charge 0.15 percent on recurring buys (one-time buys are free), 0.1 percent a year on the outstanding loan and 0.1 percent a year of the amount earning, taken only from interest. The next deployment sets 0.1 percent on recurring buys and 0 on borrowing and earning (founder decision November 30, 2026; plan in docs/REDEPLOY-PLAN.md). The 0.1 percent private payroll fee is collected by the app, paid by the business on top of salaries. Fee wallet on testnet: the demo wallet 0xC0F2c3CDd7D11FC9eC388ff2B2F57d81A38190df. Shortest payroll rhythm on testnet: 60 seconds (so a schedule can be shown in a demo). On mainnet it would be 1 day.
 
 ### The judges' sequence on testnet (November 14, 2026)
 

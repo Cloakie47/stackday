@@ -3,6 +3,7 @@ import { factoryAbi, routerAbi, vaultAbi } from "./abis.ts";
 import { ADDR, MAX_UINT, type Address, type Asset } from "./contracts.ts";
 import type { Leg } from "./basket.ts";
 import { assetValue, fmtUsdc } from "./format.ts";
+import { nextRouterAllowance, ordered, type ActivePlan, type AllowanceChange } from "./planAllowance.ts";
 import type { Position } from "./usePortfolio.ts";
 import type { Call } from "./useTx.ts";
 
@@ -16,7 +17,6 @@ import type { Call } from "./useTx.ts";
 export const MAX_BUY_SLIPPAGE_BPS = 100n;
 /** Slippage allowed on each recurring buy, in basis points (SipRouter.setPlan). */
 export const PLAN_SLIPPAGE_BPS = 100;
-export const MAX_APPROVAL = 2n ** 256n - 1n;
 
 /** The least an order may return: the oracle quote less the allowed slippage. */
 export const minOutAfterSlippage = (quote: bigint, slippageBps: bigint) => (quote * (10_000n - slippageBps)) / 10_000n;
@@ -29,17 +29,43 @@ export const investCall = (asset: Asset, usdc: bigint, minOut: bigint): Call => 
   args: [asset.token, usdc, minOut],
 });
 
-/**
- * Raise the router's USDC allowance by `extra`. Recurring buys spend that allowance, so it is what
- * ends a plan: N buys approved means N buys run. MAX_APPROVAL means "until I stop".
- */
-export function approveMoreCall(currentAllowance: bigint, extra: bigint, label: string): Call {
-  const next = extra === MAX_APPROVAL || currentAllowance + extra > MAX_APPROVAL - 1n ? MAX_APPROVAL : currentAllowance + extra;
-  return { label, address: ADDR.usdc, abi: erc20Abi, functionName: "approve", args: [ADDR.router, next] };
-}
+/** Set (never add to) the USDC SipRouter may take for recurring and one-time buys. */
+export const routerApproveCall = (amount: bigint, label: string): Call => ({
+  label,
+  address: ADDR.usdc,
+  abi: erc20Abi,
+  functionName: "approve",
+  args: [ADDR.router, amount],
+});
 
-/** Number of buys a plan of `weeks` makes at one buy every `intervalDays`; 0 weeks means until stopped (0). */
-export const buysFor = (weeks: number, intervalDays: number) => (weeks === 0 ? 0 : Math.max(1, Math.ceil((weeks * 7) / intervalDays)));
+export { buysFor } from "./planAllowance.ts";
+
+/** The step label for setting the recurring buy approval. */
+export const approvalLabel = (next: bigint) =>
+  next === 0n ? "Remove the recurring buy approval" : `Set the recurring buy approval to $${fmtUsdc(next)} in total`;
+
+/** The recurring plans active on chain, as the allowance maths sees them (lib/planAllowance.ts). */
+export const activePlans = (positions: readonly Pick<Position, "asset" | "recurring">[]): ActivePlan[] =>
+  positions.filter((p) => p.recurring).map((p) => ({ key: p.asset.symbol, usdcPerBuy: p.recurring!.usdcPerBuy, interval: p.recurring!.interval }));
+
+/**
+ * The calls for a change to recurring buys: `actions` plus one approval SET to what the active plans
+ * need after the change (issue #108: approvals no longer stack). `allowance` must be a value just read
+ * from the chain, never a 0 standing in for a failed read. Lowering goes first and raising last, so a
+ * rejected or failed step leaves less approved, not more. A one-time buy needs its approval first.
+ */
+export function routerApprovalCalls(
+  allowance: bigint,
+  plans: readonly ActivePlan[],
+  change: AllowanceChange,
+  actions: readonly Call[],
+  label: string | ((next: bigint) => string) = approvalLabel,
+): { calls: Call[]; next: bigint } {
+  const next = nextRouterAllowance(allowance, plans, change);
+  const approve = (amount: bigint) => routerApproveCall(amount, typeof label === "string" ? label : label(amount));
+  if (change.kind === "buyOnce") return { next, calls: next === allowance ? [...actions] : [approve(next), ...actions] };
+  return { next, calls: ordered(allowance, next, approve, actions) };
+}
 
 export const setPlanCall = (asset: Asset, usdcPerBuy: bigint, intervalSeconds: number, slippageBps: number, firstBuyAt: number): Call => ({
   label: "Save your recurring plan",
@@ -115,7 +141,7 @@ export const raiseCapCall = (vault: Address): Call => ({
 export function borrowCalls(vault: Address, parts: { asset: Asset; usdc: bigint }[], to: Address, raiseCap: boolean): Call[] {
   const calls: Call[] = parts
     .filter((p) => p.usdc > 0n)
-    .map((p) => ({ label: `Borrow $${fmtUsdc(p.usdc)} against your ${p.asset.name}`, address: vault, abi: vaultAbi, functionName: "borrow", args: [p.asset.token, 0n, p.usdc, to] }));
+    .map((p) => ({ label: `Borrow $${fmtUsdc(p.usdc, 6).replace(/(\.\d\d\d*?)0+$/, "$1")} against your ${p.asset.name}`, address: vault, abi: vaultAbi, functionName: "borrow", args: [p.asset.token, 0n, p.usdc, to] }));
   // Owner-only setting of the person's own vault, within the contract's 85% maximum.
   if (raiseCap) calls.unshift(raiseCapCall(vault));
   return calls;

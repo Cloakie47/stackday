@@ -1,0 +1,166 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { alreadyPaid, clearAsked, decideMode, hashUnknown, isCall, isWalletRejection, itemOf, markAsking, loadOrStartPayday, loadPayday, markSent, markStatus, newPayday, paydayComplete, savePayday, storageWorks, unknownPayments, type Member } from "./payday.ts";
+
+const BOSS = "0x00000000000000000000000000000000000B0551";
+const A = "0x000000000000000000000000000000000000000A";
+const B = "0x000000000000000000000000000000000000000B";
+const C = "0x000000000000000000000000000000000000000C";
+const team: Member[] = [A, B, C].map((w, i) => ({ wallet: w, name: `P${i}`, salary: "1" }));
+
+test("pay all after a partial failure never pays anyone twice", () => {
+  let p = newPayday(BOSS, 1);
+  p = markSent(p, { wallet: A }, 1_000_000n, "normal", "0xa");
+  p = markSent(p, { wallet: B }, 1_000_000n, "normal", "0xa");
+  p = markStatus(markStatus(p, A, "confirmed"), B, "confirmed");
+  p = markSent(p, { wallet: C }, 1_000_000n, "private", "0xc");
+  p = markStatus(p, C, "failed");
+  const second = team.filter((m) => !alreadyPaid(p, m.wallet)).map((m) => m.wallet);
+  assert.deepEqual(second, [C], "only the failed payment is paid on the second click");
+  assert.equal(paydayComplete(p, team), false);
+});
+
+test("a sent payment with an unknown outcome blocks, and is never paid again", () => {
+  let p = newPayday(BOSS, 1);
+  p = markSent(p, { wallet: A }, 1n, "private", "0x1");
+  assert.equal(unknownPayments(p).length, 1);
+  assert.equal(alreadyPaid(p, A), true);
+  p = markStatus(p, A, "confirmed");
+  assert.equal(unknownPayments(p).length, 0);
+});
+
+test("the payday is complete only when everyone is confirmed; wallet case does not matter", () => {
+  let p = newPayday(BOSS, 1);
+  for (const m of team) p = markStatus(markSent(p, { wallet: m.wallet.toUpperCase().replace("0X", "0x") }, 1n, "normal", "0x2"), m.wallet, "confirmed");
+  assert.equal(paydayComplete(p, team), true);
+});
+
+test("a retry after a failure keeps the earlier hashes and adds the new one", () => {
+  let p = newPayday(BOSS, 1);
+  p = markStatus(markSent(p, { wallet: A }, 1n, "private", "0x1"), A, "failed");
+  p = markSent(p, { wallet: A }, 1n, "private", "0x2");
+  assert.deepEqual(p.items[A.toLowerCase()]!.txs, ["0x1", "0x2"]);
+});
+
+test("decideMode: a private-ready person is never moved to normal pay by a status or a failed read", () => {
+  const base = { untickedByEmployer: false };
+  assert.deepEqual(decideMode("Ana", { ...base, ready: true, employerStatus: "on" }), { mode: "private" });
+  assert.ok("blocked" in decideMode("Ana", { ...base, ready: true, employerStatus: "processing" }), "Fairblock processing: blocked, not normal");
+  assert.ok("blocked" in decideMode("Ana", { ...base, ready: true, employerStatus: "confirming" }));
+  assert.ok("blocked" in decideMode("Ana", { ...base, ready: true, employerStatus: "off" }));
+  assert.ok("blocked" in decideMode("Ana", { ...base, ready: undefined, employerStatus: "on" }), "readiness read failed: blocked, not normal");
+  assert.ok("blocked" in decideMode("Ana", { ...base, ready: true, employerStatus: undefined }));
+  assert.deepEqual(decideMode("Ana", { ...base, ready: false, employerStatus: "on" }), { mode: "normal" }, "not set up: normal pay");
+  assert.deepEqual(decideMode("Ana", { untickedByEmployer: true, ready: true, employerStatus: "on" }), { mode: "normal" }, "explicit untick");
+});
+
+test("decideMode: a recorded private payment stays private on retry, even if unticked or not ready now", () => {
+  const recorded = { wallet: A, amount: "1", mode: "private" as const, status: "failed" as const, txs: ["0x1"] };
+  assert.deepEqual(decideMode("Ana", { untickedByEmployer: true, ready: false, employerStatus: "on", recorded }), { mode: "private" });
+  assert.ok("blocked" in decideMode("Ana", { untickedByEmployer: true, ready: true, employerStatus: "processing", recorded }));
+  const normal = { ...recorded, mode: "normal" as const };
+  assert.deepEqual(decideMode("Ana", { untickedByEmployer: false, ready: true, employerStatus: "on", recorded: normal }), { mode: "normal" });
+});
+
+test("paydayComplete: never while any payment is unknown, even for someone removed from the team", () => {
+  let p = newPayday(BOSS, 1);
+  p = markStatus(markSent(p, { wallet: A }, 1n, "normal", "0x1"), A, "confirmed");
+  p = markSent(p, { wallet: B }, 1n, "normal", "0x2");
+  const onlyA = [team[0]!];
+  assert.equal(paydayComplete(p, onlyA), false, "B removed from the team but still unknown");
+  p = markStatus(p, B, "confirmed");
+  assert.equal(paydayComplete(p, onlyA), true);
+  assert.equal(paydayComplete(p, []), false, "an empty team is never a finished payday");
+});
+
+test("isCall: only the payment call counts, never a setup transaction sent first", () => {
+  assert.equal(isCall("0xABCDEF12deadbeef", "0xabcdef12"), true);
+  assert.equal(isCall("0x095ea7b3000000", "0xabcdef12"), false, "an approve is not the payment");
+  assert.equal(isCall(undefined, "0xabcdef12"), false);
+});
+
+/** A fake browser storage for the storage helpers. */
+function fakeStorage(opts: { broken?: boolean } = {}) {
+  const m = new Map<string, string>();
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => (opts.broken ? (() => { throw new Error("blocked"); })() : m.get(k) ?? null),
+      setItem: (k: string, v: string) => {
+        if (opts.broken) throw new Error("blocked");
+        m.set(k, v);
+      },
+      removeItem: (k: string) => void m.delete(k),
+    },
+  };
+  return m;
+}
+
+test("storage: a payday survives a reload; a broken or malformed copy is refused", () => {
+  const m = fakeStorage();
+  assert.equal(storageWorks(), true);
+  const p = markSent(newPayday(BOSS, 7), { wallet: A }, 5n, "private", "0x9");
+  assert.equal(savePayday(p, BOSS), true);
+  assert.deepEqual(loadPayday(BOSS), JSON.parse(JSON.stringify(p)), "same payday after a reload");
+  m.set(`stackday-payday-${BOSS.toLowerCase()}`, JSON.stringify({ id: "x", items: {} }));
+  assert.equal(loadPayday(BOSS), null, "wrong shape is ignored");
+  m.set(`stackday-payday-${BOSS.toLowerCase()}`, "{not json");
+  assert.equal(loadPayday(BOSS), null);
+  fakeStorage({ broken: true });
+  assert.equal(storageWorks(), false);
+  assert.equal(savePayday(p, BOSS), false, "the caller learns the save failed and stops paying");
+  delete (globalThis as { window?: unknown }).window;
+});
+
+test("paydayComplete: a team member with no payment in the payday means it is not finished", () => {
+  let p = newPayday(BOSS, 1);
+  p = markStatus(markSent(p, { wallet: A }, 1n, "normal", "0x1"), A, "confirmed");
+  assert.equal(paydayComplete(p, team), false, "B and C have no payment yet");
+});
+
+test("isCall: the selector must be at the start of the data", () => {
+  assert.equal(isCall("0x00000000abcdef12", "0xabcdef12"), false);
+});
+
+test("loadOrStartPayday: continues the saved payday, starts one only when none is saved", () => {
+  fakeStorage();
+  const p = markSent(newPayday(BOSS, 42), { wallet: A }, 1n, "normal", "0x1");
+  savePayday(p, BOSS);
+  assert.equal(loadOrStartPayday(BOSS).id, 42, "a saved payday continues");
+  savePayday(null, BOSS);
+  const fresh = loadOrStartPayday(BOSS);
+  assert.deepEqual(fresh.items, {});
+  assert.ok(fresh.id > 42);
+  delete (globalThis as { window?: unknown }).window;
+});
+
+test("a wallet that sends but returns no hash can never cause a second payment", () => {
+  let p = newPayday(BOSS, 1);
+  p = markAsking(p, { wallet: A }, 1n, "normal");
+  assert.equal(alreadyPaid(p, A), true, "asked: not paid again");
+  assert.equal(unknownPayments(p).length, 1, "blocks Pay all");
+  assert.equal(hashUnknown(p.items[A.toLowerCase()]!), true);
+  p = markSent(p, { wallet: A }, 1n, "normal", "0x1");
+  assert.equal(hashUnknown(p.items[A.toLowerCase()]!), false, "the hash arrives");
+});
+
+test("a clear refusal in the wallet removes the entry; a retry of a failed payment goes back to failed", () => {
+  let p = markAsking(newPayday(BOSS, 1), { wallet: A }, 1n, "private");
+  p = clearAsked(p, A);
+  assert.equal(itemOf(p, A), undefined, "first attempt refused: nothing recorded");
+  let q = markStatus(markSent(newPayday(BOSS, 1), { wallet: A }, 1n, "private", "0x1"), A, "failed");
+  q = markAsking(q, { wallet: A }, 1n, "private");
+  q = clearAsked(q, A);
+  assert.equal(itemOf(q, A)?.status, "failed");
+  const confirmed = markStatus(markSent(newPayday(BOSS, 1), { wallet: A }, 1n, "normal", "0x1"), A, "confirmed");
+  assert.equal(clearAsked(confirmed, A), confirmed, "never touches a confirmed payment");
+});
+
+test("isWalletRejection: only a clear refusal counts", () => {
+  assert.equal(isWalletRejection({ code: 4001, message: "x" }), true);
+  assert.equal(isWalletRejection({ code: "ACTION_REJECTED" }), true);
+  assert.equal(isWalletRejection(new Error("User rejected the request.")), true);
+  assert.equal(isWalletRejection({ cause: { code: 4001 } }), true);
+  assert.equal(isWalletRejection(new Error("HTTP request failed")), false);
+  assert.equal(isWalletRejection(new Error("transaction underpriced")), false);
+  assert.equal(isWalletRejection(undefined), false);
+});

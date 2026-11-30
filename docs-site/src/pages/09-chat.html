@@ -1,13 +1,13 @@
 <article class="page" id="chat" data-title="Chat assistant" data-section="Features" data-keywords="chat assistant ai claude intent card pre-check simulate sign guardrails untrusted receipts activity chips refresh">
   <p class="crumb">Features</p>
   <h1>Chat assistant</h1>
-  <p class="lead">Ask about your own balances, loans, prices, fees and the weekly research in plain words. When you want to act, the assistant prepares a card with the exact amounts, Stackday checks it, and you sign it in your own wallet.</p>
-  <div class="status-row"><span class="pill live">Built and merged</span><span class="pill mock">Mock sell desk for selling</span></div>
+  <p class="lead">Ask about your own balances, loans, prices, fees and the weekly research in plain words. To act, type an order such as /buy $AAPL 20$: the app makes a card with the exact amounts, Stackday checks it, and you sign it in your own wallet.</p>
+  <div class="status-row"><span class="pill live">Built</span><span class="pill mock">Mock sell desk for selling</span></div>
 
   <div class="plain">
     {{PLAIN}}
-    <p>There is an Ask button on every app page. Type things like "how is my loan?" or "buy $20 of Apple". The assistant can explain and suggest, but it cannot spend anything.</p>
-    <p>For actions it shows you a card: what will happen, how much, the fee, and that it goes to your own wallet. Stackday tests the card on the network first. Nothing moves until you press Confirm and approve it in your wallet.</p>
+    <p>There is an Ask button on every app page. Type things like "how is my loan?" or "buy $20 of Apple". The assistant only reads and explains. It cannot make a card or spend anything.</p>
+    <p>An order you type becomes a card: what will happen, how much, the fee, and where it goes. Stackday tests the card on the network first. Nothing moves until you press Confirm and approve it in your wallet.</p>
   </div>
 
   <h2>What it can read</h2>
@@ -19,7 +19,7 @@
     <li><strong>Explanations</strong> of fees, borrowing, selling, recurring buys, the vault, the testnet and gifts, from fixed text.</li>
   </ul>
 
-  <h2>What it can prepare</h2>
+  <h2>What you can order</h2>
   <div class="table-wrap"><table>
     <thead><tr><th>Card</th><th>What you sign</th></tr></thead>
     <tbody>
@@ -31,14 +31,16 @@
       <tr><td>Lock, unlock</td><td>Moves a borrowable asset between free and locked. An unlock that would push a loan over the safety cap is refused.</td></tr>
       <tr><td>Borrow</td><td>Locks collateral and borrows at the risk level you choose (Mid by default), showing health after and the liquidation price. Refused, not just warned, below that level.</td></tr>
       <tr><td>Repay</td><td>Repays one loan or every loan, fee first.</td></tr>
-      <tr><td>Gift</td><td>Not signed in chat: it opens the Gifts page with the amount and box type filled in.</td></tr>
+      <tr><td>Gift</td><td>A gift box to a Stackday ID or @username. You type the last 4 characters of their ID before Confirm works.</td></tr>
+      <tr><td>Send</td><td>USDC or an asset to a Stackday ID, an @username or an address you type, at most 100 test USDC. You type the last 4 characters of the ID, or the last 6 of the address, before Confirm works.</td></tr>
+      <tr><td>Earn, stop earning</td><td>Puts idle USDC to work, or takes it back to your wallet.</td></tr>
     </tbody>
   </table></div>
 
   <h2>How one turn works</h2>
   <figure class="diagram">
     <div class="diagram-frame">
-      <svg viewBox="0 0 480 730" width="480" role="img" aria-label="One chat turn. In your browser you type a message. On the Stackday server the chat route checks your wallet sign-in and the rate limit, reads your portfolio from the chain, and calls the model with a fixed list of tools for up to five steps. The model answers with text, or with one action intent, which must pass a strict schema with no address or receiver field, and is refused if the turn included untrusted text. Back in your browser, code builds the card from the intent with the same helpers as the Invest and Borrow pages: receiver is your wallet, at most 500 test USDC, allowlisted contracts only, two minute expiry. Every call on the card is simulated on Base Sepolia: it passes, is blocked with the reason, or could not be checked. You press Confirm and sign in your own wallet. A receipt with transaction links is saved to Activity on your device.">
+      <svg viewBox="0 0 480 730" width="480" role="img" aria-label="One chat turn. You type a message. The app reads it in your browser with fixed rules. A question goes to the Stackday server, which checks your sign-in and the rate limit and asks the assistant, which has read tools only and answers in text. A plain order never goes there: code in your browser builds the card from exactly what you typed, with a test USDC cap, allowlisted contracts only and a two minute expiry. Every call on the card is simulated on Base Sepolia: it passes, is blocked with the reason, or could not be checked. You press Confirm and sign in your own wallet. A receipt with transaction links is saved to Activity on your device.">
         <rect class="d-zone" x="8" y="8" width="464" height="84" rx="12"/>
         <text class="d-cap" x="22" y="28">Your browser</text>
         <rect class="d-box" x="120" y="38" width="240" height="40" rx="10"/>
@@ -46,35 +48,33 @@
         <path class="d-e" d="M240 78V116" marker-end="url(#ah)"/>
 
         <rect class="d-zone accent" x="8" y="104" width="464" height="320" rx="12"/>
-        <text class="d-cap" x="22" y="124">Stackday server, POST /api/chat</text>
-        <rect class="d-box" x="70" y="134" width="340" height="44" rx="10"/>
-        <text class="d-t" x="240" y="154" text-anchor="middle">Signed-in wallet? Within the rate limit?</text>
-        <text class="d-s" x="240" y="170" text-anchor="middle">10 a minute, 150 a day per wallet</text>
-        <path class="d-e" d="M240 178V196" marker-end="url(#ah)"/>
-        <rect class="d-box" x="70" y="200" width="340" height="44" rx="10"/>
-        <text class="d-t" x="240" y="220" text-anchor="middle">Reads your portfolio from the chain</text>
-        <text class="d-s" x="240" y="236" text-anchor="middle">addresses and long hex removed from the text</text>
-        <path class="d-e" d="M240 244V262" marker-end="url(#ah)"/>
-        <rect class="d-box accent" x="70" y="266" width="340" height="44" rx="10"/>
-        <text class="d-t acc" x="240" y="286" text-anchor="middle">Model with a fixed list of tools</text>
-        <text class="d-s" x="240" y="302" text-anchor="middle">claude-sonnet-5-5, up to 5 steps</text>
-        <path class="d-e" d="M150 310V330H90V346" marker-end="url(#ah)"/>
-        <path class="d-e acc" d="M330 310V330H340V346" marker-end="url(#ah-acc)"/>
-        <rect class="d-box" x="20" y="350" width="140" height="62" rx="10"/>
-        <text class="d-t" x="90" y="376" text-anchor="middle">Text answer</text>
-        <text class="d-s" x="90" y="394" text-anchor="middle">shown as is</text>
-        <rect class="d-box warn" x="196" y="350" width="268" height="62" rx="10"/>
-        <text class="d-t" x="330" y="372" text-anchor="middle">One action intent, checked</text>
-        <text class="d-s" x="330" y="389" text-anchor="middle">strict schema, no address field;</text>
-        <text class="d-s" x="330" y="404" text-anchor="middle">refused if the turn had untrusted text</text>
-        <path class="d-e acc" d="M330 412V452" marker-end="url(#ah-acc)"/>
+        <rect class="d-box" x="70" y="120" width="340" height="44" rx="10"/>
+        <text class="d-t" x="240" y="140" text-anchor="middle">The app reads it in your browser</text>
+        <text class="d-s" x="240" y="156" text-anchor="middle">fixed rules: every word must fit</text>
+        <path class="d-e" d="M125 164V192" marker-end="url(#ah)"/>
+        <path class="d-e acc" d="M355 164V192" marker-end="url(#ah-acc)"/>
+        <rect class="d-box" x="20" y="196" width="210" height="56" rx="10"/>
+        <text class="d-t" x="125" y="219" text-anchor="middle">A question</text>
+        <text class="d-s" x="125" y="237" text-anchor="middle">addresses and @names removed</text>
+        <rect class="d-box warn" x="250" y="196" width="210" height="56" rx="10"/>
+        <text class="d-t" x="355" y="219" text-anchor="middle">A plain order</text>
+        <text class="d-s" x="355" y="237" text-anchor="middle">never sent to the assistant</text>
+        <path class="d-e" d="M125 252V270" marker-end="url(#ah)"/>
+        <rect class="d-box accent" x="20" y="274" width="210" height="76" rx="10"/>
+        <text class="d-t acc" x="125" y="295" text-anchor="middle">Assistant, read tools only</text>
+        <text class="d-s" x="125" y="313" text-anchor="middle">signed-in wallet, 10 a minute,</text>
+        <text class="d-s" x="125" y="329" text-anchor="middle">150 a day; claude-sonnet-5-5</text>
+        <path class="d-e" d="M125 350V366" marker-end="url(#ah)"/>
+        <rect class="d-box" x="20" y="370" width="210" height="44" rx="10"/>
+        <text class="d-t" x="125" y="397" text-anchor="middle">Text answer, no card</text>
+        <path class="d-e acc" d="M355 252V466" marker-end="url(#ah-acc)"/>
 
         <rect class="d-zone" x="8" y="440" width="464" height="216" rx="12"/>
         <text class="d-cap" x="22" y="460">Your browser</text>
         <rect class="d-box" x="70" y="470" width="340" height="62" rx="10"/>
-        <text class="d-t" x="240" y="492" text-anchor="middle">Code builds the card from the intent</text>
-        <text class="d-s" x="240" y="509" text-anchor="middle">same helpers as Invest and Borrow; to: your wallet;</text>
-        <text class="d-s" x="240" y="524" text-anchor="middle">max 500 test USDC; allowlist; 2 minute expiry</text>
+        <text class="d-t" x="240" y="492" text-anchor="middle">Code builds the card from your words</text>
+        <text class="d-s" x="240" y="509" text-anchor="middle">same helpers as Invest and Borrow;</text>
+        <text class="d-s" x="240" y="524" text-anchor="middle">max 500 test USDC (100 for a send); 2 minute expiry</text>
         <path class="d-e" d="M240 532V550" marker-end="url(#ah)"/>
         <rect class="d-box" x="70" y="554" width="340" height="44" rx="10"/>
         <text class="d-t" x="240" y="574" text-anchor="middle">Pre-check: every call simulated in order</text>
@@ -90,11 +90,11 @@
         <text class="d-t good" x="355" y="705" text-anchor="middle">Receipt saved to Activity</text>
       </svg>
     </div>
-    <figcaption><b>The model proposes; code builds; you sign.</b> The model can only return a validated intent such as "buy, Apple, 20 USDC". It never writes an address, an amount on the card, or transaction data. The server holds no keys and never signs.</figcaption>
+    <figcaption><b>You type; code builds; you sign.</b> A card comes only from an order you typed in a form the app knows. The model has no action tools and cannot make or change a card. The server holds no keys and never signs.</figcaption>
   </figure>
 
   <h2>The card and the pre-check</h2>
-  <p>A card shows the action, the asset, the amounts, the Stackday fee (or None), "to: your wallet" with the full address and a testnet label. Borrow cards add the health after and the liquidation price with the price fall that triggers it. The sentence above a card is written by code from the intent, never by the model.</p>
+  <p>A card shows the action, the asset, the amounts, the Stackday fee (or None), where it goes with the full address for a send or gift, and a testnet label. Borrow cards add the health after and the liquidation price with the price fall that triggers it. The sentence above a card is written by code, never by the model.</p>
   <p>When a card appears, every call on it is simulated in order on Base Sepolia from your connected wallet, in one request. The card then says one of three things:</p>
   <div class="table-wrap"><table>
     <thead><tr><th>Result</th><th>What you see</th><th>Confirm</th></tr></thead>
@@ -108,11 +108,11 @@
 
   <h2>Guardrails</h2>
   <ul>
-    <li><strong>No keys, no signing.</strong> The model only outputs intents. Your wallet shows its own prompt for every step.</li>
-    <li><strong>No receiver field.</strong> No intent has an address or "to" field, and an unknown field makes the whole intent fail. Withdrawals and borrows always go to your connected wallet.</li>
-    <li><strong>Caps.</strong> At most 500 test USDC per card. A borrow is refused if health afterwards would be below your chosen risk level.</li>
+    <li><strong>No keys, no signing.</strong> The model only writes text. Your wallet shows its own prompt for every step.</li>
+    <li><strong>Who gets it.</strong> Withdrawals and borrows always go to your connected wallet. Only a send or gift goes to someone else: the one Stackday ID, @username or (for a send) address you typed. A plain name never makes a card.</li>
+    <li><strong>Caps.</strong> At most 500 test USDC per card and 100 for a send; repay, unlock, withdraw and stop earning have no cap. A borrow is refused if health afterwards would be below your chosen risk level.</li>
     <li><strong>Allowlist.</strong> Cards may only call USDC, Stackday's contracts, the mock sell desk, the listed asset tokens and your own vault.</li>
-    <li><strong>Untrusted text.</strong> Research text reaches the model inside an untrusted block, and no action is accepted in a turn that included it. Later turns see only a stub of that answer.</li>
+    <li><strong>Untrusted text.</strong> Research text reaches the model inside an untrusted block, and the model has no action to take, whatever the text says. Later turns see only a stub of that answer.</li>
     <li><strong>No personal advice.</strong> "What should I buy?" gets the general weekly views with the disclaimer and an explanation of the options.</li>
     <li><strong>Sign-in and limits.</strong> The chat needs the wallet sign-in. Each wallet gets 10 messages a minute and 150 a day; if the limit store cannot be reached, the chat refuses rather than running unlimited.</li>
     <li><strong>It never asks</strong> for a private key or recovery phrase.</li>
@@ -128,9 +128,14 @@
   <ul>
     <li><strong>Small testnet pools.</strong> Each Morpho market holds about 4 test USDC to lend and the sell desk holds about 5 test USDC, so larger borrows and sells are refused until the founder tops them up.</li>
     <li><strong>Selling is testnet only.</strong> On mainnet a sell needs a sell adapter (issue #35), planned after the deadline.</li>
-    <li><strong>Gift cards are not pre-checked</strong>, because they only open the Gifts page.</li>
-    <li><strong>Mistakes happen.</strong> The model can misunderstand. That is why the card, not the chat text, is what you check, and why nothing happens without your signature.</li>
+    <li><strong>A lost answer.</strong> If your wallet does not answer, or a transaction takes too long, the order may have gone through. The app remembers it for a day on this device and does not let the same order be confirmed again until the chain says what became of it, or you say it did not go out.</li>
+    <li><strong>Wrong network or account.</strong> Confirm is off unless your wallet is on Base Sepolia, and the wallet is asked again for its network and account right before every step.</li>
+    <li><strong>Where nothing can be sent.</strong> Stackday contracts and accounts, vaults, burn addresses and precompiles are refused. Use the person's @name, Stackday ID or wallet.</li>
+    <li><strong>One tab.</strong> Only one transaction at a time is asked of your wallet, but that is checked per browser tab. A page in another tab, another device and private payments are not covered.</li>
+    <li><strong>One approval for all recurring buys.</strong> With a second plan running, a card cannot promise how long each one runs, so it states the total that all of them may take. Over 500 test USDC it sends you to the Invest page.</li>
+    <li><strong>An order the app cannot read</strong> makes no card. You see one line to type instead, with the amount and asset you gave where they were clear. A small typo in the action or the asset gets a "Did you mean" button that types the corrected order for you.</li>
+    <li><strong>Mistakes happen.</strong> The model can be wrong. The card, not the chat text, is what you check, and why nothing happens without your signature.</li>
     <li><strong>How it was checked.</strong> The buy, recurring buy, stop, sell, borrow, repay and withdraw cards were sent and succeeded on a copy of Base Sepolia. The live model was not called from a developer machine.</li>
-    <li><strong>No model key, no chat.</strong> Without the server's model key the chat route answers that it is unavailable; the rest of the app is unaffected.</li>
+    <li><strong>No model key, no chat.</strong> Without the server's model key the assistant answers that it is unavailable; commands, orders and the rest of the app are unaffected.</li>
   </ul>
 </article>

@@ -12,6 +12,7 @@ import {
   Empty,
   Field,
   InfoTip,
+  LoadError,
   Money,
   Notice,
   PageHeader,
@@ -22,7 +23,8 @@ import {
   splitColor,
 } from "@/components/ui";
 import { payrollAbi } from "@/lib/abis";
-import { ADDR, ASSETS, SIP_FEE_BPS, assetByToken } from "@/lib/contracts";
+import { ADDR, ASSETS, assetByToken } from "@/lib/contracts";
+import { useFees } from "@/lib/useFees";
 import { assetForUsdc, fmtAsset, fmtHealth, fmtPct, fmtUsdc, intervalLabel, until } from "@/lib/format";
 import { useNames } from "@/lib/useAccount";
 import { usePortfolio } from "@/lib/usePortfolio";
@@ -34,16 +36,17 @@ import { splitToBps, type Split } from "@/lib/split";
 
 
 /** The fee only applies to the "every payday" plan; a one-time choice is free (Payroll.sol). */
-const feeOn = (usdc: bigint, recurring: boolean) => (recurring ? (usdc * SIP_FEE_BPS) / 10_000n : 0n);
+const feeOn = (usdc: bigint, recurring: boolean, sipBps: bigint) => (recurring ? (usdc * sipBps) / 10_000n : 0n);
 
 /** Least amount to accept for a SIP line: the reference price minus any fee, with 1% room. */
-function minOut(usdc: bigint, price: bigint | undefined, decimals: number, recurring: boolean) {
+function minOut(usdc: bigint, price: bigint | undefined, decimals: number, recurring: boolean, sipBps: bigint) {
   if (!price) return 0n;
-  const net = usdc - feeOn(usdc, recurring);
+  const net = usdc - feeOn(usdc, recurring, sipBps);
   return (assetForUsdc(net, price, decimals) * 99n) / 100n;
 }
 
 export default function PayPage() {
+  const { sip: SIP_FEE_BPS } = useFees();
   const viewer = useViewer();
   const p = usePortfolio(viewer.address);
   const tx = useTx();
@@ -76,7 +79,7 @@ export default function PayPage() {
         .filter((l) => !!l.pos)
         .map((l) => {
           const usdc = (amount * BigInt(l.bps)) / 10_000n;
-          const fee = feeOn(usdc, frequency === "always");
+          const fee = feeOn(usdc, frequency === "always", SIP_FEE_BPS);
           return {
             ...l,
             usdc,
@@ -84,7 +87,7 @@ export default function PayPage() {
             est: l.pos.price ? assetForUsdc(usdc - fee, l.pos.price, l.pos.asset.decimals) : 0n,
           };
         }),
-    [p.positions, plan, amount, frequency],
+    [p.positions, plan, amount, frequency, SIP_FEE_BPS],
   );
   const sipUsdc = legs.reduce((a, l) => a + l.usdc, 0n);
   const feeUsdc = legs.reduce((a, l) => a + l.fee, 0n);
@@ -94,13 +97,13 @@ export default function PayPage() {
     if (!claim) return;
     const tokens = legs.map((l) => l.pos.asset.token);
     const bps = legs.map((l) => l.bps);
-    let mins = legs.map((l) => minOut(l.usdc, l.pos.price, l.pos.asset.decimals, frequency === "always"));
+    let mins = legs.map((l) => minOut(l.usdc, l.pos.price, l.pos.asset.decimals, frequency === "always", SIP_FEE_BPS));
     if (p.emergencyActive && p.emergencyRule) {
       // The contract sends the whole SIP share to the loan's asset, so only that minimum applies.
       const rule = p.emergencyRule;
       const pos = p.positions.find((x) => x.asset.token.toLowerCase() === rule.asset.toLowerCase());
       const share = BigInt(Math.round(total * 100)) > rule.bps ? BigInt(Math.round(total * 100)) : rule.bps;
-      mins = [pos ? minOut((amount * share) / 10_000n, pos.price, pos.asset.decimals, frequency === "always") : 0n];
+      mins = [pos ? minOut((amount * share) / 10_000n, pos.price, pos.asset.decimals, frequency === "always", SIP_FEE_BPS) : 0n];
     }
     const calls: Call[] = [];
     if (frequency === "always") {
@@ -141,6 +144,9 @@ export default function PayPage() {
     );
 
   const ruleAsset = assetByToken(p.emergencyRule?.asset);
+  // Issue #108: a claim's minimum outputs come from prices, the saved plan and the emergency rule. All must
+  // be read first; a failed read is not "no plan" or "no rule".
+  const claimReady = !me || (p.known.claims && p.known.positions && p.known.sipPlan && p.known.emergency);
 
   return (
     <>
@@ -151,6 +157,7 @@ export default function PayPage() {
       />
 
       {!me && <Notice>Connect a wallet to see your salary.</Notice>}
+      <LoadError show={!!me && p.failed} onRetry={p.retry} what="your salary, plan or prices" />
 
       {due.map((s) => (
         <div
@@ -173,7 +180,9 @@ export default function PayPage() {
       ))}
 
       <Card title="Claim your salary">
-        {p.claims.length === 0 ? (
+        {me && !p.known.claims ? (
+          <Empty>{p.loading ? "Loading your salary…" : `Could not load your salary.`}</Empty>
+        ) : p.claims.length === 0 ? (
           <Empty>
             {me
               ? "Nothing to claim yet."
@@ -273,7 +282,7 @@ export default function PayPage() {
                 </Notice>
               ))}
 
-            <Button size="lg" className="w-full sm:w-auto" disabled={!viewer.canAct || tx.state.busy || !isAddress(to)} onClick={submit}>
+            <Button size="lg" className="w-full sm:w-auto" disabled={!viewer.canAct || !claimReady || tx.state.busy || !isAddress(to)} onClick={submit}>
               Claim {fmtUsdc(amount)} USDC
             </Button>
           </div>
@@ -282,7 +291,9 @@ export default function PayPage() {
       </Card>
 
       <Card title="Your payday plan">
-        {p.sipPlan.length === 0 ? (
+        {me && !p.known.sipPlan ? (
+          <Empty>{p.loading ? "Loading your payday plan…" : `Could not load your payday plan.`}</Empty>
+        ) : p.sipPlan.length === 0 ? (
           <Empty>No payday plan yet. Choose &quot;Every payday&quot; when you claim to set one.</Empty>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-4">

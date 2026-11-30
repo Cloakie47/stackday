@@ -15,6 +15,12 @@ export function fmtUsdc(v: bigint | undefined, decimals = 2) {
   return `${group(whole)}${decimals ? "." + padded : ""}`;
 }
 
+/**
+ * The dash shown in place of a number that could not be read or has not loaded yet. Never 0 (issue #108).
+ * Render it through <NotLoaded /> (components/ui.tsx), which also says "not loaded" to screen readers.
+ */
+export const NOT_LOADED = "–";
+
 /** Asset amount with up to 6 decimals shown, whatever the token's own decimals. */
 export function fmtAsset(v: bigint | undefined, tokenDecimals: number, show = 6) {
   if (v === undefined) return "…";
@@ -22,6 +28,13 @@ export function fmtAsset(v: bigint | undefined, tokenDecimals: number, show = 6)
   let f = frac.slice(0, show).replace(/0+$/, "");
   // Very small amounts (for example a few dollars of Bitcoin) would round to 0: show more digits instead.
   if (!f && whole === "0" && v > 0n) f = frac.slice(0, Math.min(tokenDecimals, 10)).replace(/0+$/, "");
+  return f ? `${group(whole)}.${f}` : group(whole);
+}
+
+/** Asset amount with every decimal it has: what a card shows is exactly what its calls move. */
+export function fmtAssetExact(v: bigint, tokenDecimals: number) {
+  const [whole, frac = ""] = formatUnits(v, tokenDecimals).split(".");
+  const f = frac.replace(/0+$/, "");
   return f ? `${group(whole)}.${f}` : group(whole);
 }
 

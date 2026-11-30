@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import deployment from "../deployment.json" with { type: "json" };
-import { ACTION_SCHEMAS, ASSET_SYMBOLS, parseAction, parseIntent } from "./intent.ts";
-import { ACTION_TOOLS } from "./tools.ts";
+import { ACTION_SCHEMAS, ASSET_SYMBOLS, parseAction } from "./intent.ts";
 
 test("the asset allowlist is exactly the deployed symbols", () => {
   assert.deepEqual([...ASSET_SYMBOLS], (deployment as { assetSymbols: string[] }).assetSymbols);
@@ -28,7 +27,6 @@ test("no intent can carry a receiver, address or to field: unknown fields refuse
     const keys = Object.keys(schema.shape);
     for (const bad of ["to", "receiver", "address"]) if (!(name === "send" && bad === "to")) assert.ok(!keys.includes(bad), `${name}.${bad}`);
   }
-  for (const t of ACTION_TOOLS) for (const bad of ["to", "receiver", "address"]) if (!(t.name === "send" && bad === "to")) assert.ok(!(bad in (t.input_schema.properties as object)));
   // send.to cannot hold an address in any form.
   const send = (to: unknown) => parseAction("send", { to, asset: "USDC", amount: "5", unit: "usdc", from: "wallet" }).ok;
   assert.equal(send({ kind: "id", id: "SD-ABCD2345" }), true);
@@ -63,9 +61,12 @@ test("earn and stop_earning: earn is capped at 500, stop_earning takes an amount
 });
 
 test("normalization: $, commas and a trailing USDC are stripped; bare tickers map to the app symbol only if it exists", () => {
-  const r = parseAction("buy", { asset: "nvda", usdc: "$1,00.50 USDC" });
-  assert.ok(r.ok);
-  if (r.ok) assert.deepEqual(r.intent.params, { asset: "mNVDA", usdc: "100.50" });
+  const r = parseAction("buy", { asset: "nvda", usdc: "$1,000.50 USDC" });
+  assert.ok(!r.ok, "over the cap");
+  for (const usdc of ["0,050", "1,5", "1,00.50", "1.000,50", "1,00", ",5", "1,0000"]) assert.equal(parseAction("buy", { asset: "nvda", usdc }).ok, false, usdc);
+  const big = parseAction("repay", { asset: "every_loan", usdc: "$1,000.50 USDC", all: false });
+  assert.ok(big.ok);
+  if (big.ok) assert.deepEqual(big.intent.params, { asset: "every_loan", usdc: "1000.50", all: false });
   const s = parseAction("sell", { asset: "AAPL", amount: "$20", unit: "usdc" });
   assert.ok(s.ok);
   if (s.ok) assert.deepEqual(s.intent.params, { asset: "mAAPL", amount: "20", unit: "usdc" });
@@ -95,7 +96,7 @@ test("amounts are plain decimals: no negatives, exponents, floats or hex", () =>
     assert.equal(parseAction("buy", { asset: "mAAPL", usdc }).ok, false, String(usdc));
   }
   // Formatting is normalized first (E5): spaces, commas, "$" and a trailing USDC.
-  for (const usdc of [" 20", "20 ", "1,00", "$20", "20 USDC"]) assert.equal(parseAction("buy", { asset: "mAAPL", usdc }).ok, true, usdc);
+  for (const usdc of [" 20", "20 ", "$20", "20 USDC"]) assert.equal(parseAction("buy", { asset: "mAAPL", usdc }).ok, true, usdc);
 });
 
 test("unknown, look-alike and address assets are refused (no case folding, no Unicode tricks)", () => {
@@ -123,9 +124,12 @@ test("a gift recipient is a Stackday ID or username, never an address", () => {
   }
 });
 
-test("parseIntent (the browser check) refuses extra top-level fields", () => {
-  assert.equal(parseIntent({ action: "buy", params: { asset: "mAAPL", usdc: "5" } }).ok, true);
-  assert.equal(parseIntent({ action: "buy", params: { asset: "mAAPL", usdc: "5" }, to: "0x9999999999999999999999999999999999999999" }).ok, false);
-  assert.equal(parseIntent("buy").ok, false);
-  assert.equal(parseIntent(null).ok, false);
+test("an action that does not exist, or that is no object, is refused", () => {
+  for (const name of ["", "Buy", "toString", "__proto__", "send_money"]) assert.equal(parseAction(name, { asset: "mAAPL", usdc: "5" }).ok, false, name);
+  for (const input of [null, undefined, "buy", 5, [], [{ asset: "mAAPL", usdc: "5" }]]) assert.equal(parseAction("buy", input).ok, false, JSON.stringify(input));
+});
+
+test("send: from is wallet, vault or auto, and auto when it is not said", () => {
+  const r = parseAction("send", { to: { kind: "id", id: "maria" }, asset: "USDC", amount: "5", unit: "usdc" });
+  assert.ok(r.ok && r.intent.action === "send" && r.intent.params.from === "auto");
 });

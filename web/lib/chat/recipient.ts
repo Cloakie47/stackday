@@ -1,16 +1,13 @@
 import { getAddress, isAddress } from "viem";
 import type { Address } from "../contracts.ts";
-import type { Intent } from "./intent.ts";
 
 /**
- * Who a gift or a send goes to (docs/features/CHAT-AND-GIFTS.md, 1.3). Pure helpers shared by the
- * server (agent.ts: was the recipient typed by the person in this message?) and the browser
- * (usePlan.ts: resolve it to exactly one wallet).
+ * Who a gift or a send goes to (docs/features/CHAT-AND-GIFTS.md, 1.3). Pure helpers of the browser:
+ * commands.ts reads the recipient from what the person typed, usePlan.ts resolves it to exactly one wallet.
  *
- * - An ID or username must appear in the person's own latest message, as a whole word. The model may
- *   only repeat it, never invent or pick one from research or tool text.
- * - A raw address is never written by the model. The browser takes the one 0x address in the person's
- *   own typed text, and refuses none, several, their own wallet or vault, or a bad checksum.
+ * - There are three forms: a whole 0x address, a Stackday ID, or @name. The assistant never supplies one.
+ * - An address is never part of an intent. usePlan takes the one 0x address in the text of the order,
+ *   and refuses none, several, the person's own wallet or vault, or a bad checksum.
  */
 
 export type PersonLike = { uid: string | null; username: string | null };
@@ -24,37 +21,65 @@ export function recipientName(asked: string, people: readonly PersonLike[]): str
   return `@${matches[0].username}`;
 }
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// ---- The person's own words -----------------------------------------------------------------------
+
+const INVISIBLE = /[​-‍⁠﻿]/;
+/** Emoji that say nothing. Only these, and only at the very end: any other one may mean "no". */
+const KIND_EMOJI = /^(?:\u{1f64f}|\u{1f680}|\u{1f44d}|\u{1f60a}|\u{1f642}|❤|\u{1f525}|\u{1f389}|\u{1f4b8}|\u{1f4b0}|️)$/u;
+
+function trimInvisible(w: string): string {
+  let a = 0;
+  let b = w.length;
+  while (a < b && INVISIBLE.test(w[a])) a++;
+  while (b > a && INVISIBLE.test(w[b - 1])) b--;
+  return w.slice(a, b);
+}
 
 /**
- * True when `id` (a Stackday ID or username, as the schema allows) is in the person's latest message
- * as a whole word: "SD-7KQ2M9XA", "@maria" or "maria". Case does not matter (IDs are read aloud and
- * typed in lower case too); nothing else is accepted, so a name the model saw elsewhere is refused.
+ * Harmless typing differences made plain: curly quotes, special spaces, zero-width characters at the edge
+ * of a word, a friendly emoji at the end, a full-width slash at the start. Anything else outside plain
+ * ASCII is kept, so the callers refuse it (a look-alike letter never becomes a real one). Linear time.
  */
-export function recipientInText(id: string, text: string): boolean {
-  if (!id) return false;
-  return new RegExp(`(^|[^A-Za-z0-9_-])@?${escape(id)}($|[^A-Za-z0-9_-])`, "i").test(text);
+export function cleanText(text: string): string {
+  const s = text
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/…/g, "...")
+    .replace(/[  -   　\t\r]/g, " ");
+  const chars = [...s.split(/(?<=\s)|(?=\s)/).map(trimInvisible).join("").trim()];
+  while (chars.length && (KIND_EMOJI.test(chars[chars.length - 1]) || /\s/.test(chars[chars.length - 1]))) chars.pop();
+  return chars.join("").replace(/^／/, "/");
+}
+
+/** One word without the punctuation around it. */
+export function bareWord(w: string): string {
+  let a = 0;
+  let b = w.length;
+  while (a < b && "[(<{`*,".includes(w[a])) a++;
+  while (b > a && "])>}`*,.!:;".includes(w[b - 1])) b--;
+  return w.slice(a, b);
+}
+
+/**
+ * The recipients a text names, in the only three forms there are: a whole 0x address (lower case here),
+ * a Stackday ID (upper case) or an @name (lower case, without the @). Distinct ones only. A bare word is
+ * never a recipient, and neither is an address inside a link.
+ */
+export function explicitRecipients(text: string): { address: string[]; id: string[] } {
+  const address = new Set<string>();
+  const id = new Set<string>();
+  for (const raw of cleanText(text).split(/\s+/)) {
+    const w = bareWord(raw.replace(/^to:(?=.)/i, ""));
+    if (/^0x[0-9a-f]{40}$/i.test(w)) address.add(w.toLowerCase());
+    else if (/^sd-[2-9a-hj-np-z]{8}$/i.test(w)) id.add(w.toUpperCase());
+    else if (/^@[a-z0-9_]{3,20}$/i.test(w)) id.add(w.slice(1).toLowerCase());
+  }
+  return { address: [...address], id: [...id] };
 }
 
 /** Every 0x address in a text, whole (not part of a longer hex run). */
 const ADDRESS_IN_TEXT = /(?<![0-9A-Za-z])0x[0-9a-fA-F]{40}(?![0-9A-Za-z])/g;
 export const addressesIn = (text: string): string[] => text.match(ADDRESS_IN_TEXT) ?? [];
-/** The server's check for a typed_address send: the latest message has at least one address. */
-export const hasTypedAddress = (text: string) => addressesIn(text).length > 0;
-
-/**
- * A gift or send must name a recipient the person typed in their latest message: the same ID or
- * username, or (typed_address) an address. Null when the intent passes, or has no recipient.
- */
-export function recipientProblem(intent: Intent, latest: string): string | null {
-  if (intent.action === "gift") return recipientInText(intent.params.recipient_id, latest) ? null : "gift recipient not in the latest user message";
-  if (intent.action === "send") {
-    const to = intent.params.to;
-    if (to.kind === "id") return recipientInText(to.id, latest) ? null : "send recipient not in the latest user message";
-    return hasTypedAddress(latest) ? null : "typed_address send without an address in the latest user message";
-  }
-  return null;
-}
 
 export type Resolved = { ok: true; address: Address } | { ok: false; reason: string };
 
@@ -100,3 +125,5 @@ export function pickRecipient(asked: string, people: readonly PersonWithWallet[]
 
 /** The last 6 hex characters of an address: what the person types before a raw-address send. */
 export const confirmSuffixOf = (address: string) => address.slice(-6);
+/** The last 4 characters of a Stackday ID: what the person types before a send or gift to an ID or @name. */
+export const idSuffixOf = (uid: string) => uid.slice(-4);

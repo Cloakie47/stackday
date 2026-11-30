@@ -2,10 +2,10 @@ import { ASSETS } from "../contracts.ts";
 import type { Intent } from "./intent.ts";
 
 /**
- * The sentence shown above a card. Written here in code from the validated intent; the model's own
- * text for a card turn is never shown, so the model never carries numbers next to a card. It stays
+ * The sentence shown above a card. Written here in code from the validated intent (no model
+ * takes part in a card). It stays
  * true whatever the card turns out to be (ready, refused, blocked by the pre-check, or a hand-off),
- * and holds no amounts and no addresses because it is kept in the history sent back to the model.
+ * and holds no amounts and no addresses because it is kept in the history the model may be sent.
  */
 
 const nameOf = (symbol: string) => ASSETS.find((a) => a.symbol === symbol)?.name ?? "that asset";

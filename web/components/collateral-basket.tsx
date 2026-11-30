@@ -15,6 +15,7 @@ import {
   FillAmount,
   HealthMeter,
   LabelTip,
+  LoadError,
   PillTabs,
   RiskNote,
   Row,
@@ -23,11 +24,15 @@ import {
   TxStatus,
   cx,
   splitColor,
+  NotLoaded,
+  Known,
+  Empty,
 } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import { HIGH_CAP_BPS, LEVELS, borrowCalls, createVaultCall, legOf, lockCalls, repayApprovalAmount, repayCalls, type Level } from "@/lib/actions";
 import { apyPpm, splitBorrow, splitRepay, summarize, yearly } from "@/lib/basket";
-import { MAX_UINT, ADDR, BORROW_FEE_BPS, feeLabel } from "@/lib/contracts";
+import { MAX_UINT, ADDR, feeLabel } from "@/lib/contracts";
+import { useFees } from "@/lib/useFees";
 import { assetForUsdc, assetValue, fmtAsset, fmtHealth, fmtUsdc, parseUsdc, usdcInput } from "@/lib/format";
 import type { Portfolio, Position } from "@/lib/usePortfolio";
 import { vaultBatch } from "@/lib/batch";
@@ -122,6 +127,7 @@ export function CollateralBasket({
   /** Which action the panel opens on, for links such as /borrow?tab=repay. */
   initialTab?: Tab;
 }) {
+  const { borrow: BORROW_FEE_BPS } = useFees();
   const viewer = useViewer();
   const tx = useTx();
   const me = viewer.address;
@@ -255,7 +261,11 @@ export function CollateralBasket({
   }
 
   const busy = tx.state.busy;
-  const can = viewer.canAct && !!vault;
+  // Issue #108: loans, collateral, holdings and the vault cap must all be read before any money action.
+  // A failed read is not a zero loan or an empty vault.
+  const known = !me || (p.known.positions && p.known.vault);
+  const can = viewer.canAct && !!vault && known;
+  const shown = (text: ReactNode) => (known ? text : <NotLoaded />);
   const weakestPos = positions.find((x) => x.debt > 0n && x.health !== undefined && x.health === positions.filter((y) => y.debt > 0n).reduce((m, y) => (y.health! < m ? y.health! : m), MAX_UINT));
 
   // ---- display only: rates and the before and after summary
@@ -319,32 +329,39 @@ export function CollateralBasket({
       {/* Market header and figures */}
       <div className="min-w-0 lg:col-start-1 lg:row-start-1">
         {head}
+        {me && (
+          <div className="mt-4">
+            <LoadError show={p.failed} onRetry={p.retry} what="your loans and collateral" />
+          </div>
+        )}
         <div className="mt-6 grid grid-cols-2 gap-x-6 gap-y-5 sm:mt-7 sm:grid-cols-4">
-          <Stat big label="Your loan" value={<DimCents text={`$${fmtUsdc(now.debt)}`} />} hint={`${fmtUsdc(owedTotal)} USDC owed`} />
+          <Stat big label="Your loan" value={shown(<DimCents text={`$${fmtUsdc(now.debt)}`} />)} hint={known ? `${fmtUsdc(owedTotal)} USDC owed` : "Could not load"} />
           <Stat
             big
             label="Available to borrow"
             tone="brand"
             tip={cashLimited ? `The lending markets have only $${fmtUsdc(highRoom)} to lend right now.` : "The most you can borrow now, within your borrow limit."}
-            value={<DimCents text={`$${fmtUsdc(now.available)}`} />}
-            hint={cashLimited ? <span className="text-warn">Limited by market cash</span> : `of $${fmtUsdc(now.limit > now.debt ? now.limit - now.debt : 0n)} max`}
+            value={shown(<DimCents text={`$${fmtUsdc(now.available)}`} />)}
+            hint={!known ? "Could not load" : cashLimited ? <span className="text-warn">Limited by market cash</span> : `of $${fmtUsdc(now.limit > now.debt ? now.limit - now.debt : 0n)} max`}
           />
           <Stat
             big
             label="Borrow rate"
             tip={`${rateNow.toFixed(2)}% Morpho interest, compounding, paid to lenders${fee > 0 ? `, plus a ${feeLabel(BORROW_FEE_BPS)} yearly ${BRAND.name} fee paid when you repay` : ""}. It moves with how much of the market is lent out.`}
-            value={`${(rateNow + fee).toFixed(2)}%`}
-            hint="a year, variable"
+            value={shown(`${(rateNow + fee).toFixed(2)}%`)}
+            hint={known ? "a year, variable" : "Could not load"}
           />
           <Stat
             big
             label="Health"
             tone={healthTone(now.health)}
             tip="Health of all your loans together. Each asset is its own market and can be liquidated on its own if its price falls far."
-            value={now.health !== undefined ? fmtHealth(now.health) : <span className="text-muted">–</span>}
+            value={!known ? <NotLoaded /> : now.health !== undefined ? fmtHealth(now.health) : <span className="text-muted">No loan</span>}
             hint={
-              now.health === undefined ? (
-                "No loan"
+              !known ? (
+                "Could not load"
+              ) : now.health === undefined ? (
+                "Nothing borrowed"
               ) : weakestPos && locked.length > 1 ? (
                 <LabelTip
                   label={`Weakest: ${weakestPos.asset.name} ${fmtHealth(now.weakest)}`}
@@ -362,7 +379,10 @@ export function CollateralBasket({
       <aside ref={panelRef} aria-label="Borrow and repay" className="min-w-0 scroll-mt-28 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:sticky lg:top-20">
         <div className="mb-3">{tabs}</div>
 
-        {tab === "borrow" && (
+        {/* Issue #108: every form below works from loans, collateral and the cap. Without them, say so. */}
+        {!known && <Empty>{p.loading ? "Loading your loans and collateral…" : "Could not load your loans and collateral. Use Try again above."}</Empty>}
+
+        {known && tab === "borrow" && (
           <div className="space-y-2">
             <div className="rounded-2xl border border-line bg-popover px-4 py-3.5">
               <div className="flex items-center justify-between text-[13px] text-muted">
@@ -384,7 +404,7 @@ export function CollateralBasket({
                   ))
                 )}
                 {locked.length > 3 && <span className="text-xs text-muted">+{locked.length - 3}</span>}
-                <span className="ml-auto text-[13px] font-medium tabular-nums">${fmtUsdc(now.locked)}</span>
+                <span className="ml-auto text-[13px] font-medium tabular-nums">{shown(`$${fmtUsdc(now.locked)}`)}</span>
               </div>
             </div>
 
@@ -490,7 +510,7 @@ export function CollateralBasket({
                     </span>
                   )}
                   <BeforeAfter
-                    from={now.health !== undefined ? fmtHealth(now.health) : "–"}
+                    from={now.health !== undefined ? fmtHealth(now.health) : "No loan"}
                     to={afterBorrow && borrow > 0n ? fmtHealth(afterBorrow.health) : undefined}
                     tone={afterBorrow ? healthTone(afterBorrow.health) : undefined}
                   />
@@ -547,7 +567,7 @@ export function CollateralBasket({
           </div>
         )}
 
-        {tab === "repay" && (
+        {known && tab === "repay" && (
           <div className="space-y-2">
             <div
               className={cx(
@@ -622,7 +642,7 @@ export function CollateralBasket({
           </div>
         )}
 
-        {tab === "lock" && (
+        {known && tab === "lock" && (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="mr-1 text-xs text-muted">Quick fill</span>
@@ -684,7 +704,7 @@ export function CollateralBasket({
               </Row>
             </div>
             {!vault && <p className="px-1 text-xs text-muted">Your vault is created in the same step.</p>}
-            <Button size="lg" className="w-full" disabled={!viewer.canAct || !(vault ?? p.predictedVault) || lockTotal === 0n || busy} onClick={doLock}>
+            <Button size="lg" className="w-full" disabled={!viewer.canAct || !known || !(vault ?? p.predictedVault) || lockTotal === 0n || busy} onClick={doLock}>
               Lock ${fmtUsdc(lockTotal)} as collateral
             </Button>
           </div>
@@ -745,11 +765,13 @@ export function CollateralBasket({
                       </div>
                     </td>
                     <td className="r">
-                      {fmtAsset(x.idle + x.collateral, x.asset.decimals, 4)} <span className="text-muted">{x.asset.symbol}</span>
+                      <Known known={x.known}>{fmtAsset(x.idle + x.collateral, x.asset.decimals, 4)}</Known> <span className="text-muted">{x.asset.symbol}</span>
                     </td>
-                    <td className="r">${fmtUsdc(x.value)}</td>
                     <td className="r">
-                      <UseAction x={x} free={freeOf(x)} onAdd={() => openPanel("lock", `lock-${x.asset.symbol}`)} />
+                      <Known known={x.known}>${fmtUsdc(x.value)}</Known>
+                    </td>
+                    <td className="r">
+                      {x.known ? <UseAction x={x} free={freeOf(x)} onAdd={() => openPanel("lock", `lock-${x.asset.symbol}`)} /> : <NotLoaded />}
                     </td>
                   </tr>
                 ))}
@@ -763,17 +785,25 @@ export function CollateralBasket({
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[13.5px] font-medium">{x.asset.name}</div>
                   <div className="truncate text-xs text-muted tabular-nums">
-                    {fmtAsset(x.idle + x.collateral, x.asset.decimals, 4)} in vault · ${fmtUsdc(x.value)}
+                    {x.known ? (
+                      <>
+                        {fmtAsset(x.idle + x.collateral, x.asset.decimals, 4)} in vault · ${fmtUsdc(x.value)}
+                      </>
+                    ) : (
+                      <>
+                        In vault: <NotLoaded />
+                      </>
+                    )}
                     {x.wallet > 0n ? ` · ${fmtAsset(x.wallet, x.asset.decimals, 4)} in wallet` : ""}
                   </div>
                 </div>
-                <UseAction x={x} free={freeOf(x)} onAdd={() => openPanel("lock", `lock-${x.asset.symbol}`)} />
+                {x.known ? <UseAction x={x} free={freeOf(x)} onAdd={() => openPanel("lock", `lock-${x.asset.symbol}`)} /> : <NotLoaded />}
               </li>
             ))}
           </ul>
           {parts.length > 0 && (
             <div className="flex items-center gap-4 border-t border-line-soft bg-hover px-4 py-3 sm:px-5">
-              <span className="shrink-0 text-xs text-muted">Locked ${fmtUsdc(now.locked)}</span>
+              <span className="shrink-0 text-xs text-muted">Locked {shown(`$${fmtUsdc(now.locked)}`)}</span>
               <div className="flex-1">
                 <SplitBar parts={parts.map((x, i) => ({ ...x, color: splitColor(i) }))} height={6} />
               </div>
@@ -786,13 +816,13 @@ export function CollateralBasket({
             <Stat
               label="Dividends"
               tip="After the issuer's 5% fee and up to 30% US withholding tax, reinvested into the token."
-              value={`+$${fmtUsdc(earnings.earn)}`}
+              value={shown(`+$${fmtUsdc(earnings.earn)}`)}
             />
-            <Stat label="Loan cost" tip={`Morpho interest plus the ${BRAND.name} fee.`} value={`−$${fmtUsdc(earnings.cost)}`} />
+            <Stat label="Loan cost" tip={`Morpho interest plus the ${BRAND.name} fee.`} value={shown(`−$${fmtUsdc(earnings.cost)}`)} />
             <Stat
               label="Net"
               tip="At today's prices, before any price moves."
-              value={`${earnings.net < 0n ? "−" : "+"}$${fmtUsdc(earnings.net < 0n ? -earnings.net : earnings.net)}`}
+              value={shown(`${earnings.net < 0n ? "−" : "+"}$${fmtUsdc(earnings.net < 0n ? -earnings.net : earnings.net)}`)}
             />
           </div>
           <p className="mt-3 text-xs text-muted">Estimate. Test tokens pay no dividends.</p>
