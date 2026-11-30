@@ -1,8 +1,8 @@
 import { ASSETS, type Asset } from "../contracts.ts";
 import { assetValue, fmtAsset, parseAmount } from "../format.ts";
-import { assetBySymbol, type PositionLike } from "./buildCalls.ts";
+import { assetBySymbol, usdcText, type PositionLike } from "./buildCalls.ts";
 import { commandChip, type Chip } from "./chips.ts";
-import { codesOf, DOLLARS_ONLY, readShape, stripLead, stripTail, tokenize, unknownWord, verbOf, type Amount, type Cmd, type PieceName, type Pieces, type Read, type Recipient } from "./grammar.ts";
+import { codesOf, DOLLARS_ONLY, near, nearAsset, readLead, readShape, stripTail, tokenize, unknownWord, VERB_WORDS, verbOf, type Amount, type Cmd, type Malformed, type PieceName, type Pieces, type Recipient, type Token } from "./grammar.ts";
 import { borrowMaxView, helpView, tickerView, balanceView, positionsView, type InfoContext } from "./info.ts";
 import { CARD_CAP_USDC, parseAction, SEND_CAP_UNITS, SEND_CAP_USDC, type Intent } from "./intent.ts";
 import { addressesIn, bareWord, cleanText, explicitRecipients, typedAddress } from "./recipient.ts";
@@ -137,7 +137,6 @@ const INFO_CMDS: ReadonlySet<Cmd> = new Set(["balance", "positions", "help"]);
 export const COMMANDS: CommandMeta[] = CMDS.map((c) => ({ name: DEFS[c].names[0], aliases: DEFS[c].names.slice(1), usage: DEFS[c].usage, description: DEFS[c].description, example: DEFS[c].example }));
 
 const cmdByName = (name: string): Cmd | undefined => CMDS.find((c) => DEFS[c].names.includes(name.toLowerCase()));
-const usageLine = (cmd: Cmd) => `Use: ${DEFS[cmd].usage} (for example ${DEFS[cmd].example}).`;
 const HELP: Chip = commandChip("/help", "/help", "question");
 
 export const tickerOf = tickerOfSymbol;
@@ -173,6 +172,63 @@ function render(cmd: Cmd, p: Pieces): string {
   if (cmd === "weekly" && p.weeks) out.push("for", String(p.weeks), "weeks");
   return out.join(" ");
 }
+
+/** A whole order in plain words, made of the pieces that are there and plain examples for the rest. It is always one the app reads. */
+function sentence(cmd: Cmd, p: Pieces): string {
+  const { forms } = DEFS[cmd];
+  const a = p.amount;
+  const usable = a && (a.k === "num" ? a.unit !== "tokens" || (forms.includes("tokens") && !!p.asset && p.asset !== "every_loan") : forms.includes(a.k) && (a.k !== "all" || cmd !== "send"));
+  const amount: Amount = !a || !usable ? { k: "num", v: "5", unit: "usd" } : a.k === "num" && a.unit === "bare" ? { ...a, unit: "usd" } : a;
+  const asset = p.asset && (p.asset !== "every_loan" || cmd === "repay") && (p.asset === "USDC" ? cmd === "send" || cmd === "withdraw" : true) && !lendingProblem(cmd, p) ? p.asset : "mNVDA";
+  const ticker = asset === "USDC" || asset === "every_loan" ? assetText(asset) : tickerOf(asset);
+  const what = amount.k === "num" && asset === "USDC" ? `${amount.v} USDC` : `${amountText(amount)} of ${ticker}`;
+  const to = p.to && !(cmd === "gift" && "address" in p.to) ? recipientText(p.to) : "@name";
+  switch (cmd) {
+    case "send":
+      return `send ${what} to ${to}${p.from ? ` from my ${p.from}` : ""}`;
+    case "gift":
+      return `gift ${amountText(amount)} ${p.box ? BOX_TEXT[p.box] : `of ${ticker}`} to ${to}`;
+    case "weekly":
+      return `buy ${what} ${EVERY_TEXT[p.every ?? "weekly"]} for ${p.weeks ?? 12} weeks`;
+    case "cancel_plan":
+      return `cancel my ${ticker} plan`;
+    case "earn":
+      return `earn ${amountText(amount)}`;
+    case "stop_earning":
+      return `unlend ${amountText(amount)}`;
+    case "borrow":
+      return `borrow ${amountText(amount)} against ${ticker}${p.risk ? ` at ${p.risk} risk` : ""}`;
+    default:
+      return `${cmd} ${what}`;
+  }
+}
+
+/** The pieces of a message that is no order, as far as each is there once and written right. Only for an example. */
+function loosePieces(t: readonly Token[]): Pieces {
+  const p: Pieces = {};
+  const one = (has: (x: Token) => boolean) => {
+    const hits = t.filter((x) => has(x) && !x.bad);
+    return hits.length === 1 ? hits[0] : undefined;
+  };
+  const amount = one((x) => !!x.amount);
+  const asset = one((x) => !!x.asset && x.code !== "D") ?? one((x) => x.code === "D");
+  const to = one((x) => !!x.to);
+  const box = one((x) => !!x.box);
+  if (amount) p.amount = amount.amount;
+  if (asset) p.asset = asset.asset;
+  else if (amount?.code === "U") p.asset = "USDC";
+  if (to && t.filter((x) => x.code === "R").length === 1) p.to = to.to;
+  if (box) p.box = box.box;
+  if (p.amount?.k === "num" && (p.amount.unit === "usd" || p.amount.unit === "bare") && AMBIGUOUS.test(p.amount.v)) delete p.amount;
+  return p;
+}
+
+const lendingProblem = (cmd: Cmd, p: Pieces) => {
+  const a = p.asset && p.asset !== "USDC" ? assetBySymbol(p.asset) : undefined;
+  return !!a && !a.borrowable && (cmd === "borrow" || cmd === "lock" || cmd === "unlock" || cmd === "repay");
+};
+/** "1.250" dollars: a thousand and a quarter in some countries, one and a quarter in others. */
+const AMBIGUOUS = /^[1-9]\d{0,2}\.\d{3}$/;
 
 /** The order so far in one line, with "?" for what is missing: "Send 1$ of SPCX to ?". Every question starts with it. */
 function soFar(cmd: Cmd, p: Pieces): string {
@@ -248,6 +304,10 @@ function askAmount(cmd: Cmd, p: Pieces, ctx: CommandContext): Ask {
   const a = p.asset && p.asset !== "USDC" ? assetBySymbol(p.asset) : undefined;
   if (p.amount?.k === "num" && p.amount.unit === "bare" && a) {
     const v = p.amount.v;
+    if (!forms.includes("tokens")) {
+      const usd: Pieces = { ...p, amount: { k: "num", v, unit: "usd" } };
+      return askWith("amount", cmd, p, `Is that ${v} dollars? Type dollars.`, earlyProblem(cmd, usd, ctx) ? [] : [commandChip(`${v}$`, render(cmd, usd))]);
+    }
     const chips = (["usd", "tokens"] as const)
       .map((unit) => ({ unit, p: { ...p, amount: { k: "num" as const, v, unit } } }))
       .filter((x) => !earlyProblem(cmd, x.p, ctx))
@@ -261,6 +321,8 @@ function askAmount(cmd: Cmd, p: Pieces, ctx: CommandContext): Ask {
   const base = { ...p };
   delete base.amount;
   const chips = [5, 10, 20, 50].map((n) => commandChip(`$${n}`, render(cmd, { ...base, amount: { k: "num", v: String(n), unit: "usd" } }), chipKind(cmd, { ...p, amount: { k: "all" } })));
+  const idle = cmd === "earn" && ready(ctx) ? ctx.info.vaultUsdc / 10_000n : 0n;
+  if (idle > 0n && idle <= BigInt(CARD_CAP_USDC * 100)) chips.unshift(commandChip(`All idle (${usdcText(idle * 10_000n)}$)`, render(cmd, { amount: { k: "num", v: usdcText(idle * 10_000n), unit: "usd" } })));
   if (forms.includes("all")) chips.push(commandChip("All", render(cmd, { ...base, amount: { k: "all" } })));
   return askWith("amount", cmd, p, question, chips);
 }
@@ -276,7 +338,7 @@ function amountProblem(cmd: Cmd, p: Pieces): string | null {
   if (!a) return null;
   const { forms } = DEFS[cmd];
   if (a.k === "num") {
-    if (a.unit === "bare") return !p.asset || p.asset === "USDC" ? null : forms.includes("tokens") ? "" : "That works in dollars only.";
+    if (a.unit === "bare") return !p.asset || p.asset === "USDC" ? null : "";
     return a.unit === "tokens" && !forms.includes("tokens") ? "That works in dollars only." : null;
   }
   if (a.k === "all" ? forms.includes("all") : forms.includes("percent")) return null;
@@ -322,7 +384,7 @@ const CAPPED: ReadonlySet<Cmd> = new Set(["buy", "weekly", "borrow", "gift", "ea
 function toIntent(cmd: Cmd, p: Pieces): CommandResult {
   const amt = p.amount;
   const usdc = amt?.k === "num" && amt.unit === "usd" ? amt.v : undefined;
-  if (amt?.k === "num" && amt.unit === "bare") return error(`I could not prepare that card. ${usageLine(cmd)}`, [HELP]);
+  if (amt?.k === "num" && amt.unit === "bare") return error(`I could not prepare that card. Type it like this: ${sentence(cmd, p)}`, [HELP]);
   const assetAmount = () => (amt!.k === "all" ? { amount: "100", unit: "percent" } : { amount: amt!.v, unit: amt!.k === "percent" ? "percent" : usdc ? "usdc" : "tokens" });
   let params: Record<string, unknown>;
   switch (cmd) {
@@ -363,20 +425,21 @@ function toIntent(cmd: Cmd, p: Pieces): CommandResult {
       return error("Unknown command. Type /help to see the commands.", [HELP]);
   }
   const r = parseAction(cmd === "weekly" ? "recurring_buy" : cmd, params);
-  if (!r.ok) return error(`I could not prepare that card. ${usageLine(cmd)}`, [HELP]);
+  if (!r.ok) return error(`I could not prepare that card. Type it like this: ${sentence(cmd, p)}`, [HELP]);
   return { kind: "intent", intent: r.intent, text: render(cmd, p) };
 }
 
 /** Problems that can be seen before anything is asked: too much for one card, invest only, a bad address. */
 function earlyProblem(cmd: Cmd, p: Pieces, ctx: CommandContext): string | null {
   const a = p.asset && p.asset !== "USDC" ? assetBySymbol(p.asset) : undefined;
-  if (a && !a.borrowable && (cmd === "borrow" || cmd === "lock" || cmd === "unlock" || cmd === "repay")) {
+  if (a && lendingProblem(cmd, p)) {
     const what = cmd === "borrow" ? "borrow against it" : cmd === "lock" ? "lock it as collateral" : cmd === "unlock" ? "unlock it" : "repay a loan on it";
     return `${a.name} is invest only: it has no lending market, so you cannot ${what}.`;
   }
   const amt = p.amount;
   const usdc = amt?.k === "num" && amt.unit === "usd" ? amt.v : undefined;
   if (amt?.k === "num" && amt.unit === "tokens" && a && (amt.v.split(".")[1] ?? "").length > a.decimals) return `${a.name} has at most ${a.decimals} decimals.`;
+  if (usdc && AMBIGUOUS.test(usdc)) return `${usdc} can be read in two ways. Write the amount like 5$ or 0.5.`;
   if (usdc && (usdc.split(".")[1] ?? "").length > 6) return "USDC has at most 6 decimals.";
   if (usdc && CAPPED.has(cmd) && Number(usdc) > CARD_CAP_USDC) return `One card can move at most ${CARD_CAP_USDC} test USDC. Try a smaller amount.`;
   if (cmd === "send") {
@@ -428,12 +491,13 @@ const ODD_SLASH = /^(?:[^\p{L}\p{N}\s"'`@$<(>]|[ㅤᅟᅠﾠ\s]){0,20}[/／∕�
 const ACTION_WORD =
   /\b(?:send|sent|transfer|transferred|pay|paid|give|gave|wire|move|moved|put|take|took|get|got|make|collect|charge|request|reach|go|goes|went|refund|reverse|undo|approve|buy|bought|purchase|invest|sell|sold|gift|withdraw|borrow|repay|lend|earn|lock|unlock|swap)(?:ing|s)?\b|\$|\busdc?\b|\bmoney\b/i;
 
+/** Longer text is refused whole. It is never cut and then read. */
+export const MAX_MESSAGE = 2000;
 export const DROPPED = "I dropped that order. Nothing was prepared. Start again when ready.";
 const drop = (): Interpreted => ({ result: note(DROPPED), draft: null });
 
 /** How a sentence that holds an order, but is not one, is answered when it must be answered in code. */
 const EXPLAIN = "I did not prepare anything, because that does not read as one plain order. Type just the order, for example: send 5 USDC to @maria, with the address or ID in place of @maria.";
-const dontKnow = (word: string | undefined) => (word ? `I did not understand "${word.replace(/0x[0-9a-f]{6,}/gi, "that address").slice(0, 24)}" there, so nothing was prepared.` : "I did not understand that order, so nothing was prepared.");
 
 /** A refusal when a message names more than one recipient, whatever else it says. */
 function twoRecipients(s: string): string | null {
@@ -450,24 +514,35 @@ const holdsRecipient = (s: string) => /0x[0-9a-f]{40}/i.test(s) || /\bsd-[a-z0-9
 const notPlain = (s: string) => s.length > MAX_ORDER || nonAscii(s) || /[?"`;]|(^|\s)'|'(\s|$)|(^|\n)\s*>/.test(s);
 
 /** Exact phrases of the app's own chips that only open a question. */
-const PHRASES: Record<string, [Cmd, Pieces]> = {
+const PHRASES = new Map<string, [Cmd, Pieces]>(Object.entries({
   "set up a weekly buy": ["weekly", {}],
   "repay my loan": ["repay", {}],
   "borrow against my holdings": ["borrow", {}],
   "earn interest on my idle usdc": ["earn", {}],
   "send usdc to a stackday id": ["send", { asset: "USDC" }],
-};
+}));
 
 /** Ordinary words that are never offered as "Did you mean @word?". */
-const ORDINARY = new Set("him her them me you someone everyone anyone everybody somebody whoever wallet vault savings friend charity mom dad mum family home work bank nobody myself the that this who buy sell send".split(" "));
+const ORDINARY = new Set("him her them me you someone everyone anyone everybody somebody whoever wallet vault savings friend charity mom dad mum family home work bank nobody myself the that this who buy sell send user username id address not and or nobody".split(" "));
 
+type Parsed = { cmd: Cmd; p: Pieces; malformed?: Malformed };
 type Order = { cmd: Cmd; out: Interpreted; p: Pieces };
 
-/** A message that is, word for word, one order of the table. Null when it is not. */
-function wholeOrder(body: string, st: State, open: boolean): Order | null {
-  if (notPlain(body)) return null;
-  const phrase = PHRASES[body.toLowerCase()];
-  if (phrase) return { cmd: phrase[0], p: phrase[1], out: finish(phrase[0], phrase[1], st) };
+/** "to @maria send 5$ nvda" as "send 5$ nvda to @maria". Anything else is returned as it is. */
+function recipientFirst(body: string): string {
+  const m = /^to\s+(\S+(?:\s+\S+){0,2}?)\s+(send|transfer|pay|gift)\s+(\S.*)$/is.exec(body);
+  if (!m) return body;
+  const who = tokenize("send", m[1]);
+  if (who.length !== 1 || !who[0].to) return body;
+  return tokenize("send", m[3]).some((x) => x.code === "R" || x.code === "to") ? body : `${m[2]} ${m[3]} to ${recipientText(who[0].to)}`;
+}
+
+/** The pieces of a message that is, word for word, one order of the table. Null when it is not. */
+function parse(text: string, open: boolean): Parsed | null {
+  if (notPlain(text)) return null;
+  const phrase = PHRASES.get(text.toLowerCase());
+  if (phrase) return { cmd: phrase[0], p: { ...phrase[1] } };
+  const body = recipientFirst(text);
   let v = verbOf(body);
   // "cancel my NVDA plan"
   const plan = !v && /^cancel\s+((?:my\s+|the\s+)?\S.*\splan)$/i.exec(body);
@@ -475,49 +550,116 @@ function wholeOrder(body: string, st: State, open: boolean): Order | null {
   // With a question open, "cancel ..." and "stop ..." speak about that order.
   if (!v || (open && /^(?:cancel|stop)\b/i.test(body))) return null;
   let { cmd } = v;
-  let t = tokenize(cmd, v.rest);
-  let r: Read | null = null;
-  if (cmd === "buy" && t.some((x) => x.code === "E")) {
-    cmd = "weekly";
-    t = tokenize(cmd, v.rest);
-  }
-  r = readShape(cmd, t);
+  const rest = cmd === "buy" ? v.rest.replace(/\sfor me$/i, "") : v.rest;
+  if (cmd === "buy" && tokenize(cmd, rest).some((x) => x.code === "E")) cmd = "weekly";
+  const r = readShape(cmd, tokenize(cmd, rest));
   if (!r) return null;
-  const p = r.p;
   // "pay" needs to say who, so "pay 10$" and "pay" are nothing.
   if (v.verb === "pay" && (!r.found.includes("to") || !r.found.some((k) => k === "amount" || k === "asset"))) return null;
-  if (r.malformed) return { cmd, p, out: { result: error(`${r.malformed.message} Nothing was prepared.`), draft: null } };
-  // "sell all" does not say of what: "all" only counts right next to what it is about.
-  if (p.amount?.k === "all" && !p.asset && cmd !== "repay" && cmd !== "stop_earning") delete p.amount;
-  return { cmd, p, out: finish(cmd, p, st) };
+  return { cmd, p: r.p, ...(r.malformed ? { malformed: r.malformed } : {}) };
 }
 
-/** Why a message that starts like an order is none, in code. Null when there is nothing useful to say. */
-function explain(body: string): string | null {
-  const two = twoRecipients(body);
-  if (two) return two;
-  if (notPlain(body)) return nonAscii(body) && /^(?:send|gift|transfer|pay|buy|sell)\b/i.test(body) ? "Plain letters and numbers only, please. Nothing was prepared." : null;
+/** A message that is, word for word, one order of the table. Null when it is not. */
+function wholeOrder(body: string, st: State, open: boolean): Order | null {
+  const r = parse(body, open);
+  if (!r) return null;
+  const { cmd, p } = r;
+  if (!r.malformed) return { cmd, p, out: finish(cmd, p, st) };
+  return { cmd, p, out: { result: error(`${r.malformed.message} Nothing was prepared. Type it like this: ${sentence(cmd, p)}`), draft: null } };
+}
+
+/** What a word of 2 or 3 letters that is close to a verb most likely meant: only for an example, never a chip. */
+const SHORT = new Map<string, string>([["bu", "buy"], ["by", "buy"], ["bye", "buy"], ["bui", "buy"], ["bay", "buy"], ["sel", "sell"], ["snd", "send"], ["sen", "send"], ["loc", "lock"], ["pa", "pay"], ["ern", "earn"]]);
+/** Verbs the app does not read, and the one to type instead. */
+const OTHER_VERB = new Map<string, Cmd>([["invest", "buy"], ["acquire", "buy"], ["give", "send"], ["wire", "send"], ["dump", "sell"], ["liquidate", "sell"], ["release", "unlock"], ["loan", "borrow"]]);
+
+/**
+ * A message with one slip in the verb or in the asset, corrected: the whole order to check, and one chip
+ * that types it. The amount and the recipient are the ones that were typed; only that one word changes.
+ */
+function didYouMean(body: string): CommandResult | null {
+  if (notPlain(body)) return null;
+  const words = body.split(/\s+/);
+  const first = words[0].toLowerCase().replace(/:$/, "");
   const v = verbOf(body);
-  if (!v) return null;
-  const t = tokenize(v.cmd, v.rest);
+  let fixed: string[];
+  if (!v) {
+    if (!/^[a-z]{4,}$/.test(first)) return null;
+    fixed = VERB_WORDS.filter((x) => x.length >= 4 && near(first, x)).map((x) => [x, ...words.slice(1)].join(" "));
+  } else {
+    // Only a word that is no piece and no filler word may be the mistyped one.
+    const bare = (w: string) => w.replace(/,$/, "");
+    fixed = words.flatMap((w, i) => {
+      const t = i > 0 ? tokenize(v.cmd, bare(w)) : [];
+      const symbol = t.length === 1 && (unknownWord(t) !== undefined || (t[0].code === "A" && t[0].bad)) ? nearAsset(bare(w)) : null;
+      return symbol ? [[...words.slice(0, i), tickerOf(symbol), ...words.slice(i + 1)].join(" ")] : [];
+    });
+  }
+  const read = new Map<string, Parsed>();
+  for (const f of fixed) {
+    const r = parse(f, false);
+    if (r && !r.malformed && (r.p.amount || r.p.asset || r.p.to)) read.set(render(r.cmd, r.p), r);
+  }
+  if (read.size !== 1) return null;
+  const [[text, r]] = read;
+  // What is missing stays missing: a chip never fills anything in.
+  const whole = DEFS[r.cmd].needs.every((k) => filled(r.cmd, r.p, k)) && amountProblem(r.cmd, r.p) === null;
+  const shown = whole ? sentence(r.cmd, r.p) : text;
+  return error(`Did you mean: ${shown}`, [commandChip(shown.replace(/0x[0-9a-f]{40}/i, (x) => `${x.slice(0, 6)}...${x.slice(-4)}`), text, chipKind(r.cmd, r.p))]);
+}
+
+/** The answer in code to a message that starts like an order and is none. Null when it does not start like one. */
+function explain(body: string): CommandResult | null {
+  const spoken = recipientFirst(body);
+  const v = verbOf(spoken);
+  const no = (why: string, cmd: Cmd, t: readonly Token[]) => error(`${why} Nothing was prepared. Type it like this: ${sentence(cmd, loosePieces(t))}`);
+  const first = /^[a-z]+/i.exec(spoken)?.[0].toLowerCase() ?? "";
+  const two = v ? twoRecipients(spoken) : null;
+  if (two) return error(two);
+  const short = spoken.slice(0, MAX_ORDER);
+  if (!v) {
+    if (notPlain(spoken)) return null;
+    const meant = SHORT.get(first);
+    const t = tokenize("send", spoken.slice(first.length));
+    const pieces = t.some((x) => x.amount || x.bad) || t.some((x) => x.to);
+    if (meant && pieces) return no(`I do not know "${first}".`, verbOf(meant)!.cmd, tokenize(verbOf(meant)!.cmd, spoken.slice(first.length)));
+    if (first === "deposit" && pieces) return error(`There is no deposit here. To earn interest on USDC, type it like this: ${sentence("earn", loosePieces(t))}`);
+    const other = OTHER_VERB.get(first);
+    return other && t.some((x) => x.amount) ? no(`I do not know "${first}".`, other, tokenize(other, spoken.slice(first.length))) : null;
+  }
+  const t = tokenize(v.cmd, spoken.length > MAX_ORDER ? "" : v.rest);
+  if (spoken.length > MAX_ORDER) return no("That is too long for an order.", v.cmd, t);
+  if (nonAscii(spoken)) return no("Plain letters and numbers only, please.", v.cmd, []);
+  if (/\?/.test(short)) return no("That reads as a question.", v.cmd, t);
+  const cmd = v.cmd === "send" && t.some((x) => x.code === "gift") ? "gift" : v.cmd;
+  const tokens = cmd === v.cmd ? t : tokenize(cmd, v.rest);
   const bad = t.find((x) => x.bad)?.bad;
-  if (bad) return `${bad.message} Nothing was prepared.`;
-  const usage = usageLine(v.cmd);
-  if (v.verb === "pay" && !t.some((x) => x.code === "R")) return null;
+  if (bad) return no(bad.message, cmd, tokens);
   if (v.cmd === "send" || v.cmd === "gift") {
     const i = t.findIndex((x, k) => x.code === "to" && t[k + 1] && t[k + 1].code !== "R");
-    const who = i >= 0 ? t[i + 1].raw : t.length > 1 && /^[a-z0-9_]{3,20}$/.test(t[0].code) && !unknownWord(t.slice(1)) && t.some((x) => x.amount) ? t[0].raw : undefined;
-    if (who !== undefined && t.some((x) => x.amount || x.asset || x.to)) {
-      const name = who.toLowerCase();
-      const forms = v.cmd === "gift" ? "@name or a Stackday ID" : "@name, a Stackday ID or an address";
-      return /^[a-z0-9_]{3,20}$/.test(name) && !ORDINARY.has(name) && !symbolOf(name) && !t.some((x) => x.to)
-        ? `Did you mean @${name}? Nothing was prepared. Type the whole order again with @${name}${v.cmd === "gift" ? " or a Stackday ID" : ", a Stackday ID or an address"}.`
-        : `I need to know exactly who it is for, so nothing was prepared. Use ${forms}, and only one.`;
-    }
-    if (t.some((x) => x.code === "R")) return `${dontKnow(unknownWord(t))} ${usage}`;
-    if (t[0]?.code === "me" && t.some((x) => x.amount)) return "A send goes to someone else. Nothing was prepared.";
+    const p = loosePieces(tokens);
+    const has = !!(p.amount || p.asset);
+    const word = i >= 0 && i === t.length - 2 ? t[i + 1].raw : undefined;
+    const id = word && /^sd[_ ]?([2-9a-hj-np-z]{8})$/i.exec(word)?.[1].toUpperCase();
+    if (id && has && !p.to) return error(`Did you mean SD-${id}? Nothing was prepared. If so, type it like this: ${sentence(cmd, { ...p, to: { id: `SD-${id}` } })}`);
+    const name = word?.toLowerCase() ?? "";
+    if (has && !p.to && /^[a-z0-9_]{3,20}$/.test(name) && !ORDINARY.has(name) && !symbolOf(name)) return error(`Did you mean @${name}? Nothing was prepared. If so, type it like this: ${sentence(cmd, { ...p, to: { id: name } })}`);
+    if (i >= 0 && has) return error(`I need to know exactly who it is for: one @name, Stackday ID${cmd === "gift" ? "" : " or address"}. Nothing was prepared. Type it like this: ${sentence(cmd, p)}`);
+    if (t[0]?.code === "me" && t.some((x) => x.amount)) return no("A send goes to someone else.", cmd, tokens);
   }
-  return null;
+  const word = unknownWord(t);
+  return no(word ? `I did not understand "${word.replace(/0x[0-9a-f]{6,}/gi, "that address").slice(0, 24)}".` : "I did not understand that order.", cmd, tokens);
+}
+
+/** Words that take an order back, put it off, ask about it or name another action. */
+const STOP_WORDS =
+  "no nope nah nay not never none nothing nobody dont don't doesn't cant can't wont won't cancel stop wait hold halt pause actually sorry wrong incorrect mistake error instead change changed undo abort quit exit oops whoops nvm nevermind forget hmm hm um umm uh huh what why how who whom when where which whether maybe perhaps later tomorrow today skip delete remove clear reset restart redo again back end finish done enough leave drop dropped ignore refuse reject decline deny negative false different other another rather but except without unless until if and or then also less more minus plus double half most some any every each max everything it that this them him her me myself you idk unsure help hello hi hey bye thanks lol jk kidding same previous last give get put take make move add invest deposit swap trade dump close wire use short long".split(" ");
+/** One word that is none of these, not even mistyped or drawn out ("cancle", "nooo"), and that could be a name. */
+function loneWord(t: Token): boolean {
+  const w = t.code;
+  if (!/^[a-z][a-z0-9_]{1,19}$/.test(w) || unknownWord([t]) === undefined || VERB_WORDS.includes(w)) return false;
+  const short = w.replace(/(.)\1+/g, "$1");
+  return ![...STOP_WORDS, ...VERB_WORDS].some((x) => x === w || x.replace(/(.)\1+/g, "$1") === short || (x.length >= 3 && near(w, x)) || (x.length >= 4 && w.startsWith(x)));
 }
 
 /** The open question again, with the draft kept. */
@@ -551,8 +693,10 @@ function answer(d: Draft, s: string, st: State): Interpreted {
   }
   // One amount of a kind this command does not take ("all" for a buy).
   if (t.length === 1 && /^[NKPL]$/.test(t[0].code) && missing("amount") && DEFS[cmd].needs.includes("amount") && !readShape(cmd, t)) return again(d, st, t[0].bad?.message ?? (t[0].code === "K" ? "That works in dollars only." : "That works with an exact amount only."));
+  // One word that is no piece, no small word and no correction: perhaps a name. The order stays as it is.
+  if (t.length === 1 && loneWord(t[0])) return again(d, st, !had.to && (cmd === "send" || cmd === "gift") && filled(cmd, had, "asset") && had.amount ? `I did not understand "${t[0].raw}". If that is a name, type @${t[0].code}.` : `I did not understand "${t[0].raw}".`);
   const r = readShape(cmd, t);
-  if (!r || !r.found.length || t.some((x) => x.code === "money" || x.code === "plan" || x.code === "buy")) return drop();
+  if (!r || !r.found.length || t.some((x) => /^(?:money|plan|buy|me)$/.test(x.code))) return drop();
   const p = r.p;
   // The unit of an amount is not the asset again: "How much USDC?" "5 usdc".
   if (p.asset === "USDC" && had.asset === "USDC" && p.amount && t.length === 1) r.found.splice(r.found.indexOf("asset"), 1);
@@ -567,7 +711,6 @@ function answer(d: Draft, s: string, st: State): Interpreted {
     else if (m.unit === "bare" && DOLLARS_ONLY.has(cmd) && !p.asset) merged.amount = { ...m, unit: "usd" };
     // "send 5 tokens", then "USDC" or "NVDA": the unit stays as typed.
   }
-  if (m?.k === "all" && !merged.asset && cmd !== "repay" && cmd !== "stop_earning") return again(d, st, "Type the asset first.");
   return settle(d, merged, st);
 }
 
@@ -585,16 +728,17 @@ function question(s: string, ctx: CommandContext): CommandResult | undefined {
   const IS = "(?:whats|what's|what is)";
   if (/^(?:help|commands|show (?:me )?(?:the )?commands|what can you do)$/.test(low)) return infoResult("help", ctx);
   if (/^(?:(?:show (?:me )?)?(?:my )?balances?|(?:whats|what's|what is|what are) my balances?|how much (?:money|usdc|cash) do i have)$/.test(low)) return infoResult("balance", ctx);
-  if (/^(?:(?:show (?:me )?)?(?:my )?(?:positions|portfolio|holdings)|(?:show (?:me )?my|show me|my) stocks|what do i (?:own|have|hold))$/.test(low)) return infoResult("positions", ctx);
+  if (/^(?:(?:show (?:me )?)?(?:my )?(?:positions|portfolio|holdings)|(?:show (?:me )?my|show me|my) stocks|what do i (?:own|have|hold)|(?:show (?:me )?)?(?:my )?loans?|(?:whats|what's|what are|what is) my loans?)$/.test(low)) return infoResult("positions", ctx);
   const t = tokenize(null, body);
   const asset = t.find((x) => x.code === "A" && x.asset);
   if (!asset || t.filter((x) => x.code === "A").length > 1) return undefined;
   const codes = codesOf(t);
   const price = new RegExp(`^(?:${IS} )?(?:the )?(?:A price|price of A)$|^how much is A$`).test(codes);
   const borrow = /^(?:how much can i borrow against|max borrow|borrow max against|max borrow against) (?:my )?A$/.test(codes);
-  if (!price && !borrow) return undefined;
+  const held = /^how (?:much|many) A(?: (?:stock|token|coin|share)s?)? do i (?:own|have|hold)$/.test(codes);
+  if (!price && !borrow && !held) return undefined;
   if (!ready(ctx)) return noBalances(ctx);
-  return { kind: "info", view: price ? tickerView(asset.asset!, ctx.info)! : borrowMaxView(asset.asset!, ctx.info)! };
+  return { kind: "info", view: price || held ? tickerView(asset.asset!, ctx.info)! : borrowMaxView(asset.asset!, ctx.info)! };
 }
 
 /** "$NVDA" alone: that asset. */
@@ -622,15 +766,15 @@ function slashMessage(s: string, d: Draft | null, st: State): Interpreted {
   const name = /^\S+/.exec(body)![0].toLowerCase().replace(/\?+$/, "");
   const rest = body.slice(/^\S+/.exec(body)![0].length).trim();
   const cmd = cmdByName("/" + name);
-  if (cmd && INFO_CMDS.has(cmd)) return { result: rest ? error(`That command has extra words. ${usageLine(cmd)}`, [HELP]) : infoResult(cmd as "balance", st.ctx), draft: rest ? null : d };
+  if (cmd && INFO_CMDS.has(cmd)) return { result: rest ? error(`That has extra words. Type just ${DEFS[cmd].names[0]}`, [HELP]) : infoResult(cmd as "balance", st.ctx), draft: rest ? null : d };
   if (nonAscii(body)) return { result: error("Commands use plain letters and numbers only. Type it again without special characters."), draft: null };
   if (CANCEL.test(body)) return cancel(d, st.ctx);
   if (YES.test(body)) return d ? drop() : yes(st);
   // "/recurring" and the other names of a command read as its first one ("stop earning" is two words).
   const order = wholeOrder(cmd && !verbOf(body) ? `${DEFS[cmd].names[0].slice(1)} ${rest}` : body, st, false);
   if (order) return replace(order, d);
-  const v = verbOf(body);
-  if (v) return { result: error(explain(body) ?? `${dontKnow(notPlain(body) ? undefined : unknownWord(tokenize(v.cmd, v.rest)))} ${usageLine(v.cmd)}`, [HELP]), draft: null };
+  const why = didYouMean(body) ?? explain(body);
+  if (why) return { result: why, draft: null };
   if (!rest && !d && symbolOf(name)) return { result: ticker(`$${name}`, st.ctx)!, draft: null };
   return { result: error("Unknown command. Type /help to see the commands.", [HELP]), draft: null };
 }
@@ -643,10 +787,11 @@ const cancel = (d: Draft | null, ctx: CommandContext): Interpreted => ({
 const yes = (st: State): Interpreted => ({ result: note(st.ctx.cardOpen ? "Use the Confirm button on the card. I cannot confirm it for you." : "There is no card to confirm right now."), draft: null });
 
 const knownDraft = (d: Draft | null, st: State): Draft | null =>
-  d && st.now - d.at <= DRAFT_TTL_MS && (d.wallet ?? "").toLowerCase() === (st.ctx.wallet ?? "").toLowerCase() && CMDS.includes(d.command as Cmd) ? d : null;
+  d && d.at <= st.now && st.now - d.at <= DRAFT_TTL_MS && (d.wallet ?? "").toLowerCase() === (st.ctx.wallet ?? "").toLowerCase() && CMDS.includes(d.command as Cmd) ? d : null;
 
 function run(s: string, d: Draft | null, st: State): Interpreted {
-  const led = s.length > MAX_ORDER ? s : stripLead(s);
+  const lead = readLead(s);
+  const led = s.length > MAX_ORDER ? s : lead.rest;
   if (s.startsWith("/")) return slashMessage(s, d, st);
   if (led.startsWith("/")) return slashMessage(led, d, st);
   if (ODD_SLASH.test(s)) return { result: error("Start a command with a plain / and nothing before it. Type /help to see the commands.", [HELP]), draft: null };
@@ -658,13 +803,19 @@ function run(s: string, d: Draft | null, st: State): Interpreted {
   const t = d ? undefined : ticker(plain, st.ctx);
   if (t !== undefined) return { result: t, draft: null };
 
-  const body = stripTail(led);
+  // "can you send 5$ nvda to @maria?" asks for it. Any other question is a question.
+  const body = stripTail(lead.asked && /[^?!]\?$/.test(led) ? stripTail(led.slice(0, -1)) : led);
   const fresh = wholeOrder(body, st, !!d);
   if (fresh) return replace(fresh, d);
-  if (d) return answer(d, s, st);
+  if (d) {
+    const a = answer(d, s, st);
+    // "/borrow $NVDA" was only a look-up: what is no answer to it is read as if nothing was open.
+    const lookup = d.command === "borrow" && !!(d.pieces as Pieces).asset && !(d.pieces as Pieces).amount && !(d.pieces as Pieces).risk;
+    return lookup && a.result?.kind === "note" && a.result.message === DROPPED ? run(s, null, st) : a;
+  }
 
-  const why = verbOf(body) ? explain(body) : null;
-  if (why) return { result: error(why), draft: null };
+  const why = didYouMean(body) ?? explain(body);
+  if (why) return { result: why, draft: null };
 
   // An address, ID or @name on its own, with no open question.
   const r = explicitRecipients(body);
@@ -672,7 +823,7 @@ function run(s: string, d: Draft | null, st: State): Interpreted {
     const tokens = tokenize("send", body);
     if (tokens.filter((x) => x.code === "R").length === 1 && /^(?:to )?R$/.test(codesOf(tokens)) && tokens.every((x) => !x.bad)) return finish("send", { to: tokens.find((x) => x.to)!.to }, st);
     const read = readShape("send", tokens);
-    if (read?.p.to && read.p.amount) return { result: error('Start with the word "send" if you want to send it, for example: send 5 USDC to @maria. Nothing was prepared.'), draft: null };
+    if (read?.p.to && read.p.amount) return { result: error(`Start with the word "send" if you want to send it. Nothing was prepared. Type it like this: ${sentence("send", read.p)}`), draft: null };
   }
   return { result: null, draft: null };
 }
@@ -684,6 +835,7 @@ function run(s: string, d: Draft | null, st: State): Interpreted {
 export function interpret(text: string, draft: Draft | null, ctx: CommandContext): Interpreted {
   const st: State = { ctx, now: ctx.now ?? Date.now() };
   const d = knownDraft(draft, st);
+  if (text.length > MAX_MESSAGE && text.trim().length > MAX_MESSAGE) return { result: error(`That message is too long (${MAX_MESSAGE} characters at most), so none of it was read. Nothing was prepared.`), draft: null };
   const s = cleanText(text);
   if (!s) return { result: null, draft: d };
   const out = run(s, d, st);
