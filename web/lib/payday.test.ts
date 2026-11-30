@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { alreadyPaid, clearAsked, decideMode, hashUnknown, isCall, isWalletRejection, itemOf, markAsking, loadOrStartPayday, loadPayday, markSent, markStatus, newPayday, paydayComplete, savePayday, storageWorks, unknownPayments, type Member } from "./payday.ts";
+import { alreadyPaid, clearAsked, decideMode, feeUnknown, hashUnknown, setFee, isCall, isWalletRejection, itemOf, markAsking, loadOrStartPayday, loadPayday, markSent, markStatus, newPayday, paydayComplete, savePayday, storageWorks, unknownPayments, type Member } from "./payday.ts";
 
 const BOSS = "0x00000000000000000000000000000000000B0551";
 const A = "0x000000000000000000000000000000000000000A";
@@ -163,4 +163,30 @@ test("isWalletRejection: only a clear refusal counts", () => {
   assert.equal(isWalletRejection(new Error("HTTP request failed")), false);
   assert.equal(isWalletRejection(new Error("transaction underpriced")), false);
   assert.equal(isWalletRejection(undefined), false);
+});
+
+test("Justin's repro: a retry of a failed payment that returns no hash stays unknown, so it is never paid twice", () => {
+  let p = markStatus(markSent(newPayday(BOSS, 1), { wallet: A }, 1n, "normal", "0x1"), A, "failed");
+  p = markAsking(p, { wallet: A }, 1n, "normal");
+  const it = p.items[A.toLowerCase()]!;
+  assert.equal(hashUnknown(it), true, "the old reverted hash 0x1 does not count for this attempt");
+  assert.equal(alreadyPaid(p, A), true);
+  assert.equal(unknownPayments(p).length, 1, "Pay all stays blocked");
+  // "Check now" only looks up attempts that have their own hash, so nothing marks it failed again.
+  const checkable = unknownPayments(p).filter((i) => !hashUnknown(i));
+  assert.equal(checkable.length, 0);
+  // When the new hash arrives, the attempt is known again and can be looked up.
+  p = markSent(p, { wallet: A }, 1n, "normal", "0x2");
+  assert.equal(hashUnknown(p.items[A.toLowerCase()]!), false);
+  assert.deepEqual(p.items[A.toLowerCase()]!.txs, ["0x1", "0x2"]);
+});
+
+test("clearAsked only undoes an attempt that is still asking", () => {
+  const sentWithHash = markSent(newPayday(BOSS, 1), { wallet: A }, 1n, "normal", "0x1");
+  assert.equal(clearAsked(sentWithHash, A), sentWithHash, "a sent payment with its hash is never cleared");
+});
+
+test("a fee transfer asked with no hash blocks a second fee", () => {
+  const p = setFee(newPayday(BOSS, 1), { amount: "10000", carried: [], status: "sent", txs: ["0xold"], asking: true });
+  assert.equal(feeUnknown(p), true);
 });

@@ -297,7 +297,7 @@ export function PayNow({
         }
       }
       const fee = payday?.fee;
-      if (fee?.status === "sent" && fee.txs.length) {
+      if (fee?.status === "sent" && !fee.asking && fee.txs.length) {
         const feeHash = fee.txs[fee.txs.length - 1] as `0x${string}`;
         try {
           const r = await publicClient.getTransactionReceipt({ hash: feeHash });
@@ -321,7 +321,7 @@ export function PayNow({
     const fee = loadPayday(address)?.fee;
     if (!fee) return;
     const txs = hash && !fee.txs.includes(hash) ? [...fee.txs, hash] : fee.txs;
-    updatePayday((p) => setFee(p, { ...fee, status, txs }));
+    updatePayday((p) => setFee(p, { ...fee, status, txs, asking: false }));
     if (status === "confirmed") saveCarried(address, loadCarried(address).filter((f) => !fee.carried.includes(f.paydayId)));
   }
 
@@ -346,8 +346,13 @@ export function PayNow({
     setProgress({ done: 0, note: "Paying Stackday's 0.1% private payroll fee" });
     try {
       await pp.payFee(amount, {
-        onSent: (hash) => updatePayday((p) => setFee(p, { ...(p.fee ?? { amount: amount.toString(), carried: [], txs: [] }), status: "sent", txs: [...(p.fee?.txs ?? []), hash] })),
+        onAsking: () => updatePayday((p) => setFee(p, { ...(p.fee ?? { amount: amount.toString(), carried: list.map((f) => f.paydayId), txs: [] }), status: "sent", asking: true })),
+        onSent: (hash) => updatePayday((p) => setFee(p, { ...(p.fee ?? { amount: amount.toString(), carried: [], txs: [] }), status: "sent", asking: false, txs: [...(p.fee?.txs ?? []), hash] })),
         onConfirmed: (hash) => feeSettledAs("confirmed", hash),
+        onNoHash: (rejected) => {
+          // Refused in the wallet: nothing was sent, so it stays unpaid. Otherwise it stays unknown.
+          if (rejected) updatePayday((p) => (p.fee ? setFee(p, { ...p.fee, status: "unpaid", asking: false }) : p));
+        },
       });
     } finally {
       setProgress(undefined);
@@ -553,9 +558,11 @@ export function PayNow({
           <Button size="sm" variant="secondary" disabled={busy || !publicClient} onClick={checkUnknown}>
             {checking ? "Checking…" : "Check now"}
           </Button>
-          {payday?.fee?.status === "sent" && notFound[(payday.fee.txs[payday.fee.txs.length - 1] ?? "").toLowerCase()] && (
+          {payday?.fee?.status === "sent" && (payday.fee.asking || notFound[(payday.fee.txs[payday.fee.txs.length - 1] ?? "").toLowerCase()]) && (
             <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs text-muted">
-              <span>The chain does not know the fee transfer. If your wallet shows it cancelled or failed:</span>
+              <span>
+                {payday.fee.asking ? "Your wallet was asked for the fee transfer but returned no transaction." : "The chain does not know the fee transfer."} If your wallet shows it cancelled, failed or never sent:
+              </span>
               <Button
                 size="sm"
                 variant="secondary"

@@ -22,6 +22,12 @@ export type PaydayItem = {
   status: PayStatus;
   /** Transaction hashes sent for this payment, in order (the last one is the payment). */
   txs: string[];
+  /**
+   * True while the CURRENT attempt was handed to the wallet and no hash has come back for it. Then
+   * the outcome is unknown whatever older hashes in `txs` say, so an earlier reverted hash can never
+   * mark this attempt failed.
+   */
+  asking?: boolean;
 };
 
 /** The private payroll fee of this payday (lib/payrollFee.ts): one confidential transfer after the salaries. */
@@ -32,6 +38,8 @@ export type PaydayFee = {
   carried: number[];
   status: "unpaid" | PayStatus;
   txs: string[];
+  /** True while the current fee attempt was handed to the wallet and no hash has come back yet. */
+  asking?: boolean;
 };
 
 export type Payday = { id: number; employer: string; items: Record<string, PaydayItem>; fee?: PaydayFee };
@@ -66,7 +74,8 @@ export function setFee(p: Payday, fee: PaydayFee): Payday {
 
 export function markSent(p: Payday, m: { wallet: string; name?: string }, amount: bigint, mode: PayMode, hash: string): Payday {
   const prev = p.items[key(m.wallet)];
-  const txs = [...(prev && prev.status !== "failed" ? prev.txs : prev?.txs ?? []), hash];
+  const txs = [...(prev?.txs ?? []), hash];
+  // The hash of the current attempt has arrived: it is no longer "asking".
   return { ...p, items: { ...p.items, [key(m.wallet)]: { wallet: key(m.wallet), name: m.name, amount: amount.toString(), mode, status: "sent", txs } } };
 }
 
@@ -78,15 +87,15 @@ export function markSent(p: Payday, m: { wallet: string; name?: string }, amount
 export function markAsking(p: Payday, m: { wallet: string; name?: string }, amount: bigint, mode: PayMode): Payday {
   const prev = p.items[key(m.wallet)];
   const txs = prev?.txs ?? [];
-  return { ...p, items: { ...p.items, [key(m.wallet)]: { wallet: key(m.wallet), name: m.name, amount: amount.toString(), mode, status: "sent", txs } } };
+  return { ...p, items: { ...p.items, [key(m.wallet)]: { wallet: key(m.wallet), name: m.name, amount: amount.toString(), mode, status: "sent", txs, asking: true } } };
 }
 
 /** Removes a payment the wallet clearly refused (nothing was sent), so it can be paid later. */
 export function clearAsked(p: Payday, wallet: string): Payday {
   const it = p.items[key(wallet)];
-  if (!it || it.status !== "sent") return p;
+  if (!it || it.status !== "sent" || !it.asking) return p;
   // A retry of an earlier failed payment goes back to "failed"; a first attempt is removed.
-  if (it.txs.length > 0) return { ...p, items: { ...p.items, [key(wallet)]: { ...it, status: "failed" } } };
+  if (it.txs.length > 0) return { ...p, items: { ...p.items, [key(wallet)]: { ...it, status: "failed", asking: false } } };
   const items = { ...p.items };
   delete items[key(wallet)];
   return { ...p, items };
@@ -101,13 +110,16 @@ export function isWalletRejection(e: unknown): boolean {
   return /user rejected|user denied|rejected the request|request rejected|denied transaction signature/i.test(text);
 }
 
-/** A "sent" payment with no hash at all: the wallet was asked but never returned one. */
-export const hashUnknown = (it: PaydayItem) => it.status === "sent" && it.txs.length === 0;
+/**
+ * A "sent" payment whose current attempt has no hash: the wallet was asked but never returned one.
+ * Older hashes do not count (a retry of a failed payment keeps them), so they are never checked for it.
+ */
+export const hashUnknown = (it: PaydayItem) => it.status === "sent" && (!!it.asking || it.txs.length === 0);
 
 export function markStatus(p: Payday, wallet: string, status: PayStatus): Payday {
   const it = p.items[key(wallet)];
   if (!it) return p;
-  return { ...p, items: { ...p.items, [key(wallet)]: { ...it, status } } };
+  return { ...p, items: { ...p.items, [key(wallet)]: { ...it, status, asking: false } } };
 }
 
 /**
