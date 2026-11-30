@@ -8,7 +8,7 @@ Live site: https://stackday-rho.vercel.app (Base Sepolia testnet demo)
 
 New here? Read docs/START-HERE.md first.
 
-Status: contracts are deployed on Base Sepolia (testnet) and the web app is live. Nothing is on Base mainnet and there has been no independent security audit. See docs/ANCHOR.md for what we are building and the status of each part, and docs/PLAN.md for the history.
+Status: contracts are deployed on Base Sepolia (testnet) and the web app is live. Nothing is on Base mainnet and there has been no independent security audit (audit pending). See docs/ANCHOR.md for what we are building and the status of each part, and docs/PLAN.md for the history.
 
 ## What it does
 
@@ -19,17 +19,21 @@ Status: contracts are deployed on Base Sepolia (testnet) and the web app is live
 - They can borrow USDC against what they hold through an existing Morpho market instead of selling. New buys stay free in the vault until the person locks them; locking each payday's buy makes the loan safer over time. Only the opt-in emergency rule locks a payday share automatically.
 - People without an employer can use the same vault, with one-time or recurring buys from their own wallet.
 - A dashboard shows holdings, plans and loans. A risk screen shows cost, limits, liquidation price and a stress test.
+- Private pay: a business can pay salaries with Fairblock confidential transfers, so the amounts are encrypted on chain (real, not mocked, on Base Sepolia; the keys stay in each person's browser).
+- Gift boxes: send test USDC as a box of one stock, your own mix, a surprise mix or a research pick, opened into the recipient's own vault.
+- A weekly research report and a Themes tab that suggests a split of assets by theme (information, not advice).
+- A chat assistant, on Base Sepolia only, that answers questions about your own balances, loans and the research, and turns an order you type into a card you check and sign in your own wallet. The AI only reads and explains; the cards are built in code.
 - Optional account database (Supabase): a unique name per wallet, saved team lists, and a daily attendance check-in.
 
 ## Revenue model
 
-Status: founder decision November 30, 2026: two small fees and no borrowing or lending fees. The figures are illustrations to show the size of each stream, not forecasts.
+Status: founder decision November 30, 2026 (issue #108, PR #106): 0.1 percent on recurring buys, 0.1 percent on private payroll paid by the business, and no borrow or earn fee from the next deployment. The live testnet charges 0.15 percent on recurring buys, 0.1 percent a year on loans and 0.1 percent a year on earning until then (plan: docs/REDEPLOY-PLAN.md). The screens read the fees from the deployed contracts (web/lib/useFees.ts), so they always show what is really charged. The figures below are illustrations to show the size of each stream, not forecasts.
 
 | Stream | Who pays | How it works | Status |
 |---|---|---|---|
 | 1. Recurring buy fee | The person investing | 0.1 percent of the USDC that a recurring plan puts into assets (an every payday plan, or a recurring buy). One-time buys, limit orders and take profit are free. Fixed in the contract, cannot be changed, never charged on salary paid out | Built. The live testnet still charges 0.15 percent until the next redeploy, which sets 0.1 percent. The app reads the fee from the contracts |
-| 2. Private payroll fee | The business | 0.1 percent of what a business actually pays privately in a payday, on top of salaries. Employees receive their full pay. Paid as one confidential (Fairblock) transfer per payday after the salaries, so the fee amount is encrypted too, and rounded up to the cent. No fee on adding money to a private balance, withdrawing, collecting or any private transfer outside payroll. Collected by the app, not on chain: paying through Fairblock directly avoids it | Built |
-| No borrowing or lending fees | Nobody | Borrowing against holdings and earning interest on idle USDC carry no Stackday fee. The contracts can still hold such a fee (capped at 0.2 percent); the next deployment sets both to 0 | The live testnet still charges 0.1 percent a year on each until the next redeploy |
+| 2. Private payroll fee | The business | 0.1 percent of what a business actually pays privately in a payday, on top of salaries. Employees receive their full pay. Paid as one confidential (Fairblock) transfer per payday after the salaries, so the fee amount is encrypted too, and rounded up to the next whole cent (web/lib/payrollFee.ts). No fee on adding money to a private balance, withdrawing, collecting or any private transfer outside payroll. Collected by the app, not on chain: paying through Fairblock directly avoids it | Built. Shown on Pay the team as "Stackday fee, 0.1% of private payroll". A fee that cannot be paid yet is kept as unpaid and collected with a later payday; it never blocks pay |
+| No borrow or earn fee | Nobody | From the next deployment, borrowing against holdings and earning interest on idle USDC carry no Stackday fee. The contracts can still hold such a fee (capped at 0.2 percent); the next deployment sets both to 0 (script/Deploy.s.sol) | Until the redeploy the live testnet charges 0.1 percent a year on loans and 0.1 percent a year of the amount earning, taken only from interest |
 | Later ideas | | A business subscription, a Stackday-curated Morpho lending vault, a Themes plan | Not built, after the competition |
 
 Rough sizes. Take a business with 20 employees paid 3,000 USDC a month, each investing 15 percent:
@@ -39,7 +43,7 @@ Rough sizes. Take a business with 20 employees paid 3,000 USDC a month, each inv
 
 What this shows: both fees are small on purpose, and private payroll is the larger line.
 
-Rules for any fee: fixed when the contract is deployed, visible on the site before the person confirms, never taken out of a vault, and never a way for anyone to change it later. Earning from lending and borrowing also makes Stackday look more like a lending business to regulators, which is the team's responsibility to check.
+Rules for any fee: on-chain fees are fixed when the contract is deployed and capped in code at 0.2 percent, every fee is visible on the site before the person confirms, none is taken out of a vault, from collateral or from salary paid out, and nobody can change a fee later. Charging nothing on lending and borrowing also keeps Stackday from looking like a lending business; checking the rules is still the team's responsibility.
 
 ## Run the tests (PowerShell)
 
@@ -61,7 +65,9 @@ Test files sit next to the code they test, named `*.test.ts`, and import it with
 
 ## What is mocked
 
-Everything in src/mocks is a mock for testnet and tests only: the asset tokens (stocks, BTC, ETH), their price feeds, the exchange, the sell desk (MockSellDesk, buys mock assets back for test USDC so the chat can demo selling), the interest venue and USDC (local tests only). The mocks have an owner so stress scenarios can be triggered. Payroll, SipRouter, GiftBox, VaultFactory, EmployeeVault and the adapters have no owner. The mock tokens pay no dividends.
+Everything in src/mocks/Mocks.sol is a mock for testnet and tests only: the asset tokens (MockStockToken, testnet stand-ins for the Coinbase tokenized stocks, the fund tokens, gold, cbBTC and WETH), their prices (MockPriceFeed, set by the demo wallet, not live), the exchange for buys (MockSwapAdapter, which trades at the feed price; the real SlipstreamSwapAdapter is for Base mainnet only), the sell desk (MockSellDesk, buys mock assets back for test USDC so the chat can demo selling), the interest venue (MockYieldVault) and USDC (MockUSDC, local tests only).
+
+Real on testnet: the Morpho markets (Morpho's own contract on Base Sepolia, with markets Stackday created and funded with test USDC), Circle test USDC, Fairblock confidential transfers for private pay, GiftBox and the rest of Stackday's own contracts. The mocks have an owner so stress scenarios can be triggered. Payroll, SipRouter, GiftBox, VaultFactory, EmployeeVault and the adapters have no owner. The mock tokens pay no dividends.
 
 Price charts (Invest page and Holdings) show REAL market prices of the real assets (for example Apple on Nasdaq, BTC/USD on Coinbase), drawn by TradingView's free widgets. They are for reference only: buys, loans and health on testnet use the mock price feeds above, and the page says so next to every chart.
 
@@ -161,7 +167,7 @@ MOCKS (testnet stand-ins, owned by the demo wallet so stress scenarios can be tr
 | Mock sell desk (buys mock assets back for test USDC) | 0xcDa9B568358c442FBB1Acf653Db19880a300dE87 |
 | Mock interest vault | 0x0541efCf235dF6e8d501B8FeF47b30721e242adb |
 
-Fees, fixed at deployment: the live testnet contracts charge 0.15 percent on recurring buys (one-time buys are free), 0.1 percent a year on the outstanding loan and 0.1 percent a year of the amount earning, taken only from interest. The next deployment sets 0.1 percent on recurring buys and 0 on borrowing and earning (founder decision November 30, 2026; plan in docs/REDEPLOY-PLAN.md). The 0.1 percent private payroll fee is collected by the app, paid by the business on top of salaries. Fee wallet on testnet: the demo wallet 0xC0F2c3CDd7D11FC9eC388ff2B2F57d81A38190df. Shortest payroll rhythm on testnet: 60 seconds (so a schedule can be shown in a demo). On mainnet it would be 1 day.
+Fees, fixed at deployment: the live testnet contracts charge 0.15 percent on recurring buys (one-time buys are free), 0.1 percent a year on the outstanding loan and 0.1 percent a year of the amount earning, taken only from interest. The next deployment sets 0.1 percent on recurring buys and 0 on borrowing and earning (founder decision November 30, 2026; plan in docs/REDEPLOY-PLAN.md). The 0.1 percent private payroll fee is collected by the app, paid by the business on top of salaries (employees receive their full pay). Fee wallet on testnet: the demo wallet 0xC0F2c3CDd7D11FC9eC388ff2B2F57d81A38190df. Shortest payroll rhythm on testnet: 60 seconds (so a schedule can be shown in a demo). On mainnet it would be 1 day.
 
 ### The judges' sequence on testnet (November 14, 2026)
 
@@ -230,7 +236,10 @@ Pages:
 - Invest: buy once or on a schedule without an employer, one plan per asset. Earn interest on idle USDC.
 - Borrow: borrow, repay, withdraw, and the emergency rule.
 - Risk: borrowing cost, borrow limit, loan health, liquidation price, repayment options, a stress test for 10, 20 and 30 percent gaps (plus your own), what paused collateral transfers do, price freshness, and the exact Morpho market used.
-- Payroll: treasury, team list, pay once or start a schedule, pause and resume, attendance, past paydays.
+- Payroll: treasury, team list, pay once or start a schedule, pause and resume, attendance, past paydays. Pay the team pays normal and private (Fairblock) salaries with one Pay all button that never pays anyone twice, and shows the 0.1 percent private payroll fee before you pay.
+- Research: the weekly report, and My themes.
+- Gifts: send, open, decline or take back a gift box.
+- Chat assistant: a dock on every app page, on Base Sepolia only.
 - Demo panel (testnet only): price drop, market closed and reopened lower, paused transfers, price recovery, quick payday. Only the demo wallet that owns the mocks can use the market switches.
 
 Run it on your computer (PowerShell):
@@ -325,7 +334,7 @@ What we ask testers: could you do the thing without help, did anything confuse o
 
 ## Security review (self-review, November 14, 2026)
 
-This is a review by the builder, not an independent audit.
+This is a review by the builder, not an independent audit (audit pending). Later fixes, including the wallet network check, payday safety, the recurring buy approval and the chat network gate, are listed in docs/SECURITY-CHECKLIST.md under "Release candidate checks".
 
 Fixed:
 
@@ -339,7 +348,7 @@ Not fixed, known limitations:
 
 - No independent audit. Do not use with real money.
 - A stranger can send tiny "paydays" to an address. They cannot take or block anything, but they add entries to that address's payday list. The app looks at the latest 60 entries, so heavy spam could hide an older unclaimed salary from the screen (it stays claimable).
-- A recurring payroll does not pay itself. Someone has to press the button when a payday is due: the employer, the employee, or an automation service. Until someone does, the payday waits. No automation service is set up.
+- A recurring payroll does not pay itself. Someone has to press the button when a payday is due: the employer, the employee, or the app's trigger bot (/api/keeper, a Vercel cron on weekdays at 16:00 UTC, which needs CRON_SECRET and KEEPER_PRIVATE_KEY set in Vercel). Until someone does, the payday waits.
 - If the treasury is short, a due payday waits. Employees are not guaranteed future paydays: nothing is locked in advance.
 - The emergency rule only acts when a salary is claimed. It is not automatic protection between paydays.
 - The mainnet exchange adapter buys from a single Aerodrome pool and has only been tested with a stock token. BTC and ETH on mainnet would need their own pools configured.
