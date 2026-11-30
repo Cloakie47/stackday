@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePublicClient } from "wagmi";
 import { Badge, Button, Card, Field, FillAmount, InfoTip, LabelTip, Notice, Row, Spinner } from "@/components/ui";
-import { isCents, readyToReceive, recordsCsv, toCents, useLastPrivateStepAt, usePrivatePay, usePrivateRecords, type PrivateRecord, type PrivateStatus } from "@/lib/confidential";
+import { addPrivateRecord, fmt6, isCents, readyToReceive, recordsCsv, replaceRecordTx, setRecordStatus, toCents, useLastPrivateStepAt, usePrivatePay, usePrivateRecords, type PrivateRecord, type PrivateStatus } from "@/lib/confidential";
+import { alreadyPaid, clearAsked, decideMode, hashUnknown, isWalletRejection, itemOf, loadOrStartPayday, loadPayday, markAsking, markSent, markStatus, paydayComplete, savePayday, storageWorks, unknownPayments, type Payday } from "@/lib/payday";
 import { fmtUsdc, parseUsdc, shortAddr } from "@/lib/format";
 
 type Member = { wallet: string; name: string; salary: string };
@@ -130,7 +132,9 @@ export function PrivateBalancePanel({ address, canAct, walletUsdc }: { address: 
  * Employer: pay the team once, now, in one list. Each person can be paid privately (Fairblock: the
  * amount is encrypted on chain, paid only from the employer's private balance) or the normal way
  * (Payroll contract, paid only from the treasury). People who have not turned on private pay are paid
- * the normal way. One "Pay all" button runs the normal payday first (one transaction), then the private ones.
+ * the normal way. One "Pay all" button runs the normal payday first (one transaction), then the
+ * private ones. The open payday (lib/payday.ts) makes retries safe: nobody is paid twice, every
+ * payment is saved when sent, and a private person is never paid publicly by a status change.
  */
 export function PayNow({
   team,
@@ -145,15 +149,48 @@ export function PayNow({
   canAct: boolean;
   /** Unpaid USDC in the employer's Payroll treasury: normal pay comes only from here. */
   treasury: bigint;
-  /** Pays these people through the Payroll contract; returns the transaction hash (or true) on success. */
-  onPayNormally: (members: Member[], payday: number) => Promise<boolean | string>;
+  /** Pays these people through the Payroll contract; `onSent` gets the hash before the receipt wait. Returns the hash (or true) on success. */
+  onPayNormally: (
+    members: Member[],
+    onSent: (hash: string) => void,
+    onReplaced: (hash: string) => void,
+    onAsking: () => void,
+    onFailed: (e: unknown) => void,
+  ) => Promise<boolean | string>;
   /** Moves this much from the wallet into the treasury. */
   onFundTreasury: (amount: bigint) => Promise<unknown>;
 }) {
   const pp = usePrivatePay(address);
+  const queryClient = useQueryClient();
+  const publicClient = usePublicClient();
   const [progress, setProgress] = useState<{ done: number; note: string }>();
-  // People the employer switched to normal pay although they could receive privately.
+  const [checking, setChecking] = useState(false);
+  // Sent payments whose transaction the chain does not know at all (dropped, or replaced by the wallet).
+  const [notFound, setNotFound] = useState<Record<string, boolean>>({});
+  const [payError, setPayError] = useState<string>();
+  // People the employer explicitly switched to normal pay although they could receive privately.
   const [publicOverride, setPublicOverride] = useState<Record<string, boolean>>({});
+  // The open payday (lib/payday.ts), kept in this browser across clicks and reloads.
+  const paydayKey = ["payday", address?.toLowerCase()];
+  const { data: payday = null } = useQuery({ queryKey: paydayKey, queryFn: () => loadPayday(address), enabled: !!address, staleTime: Infinity });
+  // Read the latest saved copy on every change, so two quick updates never overwrite each other.
+  const updatePayday = (f: (p: Payday) => Payday) => {
+    if (!address) return;
+    const next = f(loadOrStartPayday(address));
+    queryClient.setQueryData(paydayKey, next);
+    // A payment that cannot be saved could be paid again after a reload: stop paying anyone else.
+    if (!savePayday(next, address)) throw new Error("Your browser refused to save this payday, so Stackday stopped before paying anyone else. Allow site storage, reload and check the list.");
+  };
+  // Another tab of this site changed the payday: show it here too.
+  useEffect(() => {
+    if (!address) return;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === `stackday-payday-${address.toLowerCase()}`) queryClient.setQueryData(["payday", address.toLowerCase()], loadPayday(address));
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [address, queryClient]);
+
   const payable = team.filter((m) => parseUsdc(m.salary) > 0n);
   const ready = useQuery({
     queryKey: ["private-ready", payable.map((m) => m.wallet.toLowerCase()).sort().join(",")],
@@ -162,19 +199,35 @@ export function PayNow({
     refetchInterval: 30_000,
   });
   const status = pp.status;
-  const employerOn = status === "on";
   const lastStep = useLastPrivateStepAt(address, status === "processing");
   const blocked = privateBlockedReason(status, lastStep.data);
-  const isReady = (m: Member) => !!ready.data?.[m.wallet.toLowerCase()];
-  const isPrivate = (m: Member) => employerOn && isReady(m) && !publicOverride[m.wallet.toLowerCase()];
+  // undefined while unknown (loading, or the whole read failed).
+  // undefined (unknown, or still being confirmed) is never treated as "pay them normally".
+  const readyOf = (m: Member): boolean | undefined => (ready.isSuccess ? ready.data?.[m.wallet.toLowerCase()] : undefined);
   const amountOf = (m: Member) => parseUsdc(m.salary);
-  const privateList = payable.filter(isPrivate);
-  const normalList = payable.filter((m) => !isPrivate(m));
+
+  const decisions = payable.map((m) => ({
+    m,
+    paid: alreadyPaid(payday, m.wallet),
+    decision: decideMode(m.name || shortAddr(m.wallet), {
+      ready: readyOf(m),
+      employerStatus: status,
+      untickedByEmployer: !!publicOverride[m.wallet.toLowerCase()],
+      recorded: itemOf(payday, m.wallet),
+    }),
+  }));
+  const remaining = decisions.filter((d) => !d.paid);
+  const privateList = remaining.filter((d) => "mode" in d.decision && d.decision.mode === "private").map((d) => d.m);
+  const normalList = remaining.filter((d) => "mode" in d.decision && d.decision.mode === "normal").map((d) => d.m);
+  const blockedReasons = remaining.flatMap((d) => ("blocked" in d.decision ? [d.decision.blocked] : []));
+  const unknown = unknownPayments(payday);
+  const complete = paydayComplete(payday, payable);
   const privateTotal = privateList.reduce((a, m) => a + toCents(amountOf(m)), 0n);
   const normalTotal = normalList.reduce((a, m) => a + amountOf(m), 0n);
-  const busy = !!pp.busy || !canAct || !!progress;
+  const busy = !!pp.busy || !canAct || !!progress || checking;
   const unevenCents = privateList.some((m) => !isCents(amountOf(m)));
-  const anyReady = payable.some(isReady);
+  const anyReady = payable.some((m) => readyOf(m));
+  const paidCount = decisions.filter((d) => d.paid).length;
 
   // Each kind of pay comes from its own balance only. Short balances block Pay all with a one-click fix.
   const treasuryShort = normalTotal > treasury ? normalTotal - treasury : 0n;
@@ -182,23 +235,126 @@ export function PayNow({
   const privateShort =
     privateList.length === 0 ? 0n : privateSpendable === undefined ? undefined : privateTotal > privateSpendable ? toCents(privateTotal - privateSpendable + 9_999n) : 0n;
   const covered = treasuryShort === 0n && privateShort === 0n;
+  const canPay = covered && blockedReasons.length === 0 && unknown.length === 0 && remaining.length > 0;
   // Normal pay is one transaction. Fairblock takes one private payment at a time, each signed.
   const signatures = (normalList.length > 0 ? 1 : 0) + privateList.length;
 
-  function reasonFor(m: Member, ok: boolean): string {
-    if (ready.isLoading) return "Checking private pay…";
-    if (!ok) return "Paid the normal way: they have not turned on private pay in My pay yet";
-    if (status === "off") return "Private pay ready: turn on yours to pay them privately";
-    if (status === "confirming" || status === "processing") return "Private pay ready: waiting for your last private step to confirm";
-    return isPrivate(m) ? "Paid privately" : "Private pay ready";
+  function reasonFor(d: (typeof decisions)[number]): string {
+    const it = itemOf(payday, d.m.wallet);
+    if (d.paid && it) {
+      const how = it.mode === "private" ? "privately" : "the normal way";
+      return it.status === "confirmed" ? `Paid ${how} in this payday` : `Sent ${how}, checking the transaction`;
+    }
+    if ("blocked" in d.decision) return d.decision.blocked;
+    if (it?.status === "failed") return `The last payment failed; paid again ${it.mode === "private" ? "privately" : "the normal way"}`;
+    if (d.decision.mode === "private") return "Paid privately";
+    return readyOf(d.m) ? "Paid the normal way (you unticked Private)" : "Paid the normal way: they have not turned on private pay in My pay yet";
+  }
+
+  /** Looks up every "sent" payment on chain: confirmed, failed (can be paid again) or still unknown. */
+  async function checkUnknown() {
+    if (!publicClient || unknown.length === 0) return;
+    setChecking(true);
+    try {
+      for (const it of unknown) {
+        if (hashUnknown(it)) continue; // no hash to look up: only the employer can resolve it
+        const hash = it.txs[it.txs.length - 1] as `0x${string}`;
+        try {
+          const r = await publicClient.getTransactionReceipt({ hash });
+          const st = r.status === "success" ? "confirmed" : "failed";
+          updatePayday((p) => markStatus(p, it.wallet, st));
+          setRecordStatus(address, hash, st);
+        } catch {
+          // No receipt yet. If the chain does not know the transaction at all, offer the explicit
+          // "mark as not paid" step; otherwise it is pending and keeps blocking.
+          const known = await publicClient.getTransaction({ hash }).then(
+            () => true,
+            () => false,
+          );
+          setNotFound((n) => ({ ...n, [hash.toLowerCase()]: !known }));
+        }
+      }
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  /** Only after the employer confirms their wallet shows it cancelled or failed: lets the person be paid again. */
+  function markNotPaid(wallet: string, name: string, hash: string) {
+    const which = hash ? `The chain does not know transaction ${hash.slice(0, 10)}… right now.` : "The wallet returned no transaction for it.";
+    const ok = window.confirm(
+      `Mark the payment to ${name} as not paid?\n\nOnly do this if your wallet shows it as cancelled, failed or never sent. ${which} If it went through after all, ${name} would be paid twice.`,
+    );
+    if (!ok) return;
+    updatePayday((p) => markStatus(p, wallet, "failed"));
+    if (hash) setRecordStatus(address, hash, "failed");
   }
 
   async function payAll() {
-    const payday = Date.now();
+    if (!address || !canPay) return;
+    setPayError(undefined);
+    if (!storageWorks()) {
+      setPayError("Your browser blocks site storage, which Stackday needs to remember who was paid. Allow it and reload.");
+      return;
+    }
+    // One tab at a time: a second tab waits instead of paying the same people.
+    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+    if (locks) {
+      await locks.request(`stackday-payday-${address.toLowerCase()}`, { ifAvailable: true }, async (lock) => {
+        if (!lock) setPayError("Pay all is already running in another tab of this site.");
+        else await payAllLocked();
+      });
+    } else await payAllLocked();
+  }
+
+  async function payAllLocked() {
+    if (!address) return;
+    // Re-read the saved payday at click time: another tab may have paid someone since this page drew.
+    const fresh = loadPayday(address);
+    queryClient.setQueryData(paydayKey, fresh);
+    if ([...normalList, ...privateList].some((m) => alreadyPaid(fresh, m.wallet)) || unknownPayments(fresh).length > 0) {
+      setPayError("This payday changed in another tab. Check the list, then press Pay again.");
+      return;
+    }
     try {
+      if (!fresh) updatePayday((p) => p);
+      const day = loadOrStartPayday(address).id;
       if (normalList.length > 0) {
         setProgress({ done: 0, note: `Paying ${normalList.length} from your treasury` });
-        const ok = await onPayNormally(normalList, payday);
+        let sentHash: string | undefined;
+        let asked = false;
+        const ok = await onPayNormally(
+          normalList,
+          (hash) => {
+            const previous = sentHash;
+            sentHash = hash;
+            for (const m of normalList) {
+              updatePayday((p) => markSent(p, m, amountOf(m), "normal", hash));
+              // A wallet speed-up reports a new hash for the same payment: one record per person.
+              if (!previous) addPrivateRecord(address, { at: Date.now(), kind: "paid", who: m.wallet, name: m.name, amount: fmt6(amountOf(m)), tx: hash, payday: day, private: false, status: "sent" });
+            }
+            if (previous) replaceRecordTx(address, previous, hash);
+          },
+          (hash) => {
+            // The wallet cancelled or replaced it: nobody was paid by it, so they can be paid again.
+            for (const m of normalList) updatePayday((p) => markStatus(p, m.wallet, "failed"));
+            setRecordStatus(address, hash, "failed");
+          },
+          () => {
+            // Saved before the wallet answers, so a send without a returned hash is never paid twice.
+            asked = true;
+            for (const m of normalList) updatePayday((p) => markAsking(p, m, amountOf(m), "normal"));
+          },
+          (e) => {
+            // Refused in the wallet: nothing was sent. Any other error after asking stays "sent, hash unknown".
+            if (asked && !sentHash && isWalletRejection(e)) for (const m of normalList) updatePayday((p) => clearAsked(p, m.wallet));
+          },
+        );
+        if (ok && sentHash) {
+          for (const m of normalList) updatePayday((p) => markStatus(p, m.wallet, "confirmed"));
+          setRecordStatus(address, sentHash, "confirmed");
+        }
+        // A payment that was sent but not confirmed stays "sent" and is checked before any retry.
         if (!ok) return;
       }
       if (privateList.length > 0) {
@@ -206,36 +362,75 @@ export function PayNow({
         await pp.payMany(
           privateList.map((m) => ({ to: m.wallet, amount: toCents(amountOf(m)), name: m.name })),
           (done, note) => setProgress({ done, note }),
-          payday,
+          {
+            onSent: (item, hash) => {
+              updatePayday((p) => markSent(p, { wallet: item.to, name: item.name }, item.amount, "private", hash));
+              addPrivateRecord(address, { at: Date.now(), kind: "paid", who: item.to, name: item.name, amount: fmt6(item.amount), tx: hash, payday: day, private: true, status: "sent" });
+            },
+            onConfirmed: (item, hash) => {
+              updatePayday((p) => markStatus(p, item.to, "confirmed"));
+              setRecordStatus(address, hash, "confirmed");
+            },
+            onAsking: (item) => updatePayday((p) => markAsking(p, { wallet: item.to, name: item.name }, item.amount, "private")),
+            onNoHash: (item, rejected) => {
+              if (rejected) updatePayday((p) => clearAsked(p, item.to));
+            },
+          },
         );
       }
+    } catch (e) {
+      setPayError(e instanceof Error ? e.message : String(e));
     } finally {
       setProgress(undefined);
     }
+  }
+
+  function startNextPayday() {
+    if (!address) return;
+    savePayday(null, address);
+    queryClient.setQueryData(paydayKey, null);
+    setPublicOverride({});
   }
 
   if (payable.length === 0) return <Notice>Add team members with a salary to pay them.</Notice>;
 
   return (
     <div>
+      {payday && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-popover px-4 py-2.5 text-xs text-muted">
+          <span>
+            Payday started {new Date(payday.id).toLocaleString()}: {paidCount} of {payable.length} paid.
+            {complete ? " Everyone is paid." : " People already paid in it are never paid again."}
+          </span>
+          {complete && (
+            <Button size="sm" variant="secondary" disabled={busy} onClick={startNextPayday}>
+              Start the next payday
+            </Button>
+          )}
+        </div>
+      )}
       <div className="divide-y divide-line-soft rounded-2xl border border-line bg-popover">
-        {payable.map((m) => {
+        {decisions.map((d) => {
+          const m = d.m;
           const key = m.wallet.toLowerCase();
-          const ok = isReady(m);
-          const priv = isPrivate(m);
+          const recorded = itemOf(payday, m.wallet);
+          const priv = recorded ? recorded.mode === "private" : "mode" in d.decision ? d.decision.mode === "private" : !publicOverride[key] && !!readyOf(m);
+          // Only someone who can receive privately, and is not yet in this payday, can be unticked or ticked again.
+          const canToggle = !recorded && !!readyOf(m) && !busy;
           return (
             <div key={m.wallet} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
               <div className="min-w-0">
                 <div className="truncate text-[13px] font-medium">{m.name || shortAddr(m.wallet)}</div>
-                <div className="text-xs text-muted">{reasonFor(m, ok)}</div>
+                <div className={`text-xs ${"blocked" in d.decision && !d.paid ? "text-warn" : "text-muted"}`}>{reasonFor(d)}</div>
               </div>
               <div className="flex items-center gap-4">
-                <label className={`flex min-h-11 items-center gap-2 text-xs font-medium sm:min-h-9 ${ok && employerOn ? "cursor-pointer text-ink" : "cursor-not-allowed text-muted"}`}>
+                <label className={`flex min-h-11 items-center gap-2 text-xs font-medium sm:min-h-9 ${canToggle ? "cursor-pointer text-ink" : "cursor-not-allowed text-muted"}`}>
                   <input
                     type="checkbox"
                     className="h-4 w-4 accent-[var(--color-brand)]"
+                    aria-label={`Pay ${m.name || shortAddr(m.wallet)} privately`}
                     checked={priv}
-                    disabled={!ok || !employerOn || busy}
+                    disabled={!canToggle}
                     onChange={(e) => setPublicOverride((o) => ({ ...o, [key]: !e.target.checked }))}
                   />
                   Private
@@ -247,30 +442,60 @@ export function PayNow({
         })}
       </div>
 
-      {anyReady && blocked && <p className="mt-3 px-1 text-xs text-warn">{blocked} Until then everyone is paid the normal way.</p>}
+      {anyReady && blocked && <p className="mt-3 px-1 text-xs text-warn">{blocked}</p>}
+      {unknown.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-popover px-4 py-3">
+          <p className="max-w-md text-xs text-warn">
+            {unknown.length === 1 ? "One payment was sent" : `${unknown.length} payments were sent`} but not confirmed yet. Pay all waits until they are checked, so nobody is paid twice.
+          </p>
+          <Button size="sm" variant="secondary" disabled={busy || !publicClient} onClick={checkUnknown}>
+            {checking ? "Checking…" : "Check now"}
+          </Button>
+          {unknown.filter(hashUnknown).map((it) => (
+            <div key={`nohash-${it.wallet}`} className="flex w-full flex-wrap items-center justify-between gap-2 text-xs text-muted">
+              <span>Your wallet was asked to pay {it.name || shortAddr(it.wallet)} but returned no transaction. Check your wallet&apos;s activity. If nothing was sent:</span>
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => markNotPaid(it.wallet, it.name || shortAddr(it.wallet), "")}>
+                Mark as not paid
+              </Button>
+            </div>
+          ))}
+          {unknown
+            .filter((it) => !hashUnknown(it) && notFound[(it.txs[it.txs.length - 1] ?? "").toLowerCase()])
+            .map((it) => (
+              <div key={it.wallet} className="flex w-full flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                <span>The chain does not know the payment to {it.name || shortAddr(it.wallet)}. If your wallet shows it cancelled or failed:</span>
+                <Button size="sm" variant="secondary" disabled={busy} onClick={() => markNotPaid(it.wallet, it.name || shortAddr(it.wallet), it.txs[it.txs.length - 1] ?? "")}>
+                  Mark as not paid
+                </Button>
+              </div>
+            ))}
+        </div>
+      )}
 
-      <div className="mt-3 rounded-2xl border border-line bg-popover px-4 py-1.5">
-        <Row label={`Normal pay · ${normalList.length}`} tip="Paid only from your treasury.">
-          {fmtUsdc(normalTotal)} USDC
-        </Row>
-        <Row label="Treasury">
-          <span className={treasuryShort > 0n ? "text-danger" : ""}>{fmtUsdc(treasury)} USDC</span>
-        </Row>
-        {privateList.length > 0 && (
-          <>
-            <Row label={`Private pay · ${privateList.length}`} tip="Paid only from your private balance. Only each person can read their amount; wallet addresses still show.">
-              {fmtUsdc(privateTotal)} USDC
-            </Row>
-            <Row label="Private balance">
-              {privateSpendable === undefined ? (
-                <span className="text-muted">Hidden</span>
-              ) : (
-                <span className={privateShort && privateShort > 0n ? "text-danger" : ""}>{fmtUsdc(privateSpendable)} USDC</span>
-              )}
-            </Row>
-          </>
-        )}
-      </div>
+      {remaining.length > 0 && (
+        <div className="mt-3 rounded-2xl border border-line bg-popover px-4 py-1.5">
+          <Row label={`Normal pay · ${normalList.length}`} tip="Paid only from your treasury.">
+            {fmtUsdc(normalTotal)} USDC
+          </Row>
+          <Row label="Treasury">
+            <span className={treasuryShort > 0n ? "text-danger" : ""}>{fmtUsdc(treasury)} USDC</span>
+          </Row>
+          {privateList.length > 0 && (
+            <>
+              <Row label={`Private pay · ${privateList.length}`} tip="Paid only from your private balance. Only each person can read their amount; wallet addresses still show.">
+                {fmtUsdc(privateTotal)} USDC
+              </Row>
+              <Row label="Private balance">
+                {privateSpendable === undefined ? (
+                  <span className="text-muted">Hidden</span>
+                ) : (
+                  <span className={privateShort && privateShort > 0n ? "text-danger" : ""}>{fmtUsdc(privateSpendable)} USDC</span>
+                )}
+              </Row>
+            </>
+          )}
+        </div>
+      )}
 
       {(treasuryShort > 0n || privateShort !== 0n) && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-popover px-4 py-3">
@@ -301,15 +526,19 @@ export function PayNow({
       {privateList.length > 0 && <p className="mt-2 px-1 text-xs text-muted">Private pay hides amounts only. Wallet addresses still show.</p>}
       {unevenCents && <p className="mt-2 px-1 text-xs text-muted">Private amounts are rounded down to whole cents.</p>}
 
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Button size="lg" disabled={busy || !covered} onClick={payAll}>
-          Pay all {payable.length} · ${fmtUsdc(normalTotal + privateTotal)}
-        </Button>
-        <span className="inline-flex items-center gap-1 text-xs text-muted">
-          About {signatures} {signatures === 1 ? "signature" : "signatures"}
-          {privateList.length > 0 && <InfoTip label="Signatures">Fairblock sends one private payment at a time, each signed.</InfoTip>}
-        </span>
-      </div>
+      {!complete && (
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <Button size="lg" disabled={busy || !canPay} onClick={payAll}>
+            {paidCount > 0 ? `Pay the remaining ${remaining.length}` : `Pay all ${remaining.length}`} · ${fmtUsdc(normalTotal + privateTotal)}
+          </Button>
+          <span className="inline-flex items-center gap-1 text-xs text-muted">
+            About {signatures} {signatures === 1 ? "signature" : "signatures"}
+            {privateList.length > 0 && <InfoTip label="Signatures">Fairblock sends one private payment at a time, each signed.</InfoTip>}
+          </span>
+        </div>
+      )}
+      {payError && <p className="mt-3 px-1 text-[13px] text-danger">{payError}</p>}
+      {blockedReasons.length > 0 && <p className="mt-2 px-1 text-xs text-warn">Pay all waits: nobody with private pay on is ever paid the normal way unless you untick Private for them.</p>}
 
       {progress && (
         <p className="mt-3 flex items-center gap-2 text-[13px] text-muted">
@@ -395,6 +624,7 @@ export function PaydayLog({ address }: { address: string | undefined }) {
                       <span className="flex min-w-0 items-center gap-2">
                         <span className="truncate font-medium">{r.name || shortAddr(r.who ?? "")}</span>
                         <Badge tone={r.private ? "grow" : "neutral"}>{r.private ? "Private" : "Normal"}</Badge>
+                        {r.status && r.status !== "confirmed" && <Badge tone={r.status === "failed" ? "danger" : "warn"}>{r.status === "failed" ? "Failed" : "Sent, not confirmed"}</Badge>}
                       </span>
                       <span className="flex items-center gap-3">
                         <span className="tabular-nums">{r.amount} USDC</span>

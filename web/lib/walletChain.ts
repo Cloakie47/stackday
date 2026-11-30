@@ -46,9 +46,13 @@ export function chainCheckedSigner(
   wallet: Eip1193Provider,
   address: string,
   expected: number = CHAIN_ID,
-): JsonRpcSigner {
+): JsonRpcSigner & { onSent?: (hash: string, tx: TransactionRequest) => void; onAsking?: (tx: TransactionRequest) => void } {
   const provider = new ethers.BrowserProvider(wallet, { chainId: expected, name: "base-sepolia" });
   class Checked extends ethers.JsonRpcSigner {
+    /** Called with each hash the moment the wallet returns it, before any wait (payday records). */
+    onSent?: (hash: string, tx: TransactionRequest) => void;
+    /** Called right before the wallet is asked to send (after every check), for payday records. */
+    onAsking?: (tx: TransactionRequest) => void;
     override async sendUncheckedTransaction(tx: TransactionRequest): Promise<string> {
       // Order matters: ethers would estimate gas INSIDE super.sendUncheckedTransaction, after our
       // check, so a switch during estimation used to slip through. Estimate first (Fairblock sets no
@@ -65,7 +69,10 @@ export function chainCheckedSigner(
         }
       }
       await assertWalletChain((a) => wallet.request(a), expected);
-      return super.sendUncheckedTransaction({ ...tx, gasLimit, chainId: expected });
+      this.onAsking?.(tx);
+      const hash = await super.sendUncheckedTransaction({ ...tx, gasLimit, chainId: expected });
+      this.onSent?.(hash, tx);
+      return hash;
     }
   }
   return new Checked(provider, address);
