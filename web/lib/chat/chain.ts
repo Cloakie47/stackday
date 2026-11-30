@@ -1,5 +1,5 @@
-import { createPublicClient, erc20Abi, http, type ContractFunctionParameters } from "viem";
-import { baseSepolia } from "viem/chains";
+import { createPublicClient, erc20Abi, type ContractFunctionParameters } from "viem";
+import { CHAIN, transportFor } from "../network.ts";
 import { factoryAbi, lendingAdapterAbi, mockFeedAbi, routerAbi, vaultAbi } from "../abis.ts";
 import { ADDR, ASSETS, EARN_FEE_BPS, ZERO, type Address } from "../contracts.ts";
 import { earnFeeNow } from "./buildCalls.ts";
@@ -14,7 +14,7 @@ import type { Holding, Snapshot } from "./summary.ts";
 const PER = 10;
 
 export async function readSnapshot(wallet: Address): Promise<Snapshot> {
-  const client = createPublicClient({ chain: baseSepolia, transport: http(process.env.NEXT_PUBLIC_RPC_URL || "https://sepolia.base.org", { timeout: 8_000 }) });
+  const client = createPublicClient({ chain: CHAIN, transport: transportFor(undefined, { timeout: 8_000 }) });
   const vault = (await client.readContract({ address: ADDR.factory, abi: factoryAbi, functionName: "vaultOf", args: [wallet] })) as Address;
   const hasVault = vault !== ZERO;
   const v = hasVault ? vault : ZERO;

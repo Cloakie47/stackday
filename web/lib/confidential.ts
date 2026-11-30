@@ -16,6 +16,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWalletClient } from "wagmi";
 import type { ConfidentialTransferClient as Client } from "@fairblock/stabletrust";
 import { ADDR, CHAIN_ID } from "./contracts";
+import { FEATURES } from "./network";
 
 /** Fairblock state lives on the real Base Sepolia chain, so reads always go there. */
 const RPC = "https://sepolia.base.org";
@@ -259,6 +260,11 @@ export function usePrivatePay(address: string | undefined) {
     async (label: string, fn: (c: Client, s: Awaited<ReturnType<typeof signer>>) => Promise<unknown>, message: string) => {
       setError(undefined);
       setDone(undefined);
+      // Private pay is Base Sepolia only (lib/network.ts): never sign a Fairblock step on another network.
+      if (!FEATURES.privatePay) {
+        setError("Private pay is not available on this network.");
+        return false;
+      }
       setBusy(label);
       try {
         const [c, s] = await Promise.all([getClient(), signer()]);

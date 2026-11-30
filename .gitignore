@@ -19,3 +19,7 @@ out/
 
 # Local rehearsal output
 deployments/rehearsal.json
+
+# Mainnet deploy dry runs (simulated addresses, never a deployment)
+deployments/base-mainnet.DRY-RUN.json
+snapshots/

@@ -1,5 +1,6 @@
 import { createPublicClient, http } from "viem";
 import { baseSepolia } from "viem/chains";
+import { NETWORK } from "@/lib/network";
 import { configured, db, json, needSignIn, notConfigured, sessionWallet } from "@/lib/server/backend";
 import { ADDR } from "@/lib/contracts";
 import deployment from "@/lib/deployment.json";
@@ -20,6 +21,8 @@ const chain = createPublicClient({
 });
 
 export async function POST(request: Request) {
+  // Payments are verified on Base Sepolia only (lib/research/access/pay.ts): refuse on any other network.
+  if (NETWORK.isMainnet) return json({ error: "Research payments are not available on this network." }, 404);
   if (!configured()) return notConfigured();
   const wallet = sessionWallet(request);
   if (!wallet) return needSignIn();

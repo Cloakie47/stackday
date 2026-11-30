@@ -9,6 +9,7 @@ import { researchFlags } from "@/lib/research/flags";
 import { supabaseStore } from "@/lib/research/engine/store";
 import { configured, db, json, needSignIn, notConfigured, sessionWallet } from "@/lib/server/backend";
 import { limitWallet } from "@/lib/server/rate-limit";
+import { FEATURES } from "@/lib/network";
 import { dbRateLimitStore } from "@/lib/server/rate-limit-store";
 
 /**
@@ -30,6 +31,8 @@ const body = z.strictObject({
 });
 
 export async function POST(request: Request) {
+  // Off on Base mainnet (issue #108, decision 3), checked here and not only by hiding the dock.
+  if (!FEATURES.chat) return json({ error: "The assistant is not available on this network." }, 404);
   if (!configured()) return notConfigured();
   const wallet = sessionWallet(request);
   if (!wallet) return needSignIn();
