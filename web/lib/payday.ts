@@ -116,6 +116,42 @@ export function isWalletRejection(e: unknown): boolean {
  */
 export const hashUnknown = (it: PaydayItem) => it.status === "sent" && (!!it.asking || it.txs.length === 0);
 
+/**
+ * The outcome of ONE attempt: applied only if the stored entry is still that attempt (not asking,
+ * and its last hash is `hash`). A result that arrives late, or from another tab, after a new attempt
+ * started is ignored, so it can never turn the new attempt into "failed" and cause a second payment.
+ */
+export function markOutcome(p: Payday, wallet: string, hash: string, status: PayStatus): Payday {
+  const it = p.items[key(wallet)];
+  if (!it || it.asking || (it.txs[it.txs.length - 1] ?? "").toLowerCase() !== hash.toLowerCase()) return p;
+  return { ...p, items: { ...p.items, [key(wallet)]: { ...it, status } } };
+}
+
+/**
+ * The employer's answer for an attempt that returned no hash: "not paid" (failed, can be paid again)
+ * or "paid" (confirmed: they saw it go through). Applied only while that same attempt is still
+ * asking with the same earlier hashes (`txCount`), so a stale click never touches a newer attempt.
+ */
+export function resolveAsked(p: Payday, wallet: string, txCount: number, paid: boolean): Payday {
+  const it = p.items[key(wallet)];
+  if (!it || it.status !== "sent" || !hashUnknown(it) || it.txs.length !== txCount) return p;
+  return { ...p, items: { ...p.items, [key(wallet)]: { ...it, status: paid ? "confirmed" : "failed", asking: false } } };
+}
+
+/** The fee transfer's outcome for `hash`: ignored if a newer fee attempt is asking or has another hash. */
+export function feeOutcome(p: Payday, hash: string, status: "confirmed" | "failed"): Payday {
+  const fee = p.fee;
+  if (!fee || fee.asking || (fee.txs[fee.txs.length - 1] ?? "").toLowerCase() !== hash.toLowerCase()) return p;
+  return { ...p, fee: { ...fee, status } };
+}
+
+/** The employer's answer for a fee attempt that returned no hash; only while that attempt is still asking. */
+export function resolveFeeAsked(p: Payday, txCount: number, paid: boolean): Payday {
+  const fee = p.fee;
+  if (!fee || fee.status !== "sent" || !fee.asking || fee.txs.length !== txCount) return p;
+  return { ...p, fee: { ...fee, status: paid ? "confirmed" : "failed", asking: false } };
+}
+
 export function markStatus(p: Payday, wallet: string, status: PayStatus): Payday {
   const it = p.items[key(wallet)];
   if (!it) return p;

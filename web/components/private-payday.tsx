@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
 import { Badge, Button, Card, Field, FillAmount, InfoTip, LabelTip, Notice, Row, Spinner } from "@/components/ui";
 import { addPrivateRecord, fmt6, isCents, readyToReceive, recordsCsv, replaceRecordTx, setRecordStatus, toCents, useLastPrivateStepAt, usePrivatePay, usePrivateRecords, type PrivateRecord, type PrivateStatus } from "@/lib/confidential";
-import { alreadyPaid, clearAsked, decideMode, feeUnknown, hashUnknown, isWalletRejection, itemOf, loadOrStartPayday, loadPayday, markAsking, markSent, markStatus, paydayComplete, savePayday, setFee, storageWorks, unknownPayments, type Payday } from "@/lib/payday";
+import { alreadyPaid, clearAsked, decideMode, feeOutcome, feeUnknown, hashUnknown, isWalletRejection, itemOf, loadOrStartPayday, loadPayday, markAsking, markOutcome, markSent, paydayComplete, resolveAsked, resolveFeeAsked, savePayday, setFee, storageWorks, unknownPayments, type Payday } from "@/lib/payday";
 import { carriedTotal, carry, feeDue, feeSettled as feeIsSettled, feeToCarry, loadCarried, payrollFee, privatePaid, privatePartDone, saveCarried } from "@/lib/payrollFee";
 import { fmtUsdc, parseUsdc, shortAddr } from "@/lib/format";
 
@@ -284,7 +284,8 @@ export function PayNow({
         try {
           const r = await publicClient.getTransactionReceipt({ hash });
           const st = r.status === "success" ? "confirmed" : "failed";
-          updatePayday((p) => markStatus(p, it.wallet, st));
+          // Only the attempt this hash belongs to; a newer attempt (another tab) is left alone.
+          updatePayday((p) => markOutcome(p, it.wallet, hash, st));
           setRecordStatus(address, hash, st);
         } catch {
           // No receipt yet. If the chain does not know the transaction at all, offer the explicit
@@ -301,7 +302,7 @@ export function PayNow({
         const feeHash = fee.txs[fee.txs.length - 1] as `0x${string}`;
         try {
           const r = await publicClient.getTransactionReceipt({ hash: feeHash });
-          feeSettledAs(r.status === "success" ? "confirmed" : "failed");
+          feeSettledAs(r.status === "success" ? "confirmed" : "failed", feeHash);
         } catch {
           const known = await publicClient.getTransaction({ hash: feeHash }).then(
             () => true,
@@ -315,13 +316,20 @@ export function PayNow({
     }
   }
 
-  /** Marks the fee transfer's outcome; a confirmed fee also settles the carried fees it included. */
-  function feeSettledAs(status: "confirmed" | "failed", hash?: string) {
+  /**
+   * Settles the fee transfer. `live` is the payFee call that just mined this hash: it records the
+   * hash (the filter may have missed its send) and confirms. Any other caller (Check now, a button)
+   * only settles the exact attempt with this hash; a stale result for an older attempt is ignored.
+   */
+  function feeSettledAs(status: "confirmed" | "failed", hash: string, live = false) {
     if (!address) return;
-    const fee = loadPayday(address)?.fee;
-    if (!fee) return;
-    const txs = hash && !fee.txs.includes(hash) ? [...fee.txs, hash] : fee.txs;
-    updatePayday((p) => setFee(p, { ...fee, status, txs, asking: false }));
+    const before = loadPayday(address);
+    const fee = before?.fee;
+    if (!before || !fee) return;
+    const base = live ? setFee(before, { ...fee, txs: fee.txs.includes(hash) ? fee.txs : [...fee.txs, hash], asking: false }) : before;
+    const next = feeOutcome(base, hash, status);
+    if (next === base) return; // not this attempt: nothing changes
+    updatePayday(() => next);
     if (status === "confirmed") saveCarried(address, loadCarried(address).filter((f) => !fee.carried.includes(f.paydayId)));
   }
 
@@ -348,7 +356,7 @@ export function PayNow({
       await pp.payFee(amount, {
         onAsking: () => updatePayday((p) => setFee(p, { ...(p.fee ?? { amount: amount.toString(), carried: list.map((f) => f.paydayId), txs: [] }), status: "sent", asking: true })),
         onSent: (hash) => updatePayday((p) => setFee(p, { ...(p.fee ?? { amount: amount.toString(), carried: [], txs: [] }), status: "sent", asking: false, txs: [...(p.fee?.txs ?? []), hash] })),
-        onConfirmed: (hash) => feeSettledAs("confirmed", hash),
+        onConfirmed: (hash) => feeSettledAs("confirmed", hash, true),
         onNoHash: (rejected) => {
           // Refused in the wallet: nothing was sent, so it stays unpaid. Otherwise it stays unknown.
           if (rejected) updatePayday((p) => (p.fee ? setFee(p, { ...p.fee, status: "unpaid", asking: false }) : p));
@@ -378,14 +386,22 @@ export function PayNow({
   }
 
   /** Only after the employer confirms their wallet shows it cancelled or failed: lets the person be paid again. */
-  function markNotPaid(wallet: string, name: string, hash: string) {
+  function markNotPaid(wallet: string, name: string, hash: string, txCount: number) {
     const which = hash ? `The chain does not know transaction ${hash.slice(0, 10)}… right now.` : "The wallet returned no transaction for it.";
     const ok = window.confirm(
       `Mark the payment to ${name} as not paid?\n\nOnly do this if your wallet shows it as cancelled, failed or never sent. ${which} If it went through after all, ${name} would be paid twice.`,
     );
     if (!ok) return;
-    updatePayday((p) => markStatus(p, wallet, "failed"));
+    // Applied only if this is still the same attempt (another tab may have retried meanwhile).
+    updatePayday((p) => (hash ? markOutcome(p, wallet, hash, "failed") : resolveAsked(p, wallet, txCount, false)));
     if (hash) setRecordStatus(address, hash, "failed");
+  }
+
+  /** The employer saw a hashless payment go through (in the wallet or the explorer): record it as paid. */
+  function markPaidAnyway(wallet: string, name: string, txCount: number) {
+    const ok = window.confirm(`Mark the payment to ${name} as paid?\n\nOnly do this if your wallet or the explorer shows it went through. It will not be paid again in this payday.`);
+    if (!ok) return;
+    updatePayday((p) => resolveAsked(p, wallet, txCount, true));
   }
 
   async function payAll() {
@@ -435,7 +451,7 @@ export function PayNow({
           },
           (hash) => {
             // The wallet cancelled or replaced it: nobody was paid by it, so they can be paid again.
-            for (const m of normalList) updatePayday((p) => markStatus(p, m.wallet, "failed"));
+            for (const m of normalList) updatePayday((p) => markOutcome(p, m.wallet, hash, "failed"));
             setRecordStatus(address, hash, "failed");
           },
           () => {
@@ -449,7 +465,8 @@ export function PayNow({
           },
         );
         if (ok && sentHash) {
-          for (const m of normalList) updatePayday((p) => markStatus(p, m.wallet, "confirmed"));
+          const confirmedHash = sentHash;
+          for (const m of normalList) updatePayday((p) => markOutcome(p, m.wallet, confirmedHash, "confirmed"));
           setRecordStatus(address, sentHash, "confirmed");
         }
         // A payment that was sent but not confirmed stays "sent" and is checked before any retry.
@@ -467,7 +484,7 @@ export function PayNow({
               addPrivateRecord(address, { at: Date.now(), kind: "paid", who: item.to, name: item.name, amount: fmt6(item.amount), tx: hash, payday: day, private: true, status: "sent" });
             },
             onConfirmed: (item, hash) => {
-              updatePayday((p) => markStatus(p, item.to, "confirmed"));
+              updatePayday((p) => markOutcome(p, item.to, hash, "confirmed"));
               setRecordStatus(address, hash, "confirmed");
             },
             onAsking: (item) => updatePayday((p) => markAsking(p, { wallet: item.to, name: item.name }, item.amount, "private")),
@@ -568,19 +585,40 @@ export function PayNow({
                 variant="secondary"
                 disabled={busy}
                 onClick={() => {
-                  if (window.confirm("Mark Stackday's fee transfer as not paid? Only do this if your wallet shows it cancelled or failed. If it went through, the fee would be paid twice.")) feeSettledAs("failed");
+                  const fee = payday.fee!;
+                  if (!window.confirm("Mark Stackday's fee transfer as not paid? Only do this if your wallet shows it cancelled, failed or never sent. If it went through, the fee would be paid twice.")) return;
+                  if (fee.asking) updatePayday((p) => resolveFeeAsked(p, fee.txs.length, false));
+                  else feeSettledAs("failed", fee.txs[fee.txs.length - 1] ?? "");
                 }}
               >
                 Mark fee as not paid
               </Button>
+              {payday.fee.asking && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    const fee = payday.fee!;
+                    if (window.confirm("Mark Stackday's fee as paid? Only do this if your wallet or the explorer shows the fee transfer went through.")) updatePayday((p) => resolveFeeAsked(p, fee.txs.length, true));
+                  }}
+                >
+                  It went through
+                </Button>
+              )}
             </div>
           )}
           {unknown.filter(hashUnknown).map((it) => (
             <div key={`nohash-${it.wallet}`} className="flex w-full flex-wrap items-center justify-between gap-2 text-xs text-muted">
-              <span>Your wallet was asked to pay {it.name || shortAddr(it.wallet)} but returned no transaction. Check your wallet&apos;s activity. If nothing was sent:</span>
-              <Button size="sm" variant="secondary" disabled={busy} onClick={() => markNotPaid(it.wallet, it.name || shortAddr(it.wallet), "")}>
-                Mark as not paid
-              </Button>
+              <span>Your wallet was asked to pay {it.name || shortAddr(it.wallet)} but returned no transaction. Check your wallet&apos;s activity, then say what happened:</span>
+              <span className="flex gap-2">
+                <Button size="sm" variant="secondary" disabled={busy} onClick={() => markNotPaid(it.wallet, it.name || shortAddr(it.wallet), "", it.txs.length)}>
+                  Mark as not paid
+                </Button>
+                <Button size="sm" variant="secondary" disabled={busy} onClick={() => markPaidAnyway(it.wallet, it.name || shortAddr(it.wallet), it.txs.length)}>
+                  It went through
+                </Button>
+              </span>
             </div>
           ))}
           {unknown
@@ -588,7 +626,7 @@ export function PayNow({
             .map((it) => (
               <div key={it.wallet} className="flex w-full flex-wrap items-center justify-between gap-2 text-xs text-muted">
                 <span>The chain does not know the payment to {it.name || shortAddr(it.wallet)}. If your wallet shows it cancelled or failed:</span>
-                <Button size="sm" variant="secondary" disabled={busy} onClick={() => markNotPaid(it.wallet, it.name || shortAddr(it.wallet), it.txs[it.txs.length - 1] ?? "")}>
+                <Button size="sm" variant="secondary" disabled={busy} onClick={() => markNotPaid(it.wallet, it.name || shortAddr(it.wallet), it.txs[it.txs.length - 1] ?? "", it.txs.length)}>
                   Mark as not paid
                 </Button>
               </div>
