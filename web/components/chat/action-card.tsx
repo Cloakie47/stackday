@@ -231,7 +231,7 @@ export function ActionCard({
     receiptRef.current = onReceipt;
   });
   useEffect(() => {
-    if (!hold || busy || !client) return;
+    if (!hold || !client) return;
     let live = true;
     const look = async () => {
       const mined = await Promise.all(hold.hashes.map((hash): Promise<Mined> => client.getTransactionReceipt({ hash }).then((r) => r.status, () => null)));
@@ -248,7 +248,7 @@ export function ActionCard({
       live = false;
       clearInterval(id);
     };
-  }, [hold, busy, client, me, order]);
+  }, [hold, client, me, order]);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
