@@ -332,7 +332,7 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
 
   const send = useCallback(
     async (text: string, waited = false) => {
-      const userText = text.trim().slice(0, 2000);
+      const userText = text.trim();
       if (!userText || asking.current || signingNow.current || (held !== null && !waited) || !me || !session.signedIn) return;
       setInput("");
       setError(undefined);

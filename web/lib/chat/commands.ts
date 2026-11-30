@@ -177,9 +177,11 @@ function render(cmd: Cmd, p: Pieces): string {
 function sentence(cmd: Cmd, p: Pieces): string {
   const { forms } = DEFS[cmd];
   const a = p.amount;
-  const usable = a && (a.k === "num" ? a.unit !== "tokens" || (forms.includes("tokens") && !!p.asset && p.asset !== "every_loan") : forms.includes(a.k) && (a.k !== "all" || cmd !== "send"));
+  // A bare number next to an asset is not turned into dollars here: it may be tokens.
+  const unclear = a?.k === "num" && a.unit === "bare" && p.asset !== "USDC" && !!p.asset && forms.includes("tokens");
+  const usable = a && !unclear && (a.k === "num" ? a.unit !== "tokens" || (forms.includes("tokens") && !!p.asset && p.asset !== "every_loan") : forms.includes(a.k) && (a.k !== "all" || cmd !== "send"));
   const amount: Amount = !a || !usable ? { k: "num", v: "5", unit: "usd" } : a.k === "num" && a.unit === "bare" ? { ...a, unit: "usd" } : a;
-  const asset = p.asset && (p.asset !== "every_loan" || cmd === "repay") && (p.asset === "USDC" ? cmd === "send" || cmd === "withdraw" : true) && !lendingProblem(cmd, p) ? p.asset : "mNVDA";
+  const asset = p.asset && (p.asset !== "every_loan" || cmd === "repay") && (p.asset === "USDC" ? cmd === "send" || cmd === "withdraw" : true) && !lendingProblem(cmd, p) ? p.asset : !p.asset && (cmd === "send" || cmd === "withdraw") ? "USDC" : "mNVDA";
   const ticker = asset === "USDC" || asset === "every_loan" ? assetText(asset) : tickerOf(asset);
   const what = amount.k === "num" && asset === "USDC" ? `${amount.v} USDC` : `${amountText(amount)} of ${ticker}`;
   const to = p.to && !(cmd === "gift" && "address" in p.to) ? recipientText(p.to) : "@name";
@@ -214,7 +216,10 @@ function loosePieces(t: readonly Token[]): Pieces {
   const asset = one((x) => !!x.asset && x.code !== "D") ?? one((x) => x.code === "D");
   const to = one((x) => !!x.to);
   const box = one((x) => !!x.box);
-  if (amount) p.amount = amount.amount;
+  // Not "50 cents", not "all but one", not next to an amount that is written wrong.
+  const unit = amount && t[t.indexOf(amount) + 1];
+  const foreign = amount?.code === "N" && !!unit && unknownWord([unit]) !== undefined;
+  if (amount && !foreign && !t.some((x) => x.bad?.piece === "amount") && (amount.code !== "L" || unknownWord(t) === undefined)) p.amount = amount.amount;
   if (asset) p.asset = asset.asset;
   else if (amount?.code === "U") p.asset = "USDC";
   if (to && t.filter((x) => x.code === "R").length === 1) p.to = to.to;
@@ -350,16 +355,15 @@ const filled = (cmd: Cmd, p: Pieces, k: PieceName): boolean => p[k] !== undefine
 
 /** The next question for these pieces, or null when nothing is missing. */
 function nextQuestion(cmd: Cmd, p: Pieces, ctx: CommandContext): { ask: Ask; p: Pieces } | null {
+  const problem = amountProblem(cmd, p);
+  if (problem) {
+    const kept = { ...p };
+    delete kept.amount;
+    const q = nextQuestion(cmd, kept, ctx)!;
+    return { ask: { ...q.ask, question: `${problem} ${q.ask.question}` }, p: q.p };
+  }
   for (const k of DEFS[cmd].needs) {
-    if (k === "amount") {
-      const problem = amountProblem(cmd, p);
-      if (problem !== null) {
-        const kept = { ...p };
-        if (problem) delete kept.amount;
-        const q = askAmount(cmd, kept, ctx);
-        return { ask: problem ? { ...q, question: `${problem} ${q.question}` } : q, p: kept };
-      }
-    }
+    if (k === "amount" && problem === "") return { ask: askAmount(cmd, p, ctx), p };
     if (filled(cmd, p, k)) continue;
     if (k === "amount" && cmd === "borrow") continue; // /borrow $NVDA shows how much can be borrowed
     return { ask: k === "asset" ? askAsset(cmd, p, ctx) : k === "amount" ? askAmount(cmd, p, ctx) : k === "weeks" ? askWeeks(p) : askRecipient(cmd, p), p };
@@ -523,7 +527,7 @@ const PHRASES = new Map<string, [Cmd, Pieces]>(Object.entries({
 }));
 
 /** Ordinary words that are never offered as "Did you mean @word?". */
-const ORDINARY = new Set("him her them me you someone everyone anyone everybody somebody whoever wallet vault savings friend charity mom dad mum family home work bank nobody myself the that this who buy sell send user username id address not and or nobody".split(" "));
+const ORDINARY = new Set("him her them me you someone everyone anyone everybody somebody whoever wallet vault savings friend charity mom dad mum family home work bank nobody myself the that this who stackday buy sell send user username id address not and or nobody".split(" "));
 
 type Parsed = { cmd: Cmd; p: Pieces; malformed?: Malformed };
 type Order = { cmd: Cmd; out: Interpreted; p: Pieces };
@@ -610,12 +614,12 @@ function didYouMean(body: string): CommandResult | null {
 
 /** The answer in code to a message that starts like an order and is none. Null when it does not start like one. */
 function explain(body: string): CommandResult | null {
-  const spoken = recipientFirst(body);
+  const spoken = recipientFirst(body).replace(/^([a-z]+)[;,.!-]+\s*/i, "$1 ");
   const v = verbOf(spoken);
-  const no = (why: string, cmd: Cmd, t: readonly Token[]) => error(`${why} Nothing was prepared. Type it like this: ${sentence(cmd, loosePieces(t))}`);
+  const no = (why: string, cmd: Cmd, t: readonly Token[]) => error(`${why} Nothing was prepared. Type it like this: ${sentence(cmd, (cmd === "earn" || cmd === "stop_earning") && t.some((x) => x.code === "A") ? {} : loosePieces(t))}`);
   const first = /^[a-z]+/i.exec(spoken)?.[0].toLowerCase() ?? "";
   const two = v ? twoRecipients(spoken) : null;
-  if (two) return error(two);
+  if (v && two) return no(two, v.cmd, tokenize(v.cmd, spoken.length > MAX_ORDER ? "" : v.rest));
   const short = spoken.slice(0, MAX_ORDER);
   if (!v) {
     if (notPlain(spoken)) return null;
@@ -632,6 +636,7 @@ function explain(body: string): CommandResult | null {
   if (nonAscii(spoken)) return no("Plain letters and numbers only, please.", v.cmd, []);
   if (/\?/.test(short)) return no("That reads as a question.", v.cmd, t);
   const cmd = v.cmd === "send" && t.some((x) => x.code === "gift") ? "gift" : v.cmd;
+  if (v.verb === "pay" && !t.some((x) => x.code === "R") && t.some((x) => x.code === "loan" || x.code === "off" || x.code === "debt")) return no("I did not understand that order.", "repay", tokenize("repay", v.rest));
   const tokens = cmd === v.cmd ? t : tokenize(cmd, v.rest);
   const bad = t.find((x) => x.bad)?.bad;
   if (bad) return no(bad.message, cmd, tokens);
@@ -644,22 +649,24 @@ function explain(body: string): CommandResult | null {
     if (id && has && !p.to) return error(`Did you mean SD-${id}? Nothing was prepared. If so, type it like this: ${sentence(cmd, { ...p, to: { id: `SD-${id}` } })}`);
     const name = word?.toLowerCase() ?? "";
     if (has && !p.to && /^[a-z0-9_]{3,20}$/.test(name) && !ORDINARY.has(name) && !symbolOf(name)) return error(`Did you mean @${name}? Nothing was prepared. If so, type it like this: ${sentence(cmd, { ...p, to: { id: name } })}`);
-    if (i >= 0 && has) return error(`I need to know exactly who it is for: one @name, Stackday ID${cmd === "gift" ? "" : " or address"}. Nothing was prepared. Type it like this: ${sentence(cmd, p)}`);
+    if (i >= 0 && has) return error(`I need to know exactly who it is for: one @name${cmd === "gift" ? " or Stackday ID" : ", Stackday ID or address"}. Nothing was prepared. Type it like this: ${sentence(cmd, p)}`);
     if (t[0]?.code === "me" && t.some((x) => x.amount)) return no("A send goes to someone else.", cmd, tokens);
   }
   const word = unknownWord(t);
   return no(word ? `I did not understand "${word.replace(/0x[0-9a-f]{6,}/gi, "that address").slice(0, 24)}".` : "I did not understand that order.", cmd, tokens);
 }
 
-/** Words that take an order back, put it off, ask about it or name another action. */
-const STOP_WORDS =
-  "no nope nah nay not never none nothing nobody dont don't doesn't cant can't wont won't cancel stop wait hold halt pause actually sorry wrong incorrect mistake error instead change changed undo abort quit exit oops whoops nvm nevermind forget hmm hm um umm uh huh what why how who whom when where which whether maybe perhaps later tomorrow today skip delete remove clear reset restart redo again back end finish done enough leave drop dropped ignore refuse reject decline deny negative false different other another rather but except without unless until if and or then also less more minus plus double half most some any every each max everything it that this them him her me myself you idk unsure help hello hi hey bye thanks lol jk kidding same previous last give get put take make move add invest deposit swap trade dump close wire use short long".split(" ");
-/** One word that is none of these, not even mistyped or drawn out ("cancle", "nooo"), and that could be a name. */
+/** Words that take an order back or put it off: also when mistyped or drawn out ("cancle", "nooo"). */
+const STOP_WORDS = "no nope nah nay not never none nothing dont don't cant wont cancel stop wait hold actually sorry wrong incorrect mistake instead change undo abort quit exit oops whoops nvm nevermind forget".split(" ");
+/** Words that ask, doubt, or name something else. */
+const OTHER_WORDS =
+  "nobody doesn't can't won't halt pause error hmm hm um umm uh huh what why how who whom when where which whether maybe perhaps later tomorrow today skip delete remove clear reset restart redo again back end finish done enough leave drop dropped ignore refuse reject decline deny negative false different other another rather but except without unless until if and or then also less more minus plus double half most some any every each max everything it that this them him her me myself you idk unsure help hello hi hey bye thanks lol jk kidding same previous last give get put take make move add invest deposit swap trade dump close wire use short long surprise mix research pick".split(" ");
+/** One word that is none of these and could be a name. */
 function loneWord(t: Token): boolean {
   const w = t.code;
-  if (!/^[a-z][a-z0-9_]{1,19}$/.test(w) || unknownWord([t]) === undefined || VERB_WORDS.includes(w)) return false;
-  const short = w.replace(/(.)\1+/g, "$1");
-  return ![...STOP_WORDS, ...VERB_WORDS].some((x) => x === w || x.replace(/(.)\1+/g, "$1") === short || (x.length >= 3 && near(w, x)) || (x.length >= 4 && w.startsWith(x)));
+  if (!/^[a-z][a-z0-9_]{1,19}$/.test(w) || unknownWord([t]) === undefined || VERB_WORDS.includes(w) || OTHER_WORDS.includes(w)) return false;
+  const single = (x: string) => x.replace(/(.)\1+/g, "$1");
+  return !STOP_WORDS.some((x) => x === w || single(x) === single(w) || (x.length >= 3 && near(w, x)) || (x.length >= 4 && w.startsWith(x)));
 }
 
 /** The open question again, with the draft kept. */
@@ -694,7 +701,8 @@ function answer(d: Draft, s: string, st: State): Interpreted {
   // One amount of a kind this command does not take ("all" for a buy).
   if (t.length === 1 && /^[NKPL]$/.test(t[0].code) && missing("amount") && DEFS[cmd].needs.includes("amount") && !readShape(cmd, t)) return again(d, st, t[0].bad?.message ?? (t[0].code === "K" ? "That works in dollars only." : "That works with an exact amount only."));
   // One word that is no piece, no small word and no correction: perhaps a name. The order stays as it is.
-  if (t.length === 1 && loneWord(t[0])) return again(d, st, !had.to && (cmd === "send" || cmd === "gift") && filled(cmd, had, "asset") && had.amount ? `I did not understand "${t[0].raw}". If that is a name, type @${t[0].code}.` : `I did not understand "${t[0].raw}".`);
+  if (YES.test(body)) return again(d, st, "Nothing is ready to confirm yet.");
+  if (t.length === 1 && loneWord(t[0])) return again(d, st, !had.to && (cmd === "send" || cmd === "gift") && filled(cmd, had, "asset") && had.amount && /^[a-z0-9_]{3,20}$/.test(t[0].code) && !ORDINARY.has(t[0].code) ? `I did not understand "${t[0].raw}". If that is a name, type @${t[0].code}.` : `I did not understand "${t[0].raw}".`);
   const r = readShape(cmd, t);
   if (!r || !r.found.length || t.some((x) => /^(?:money|plan|buy|me)$/.test(x.code))) return drop();
   const p = r.p;

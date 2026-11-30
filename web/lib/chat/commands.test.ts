@@ -309,8 +309,9 @@ test("bare numbers: before an asset they are tokens, after one they are asked ab
   chat(["sell NVDA 25", ask("amount")], ["dollars", card("sell", { amount: "25", unit: "usdc" })]);
   chat(["sell NVDA 25", ask("amount")], ["20%", dropped]);
   chat(["/send NVDA 5 to @maria", ask("amount")], ["5$", card("send", { amount: "5", unit: "usdc" })]);
-  chat(["buy 1 NVDA", ask("amount")], ["5", card("buy", { usdc: "5" })]);
-  chat(["/buy NVDA 5", ask("amount")], ["5", card("buy", { usdc: "5" })]);
+  chat(["buy 1 NVDA", ask("amount")], ["5", dropped]);
+  chat(["buy 1 NVDA", says(/^Buy 1 of NVDA\. Is that 1 dollars\? /, "ask")], ["dollars", card("buy", { usdc: "1" })]);
+  chat(["/buy NVDA 5", ask("amount")], ["$", card("buy", { usdc: "5" })]);
   chat(["sell NVDA 2", ask("amount")], ["3$", dropped]);
   chat(["send 2 NVDA", says(/at most 100/)], ["@maria", says(/^Send \? of \? to @maria/, "ask")]);
   chat(["sell NVDA", ask("amount")], ["5", ask("amount")], ["$", card("sell", { amount: "5", unit: "usdc" })]);
@@ -337,7 +338,7 @@ test("drafts: expiry, wallet change, cancel, replacing, info in between, errors 
     ["@Maria", card("send", { to: { kind: "id", id: "maria" }, amount: "5" })],
   );
   // An answer is a missing piece and nothing else: anything else drops the order.
-  for (const m of ["yes", "maria", "to maria", "@maria @bob", "not @maria", "no, @maria", "actually @maria", "sorry @maria", "wait", "what is NVIDIA?", "hello", "@maria 5$", "@maria 6 usdc", "usdc", "send it to @maria", "@maria?", '"@maria"', "@maria instead", "ok @maria", "my friend @maria", "@maria from ravi"])
+  for (const m of ["to maria", "@maria @bob", "not @maria", "no, @maria", "actually @maria", "sorry @maria", "wait", "what is NVIDIA?", "hello", "cancle", "nooo", "stopp", "dont", "hmm", "oops", "why", "@maria 5$", "@maria 6 usdc", "usdc", "send it to @maria", "@maria?", '"@maria"', "@maria instead", "ok @maria", "my friend @maria", "@maria from ravi"])
     chat(["/send USDC 5$", ask("recipient")], [m, dropped], ["@maria", says(/^Send \? of \? to @maria/, "ask")]);
   chat(["buy NVDA", ask("amount")], ["all", says(/exact amount.*Buy \? of NVDA/)], ["0", says(/above zero/)], ["600$", says(/at most 500/)], ["0,5", says(/Write the amount/)], ["twenty", says(/Write the amount/)], ["please 20$", card("buy", { usdc: "20" })]);
   // Every question says the order so far, with the whole name or a short address.
@@ -364,7 +365,7 @@ test("recurring buys, cancelling them, and all, half and percent", () => {
   chat(["gift @maria 10$", says(/^Gift 10\$ of \? to @maria\. What should the box hold/, "ask")], ["research pick", card("gift", { box: "research_pick" })]);
   chat(["repay 10", says(/^Repay 10\$ of \? Which loan/, "ask")], ["every loan", card("repay", { asset: "every_loan", usdc: "10" })]);
   chat(["repay all", card("repay", { asset: "every_loan", all: true })]);
-  chat(["sell all", ask("asset")], ["nvda", ask("amount")], ["all", card("sell", { amount: "100", unit: "percent" })]);
+  chat(["sell all", ask("asset")], ["nvda", card("sell", { amount: "100", unit: "percent" })]);
 });
 
 test("a message that starts with a slash is never null, and neither is an address with an action word", () => {

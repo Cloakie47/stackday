@@ -204,7 +204,6 @@ export function Composer({
         ref={inputRef}
         rows={1}
         value={value}
-        maxLength={2000}
         role="combobox"
         aria-expanded={!!popup}
         aria-controls={listId}

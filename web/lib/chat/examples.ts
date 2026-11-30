@@ -36,7 +36,9 @@ const WORDS: [command: string, words: RegExp][] = [
 export type Example = { line: string; text: string; chips: Chip[] };
 
 export function exampleFor(text: string): Example | null {
-  let s = cleanText(text).toLowerCase().replace(/\s+/g, " ").slice(0, 300);
+  let s = cleanText(text).toLowerCase().replace(/\s+/g, " ");
+  // Never cut and then read.
+  if (s.length > 300) return null;
   for (let i = 0; i < 4; i++) s = s.replace(START, "");
   if (!s || NOT.test(s)) return null;
   const howTo = HOW_TO.test(s);
