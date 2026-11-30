@@ -2,11 +2,12 @@
   <p class="crumb">Features</p>
   <h1>Chat assistant</h1>
   <p class="lead">Ask about your own balances, loans, prices, fees and the weekly research in plain words. To act, type an order such as /buy $AAPL 20$: the app makes a card with the exact amounts, Stackday checks it, and you sign it in your own wallet.</p>
-  <div class="status-row"><span class="pill live">Built</span><span class="pill mock">Mock sell desk for selling</span></div>
+  <div class="status-row"><span class="pill live">Built, Base Sepolia only</span><span class="pill mock">Mock sell desk for selling</span></div>
 
   <div class="plain">
     {{PLAIN}}
     <p>There is an Ask button on every app page. Type things like "how is my loan?" or "buy $20 of Apple". The assistant only reads and explains. It cannot make a card or spend anything.</p>
+    <p>The chat exists only on the Base Sepolia test network. On a Stackday site set up for any other network there is no Ask button, and the server refuses every chat message.</p>
     <p>An order you type becomes a card: what will happen, how much, the fee, and where it goes. Stackday tests the card on the network first. Nothing moves until you press Confirm and approve it in your wallet.</p>
   </div>
 
@@ -24,7 +25,7 @@
     <thead><tr><th>Card</th><th>What you sign</th></tr></thead>
     <tbody>
       <tr><td>Buy</td><td>A one-time buy into your vault. No fee.</td></tr>
-      <tr><td>Recurring buy</td><td>An approval and a plan (weekly, every 2 or 4 weeks, for 4, 12, 26 or 52 weeks). The 0.15% fee is shown per buy and in total.</td></tr>
+      <tr><td>Recurring buy</td><td>An approval and a plan (weekly, every 2 or 4 weeks, for 4, 12, 26 or 52 weeks). The recurring buy fee the contracts charge (0.1% from the next deployment, 0.15% on the live testnet until then) is shown per buy and in total.</td></tr>
       <tr><td>Stop a plan</td><td>Cancels that asset's recurring buy.</td></tr>
       <tr><td>Sell</td><td>Withdraws from your vault, then sells to the testnet mock sell desk for test USDC. The card says "You could borrow against it instead".</td></tr>
       <tr><td>Withdraw</td><td>Assets from your vault to your connected wallet.</td></tr>
@@ -108,6 +109,7 @@
 
   <h2>Guardrails</h2>
   <ul>
+    <li><strong>Test network only.</strong> The app's one network setting decides it: unless the site is set to Base Sepolia, the dock is not shown and <code>POST /api/chat</code> answers "off" on the server before sign-in, limits or the model. This is the site's network, not your wallet's: if your wallet is on another network you still see the dock, but each card says "Switch your wallet to Base Sepolia to confirm" and Confirm stays off.</li>
     <li><strong>No keys, no signing.</strong> The model only writes text. Your wallet shows its own prompt for every step.</li>
     <li><strong>Who gets it.</strong> Withdrawals and borrows always go to your connected wallet. Only a send or gift goes to someone else: the one Stackday ID, @username or (for a send) address you typed. A plain name never makes a card.</li>
     <li><strong>Caps.</strong> At most 500 test USDC per card and 100 for a send; repay, unlock, withdraw and stop earning have no cap. A borrow is refused if health afterwards would be below your chosen risk level.</li>
@@ -135,7 +137,7 @@
     <li><strong>One approval for all recurring buys.</strong> With a second plan running, a card cannot promise how long each one runs, so it states the total that all of them may take. Over 500 test USDC it sends you to the Invest page.</li>
     <li><strong>An order the app cannot read</strong> makes no card. You see one line to type instead, with the amount and asset you gave where they were clear. A small typo in the action or the asset gets a "Did you mean" button that types the corrected order for you.</li>
     <li><strong>Mistakes happen.</strong> The model can be wrong. The card, not the chat text, is what you check, and why nothing happens without your signature.</li>
-    <li><strong>How it was checked.</strong> The buy, recurring buy, stop, sell, borrow, repay and withdraw cards were sent and succeeded on a copy of Base Sepolia. The live model was not called from a developer machine.</li>
+    <li><strong>How it was checked.</strong> The buy, recurring buy, stop, sell, borrow, repay and withdraw cards were sent and succeeded on a copy of Base Sepolia. The live model was not called from a developer machine, and real wallets and phones were not tested yet.</li>
     <li><strong>No model key, no chat.</strong> Without the server's model key the assistant answers that it is unavailable; commands, orders and the rest of the app are unaffected.</li>
   </ul>
 </article>

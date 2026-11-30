@@ -150,13 +150,14 @@
       <tr><td>A share of salary into assets, once or every payday</td><td><span class="pill live">Live on testnet</span></td></tr>
       <tr><td>Tokenized stocks, Bitcoin, Ether, gold</td><td><span class="pill mock">Mock tokens on testnet</span> real AAPLc tested on a copy of Base mainnet</td></tr>
       <tr><td>One vault per person</td><td><span class="pill live">Live on testnet</span></td></tr>
-      <tr><td>Recurring buys from your own wallet, run by a trigger bot once its keys are set</td><td><span class="pill live">Live on testnet</span></td></tr>
+      <tr><td>Recurring buys from your own wallet, run by a trigger bot once its keys are set; one approval, set to what your plans need and never stacked</td><td><span class="pill live">Live on testnet</span></td></tr>
       <tr><td>Interest on idle USDC</td><td><span class="pill mock">Mock venue on testnet</span> Aave not built</td></tr>
       <tr><td>Borrowing on Morpho, collateral basket, emergency rule</td><td><span class="pill live">Live on testnet</span> Aave not built</td></tr>
       <tr><td>Themes and the weekly research report</td><td><span class="pill live">Partly built</span> beta, free preview</td></tr>
-      <tr><td>Chat assistant with signed action cards</td><td><span class="pill live">Built and merged</span> checked on a copy of the testnet</td></tr>
+      <tr><td>Chat assistant with signed action cards</td><td><span class="pill live">Built</span> Base Sepolia only, checked on a copy of the testnet</td></tr>
       <tr><td>Gift boxes</td><td><span class="pill live">Built and merged</span> contract deployed on Base Sepolia</td></tr>
-      <tr><td>Private (confidential) pay with Fairblock</td><td><span class="pill live">Phase 1 on testnet</span> runs beside Payroll</td></tr>
+      <tr><td>Private (confidential) pay with Fairblock</td><td><span class="pill live">Phase 1 on testnet</span> real, runs beside Payroll; 0.1% fee paid by the business</td></tr>
+      <tr><td>Fees: 0.1% recurring buys, 0.1% private payroll, no borrow or earn fee</td><td><span class="pill plan">Next deployment</span> the live testnet charges 0.15% recurring, 0.1% a year borrow and 0.1% a year earn until then</td></tr>
       <tr><td>Selling on mainnet, automatic rebalancing</td><td><span class="pill plan">Not built</span> after the deadline</td></tr>
     </tbody>
   </table></div>
@@ -278,7 +279,7 @@
   <ul>
     <li><strong>None, 10%, 20% or a custom share</strong> of this payday.</li>
     <li>Spread across <strong>up to 6 assets</strong>, evenly or adjusted per asset.</li>
-    <li><strong>Just this time</strong> (free) or <strong>as a plan for every payday</strong> (the recurring fee of 0.15% applies to the invested part only; salary paid out is never charged).</li>
+    <li><strong>Just this time</strong> (free) or <strong>as a plan for every payday</strong> (the recurring buy fee applies to the invested part only: 0.1% from the next deployment, 0.15% on the live testnet until then; salary paid out is never charged).</li>
   </ul>
 
   <figure class="diagram">
@@ -415,7 +416,7 @@
   <p>You can withdraw to any address at any time. If the free balance is not enough, the vault unlocks collateral automatically, as far as the loan allows. Once a loan is repaid, everything can come out.</p>
 
   <h3>Earn interest on idle USDC</h3>
-  <p>USDC sitting in your vault can be put to work in an interest vault (a standard ERC-4626 vault, such as a Morpho vault). <em>Earn</em> uses USDC already in the vault first, then takes the rest from your wallet. <em>Stop earning</em> brings it back. Stackday's earn fee is 0.1% a year of the amount earning, taken only out of the interest, never the deposit. On testnet the interest venue is a mock and is labelled as such; a real Morpho vault was tested on a copy of Base mainnet.</p>
+  <p>USDC sitting in your vault can be put to work in an interest vault (a standard ERC-4626 vault, such as a Morpho vault). <em>Earn</em> uses USDC already in the vault first, then takes the rest from your wallet. <em>Stop earning</em> brings it back. There is no Stackday earn fee from the next deployment. Until that redeploy the live testnet charges 0.1% a year of the amount earning, taken only out of the interest, never the deposit. On testnet the interest venue is a mock and is labelled as such; a real Morpho vault was tested on a copy of Base mainnet.</p>
 
   <h3>What the Portfolio page shows</h3>
   <p>Holdings (free and locked, with their value), your plans, loans and their health, and <strong>Total invested</strong>: the lifetime USDC you put in through buys and payday shares, kept on chain by SipRouter and Payroll, next to what it is worth now and the change.</p>
@@ -448,18 +449,18 @@
   <ul>
     <li><strong>Amount</strong>: any amount, with quick picks of $5, $10, $25 and $50.</li>
     <li><strong>How often</strong>: weekly, every 2 weeks or every 4 weeks.</li>
-    <li><strong>How long</strong>: 4, 12 or 26 weeks, a year, or until you stop it. The length is set by an exact wallet approval: SipRouter can never take more than you approved.</li>
+    <li><strong>How long</strong>: 4, 12 or 26 weeks, or a year. There is no open-ended option and never an unlimited approval. All your recurring buys share one USDC approval, and the app <strong>sets</strong> it to what all your active plans need for the chosen weeks: it never adds to the old one. Saving the same plan twice leaves the approval where it was, cancelling a plan lowers it, and cancelling the last plan sets it to 0. SipRouter can never take more than you approved.</li>
     <li><strong>When</strong>: a weekday you pick, at 11:00 New York time while the US market is open. The plan keeps that slot.</li>
-    <li><strong>Fee</strong>: 0.15% of each recurring buy, shown before you sign.</li>
+    <li><strong>Fee</strong>: 0.1% of each recurring buy from the next deployment (0.15% on the live testnet until then), read from the contracts and shown before you sign.</li>
     <li>One plan per asset. Each plan has Run now (when due), Extend (when finished) and Cancel.</li>
   </ul>
 
   <figure class="diagram">
     <div class="diagram-frame">
-      <svg viewBox="0 0 480 470" width="480" role="img" aria-label="Recurring buy flow. Once, you sign an exact USDC approval and save the plan in SipRouter. On each due weekday the trigger bot checks the plan. If it is not due, the approval is used up, or the wallet has no USDC, it skips. Otherwise it calls executePlan. SipRouter takes that buy's USDC from your wallet, checks the price, buys the asset and puts it in your vault as free. The 0.15 percent fee goes to the fee wallet. Then it waits for the next slot.">
+      <svg viewBox="0 0 480 470" width="480" role="img" aria-label="Recurring buy flow. Once, you sign a USDC approval set to what all your plans need, never added to, and save the plan in SipRouter. On each due weekday the trigger bot checks the plan. If it is not due, the approval is used up, or the wallet has no USDC, it skips. Otherwise it calls executePlan. SipRouter takes that buy's USDC from your wallet, checks the price, buys the asset and puts it in your vault as free. The recurring buy fee goes to the fee wallet. Then it waits for the next slot.">
         <text class="d-cap" x="20" y="20">Once, you sign</text>
         <rect class="d-box accent" x="20" y="30" width="440" height="52" rx="10"/>
-        <text class="d-t acc" x="240" y="52" text-anchor="middle">Exact USDC approval + save the plan</text>
+        <text class="d-t acc" x="240" y="52" text-anchor="middle">USDC approval (set, never added) + save the plan</text>
         <text class="d-s" x="240" y="70" text-anchor="middle">asset, amount per buy, how often, first buy slot</text>
         <path class="d-e" d="M240 82V106" marker-end="url(#ah)"/>
         <text class="d-cap" x="20" y="124">Every due weekday</text>
@@ -485,7 +486,7 @@
         <text class="d-t good" x="140" y="408" text-anchor="middle">Asset lands free</text>
         <text class="d-s" x="140" y="426" text-anchor="middle">in your vault</text>
         <rect class="d-box" x="252" y="386" width="108" height="52" rx="10"/>
-        <text class="d-t" x="306" y="408" text-anchor="middle">0.15% fee</text>
+        <text class="d-t" x="306" y="408" text-anchor="middle">recurring fee</text>
         <text class="d-s" x="306" y="426" text-anchor="middle">to fee wallet</text>
         <path class="d-e dash" d="M40 412H24V160H106" marker-end="url(#ah)"/>
         <text class="d-l" x="12" y="300" transform="rotate(-90 12 300)" text-anchor="middle">next slot</text>
@@ -551,7 +552,7 @@
 
   <figure class="diagram">
     <div class="diagram-frame wide">
-      <svg viewBox="0 0 640 300" width="640" role="img" aria-label="Where your money sits when you borrow. Buys go from your wallet into the free part of your vault. You lock free assets into the Morpho market as collateral. Morpho lends USDC from its lenders to your wallet. You repay from your wallet, Stackday's small fee first, then the loan. Unlock and withdraw bring assets back.">
+      <svg viewBox="0 0 640 300" width="640" role="img" aria-label="Where your money sits when you borrow. Buys go from your wallet into the free part of your vault. You lock free assets into the Morpho market as collateral. Morpho lends USDC from its lenders to your wallet. You repay from your wallet: any Stackday borrow fee first (none from the next deployment), then the loan. Unlock and withdraw bring assets back.">
         <rect class="d-box" x="16" y="58" width="150" height="112" rx="10"/>
         <text class="d-t" x="91" y="98" text-anchor="middle">Your wallet</text>
         <text class="d-s" x="91" y="118" text-anchor="middle">holds your USDC</text>
@@ -587,7 +588,7 @@
         <path class="d-e acc" d="M476 222H104V174" marker-end="url(#ah-acc)"/>
         <text class="d-l acc" x="300" y="215" text-anchor="middle">2 borrow: USDC to your wallet</text>
         <path class="d-e" d="M60 172V258H474" marker-end="url(#ah)"/>
-        <text class="d-l" x="300" y="251" text-anchor="middle">3 repay: Stackday fee first, then the loan</text>
+        <text class="d-l" x="300" y="251" text-anchor="middle">3 repay: any fee first, then the loan</text>
       </svg>
     </div>
     <figcaption><b>Where your money sits.</b> Buys land free in your vault. You lock some into the Morpho market (1), borrow USDC to your wallet (2), repay when you like (3), then unlock (4) and withdraw. Each asset's market is separate and can be liquidated on its own.</figcaption>
@@ -639,7 +640,7 @@
   </figure>
 
   <h3>What it costs</h3>
-  <p>Borrowing is shown as one <strong>Borrow APY</strong>: Morpho's interest, which compounds every second, plus Stackday's fee of 0.1% a year. The fee builds up by the second on the amount you owe. You receive the full amount you borrow; the fee is paid when you repay, before the loan itself. If a loan ends in liquidation instead, the unpaid fee is dropped. See <a href="#fees">Fees</a>.</p>
+  <p>Borrowing is shown as one <strong>Borrow APY</strong>: Morpho's interest, which compounds every second, plus any Stackday borrow fee the deployed contracts charge. There is no Stackday borrow fee from the next deployment. Until that redeploy the live testnet charges 0.1% a year: it builds up by the second on the amount you owe, you receive the full amount you borrow, and the fee is paid when you repay, before the loan itself. If a loan ends in liquidation instead, the unpaid fee is dropped. The page reads the fee from the contract, so it shows whatever is deployed. See <a href="#fees">Fees</a>.</p>
 
   <h3>Repaying and taking assets out</h3>
   <ul>
@@ -933,11 +934,12 @@
   <p class="crumb">Features</p>
   <h1>Chat assistant</h1>
   <p class="lead">Ask about your own balances, loans, prices, fees and the weekly research in plain words. To act, type an order such as /buy $AAPL 20$: the app makes a card with the exact amounts, Stackday checks it, and you sign it in your own wallet.</p>
-  <div class="status-row"><span class="pill live">Built</span><span class="pill mock">Mock sell desk for selling</span></div>
+  <div class="status-row"><span class="pill live">Built, Base Sepolia only</span><span class="pill mock">Mock sell desk for selling</span></div>
 
   <div class="plain">
     <p class="plain-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0 0 12 3Z"/></svg>In plain words</p>
     <p>There is an Ask button on every app page. Type things like "how is my loan?" or "buy $20 of Apple". The assistant only reads and explains. It cannot make a card or spend anything.</p>
+    <p>The chat exists only on the Base Sepolia test network. On a Stackday site set up for any other network there is no Ask button, and the server refuses every chat message.</p>
     <p>An order you type becomes a card: what will happen, how much, the fee, and where it goes. Stackday tests the card on the network first. Nothing moves until you press Confirm and approve it in your wallet.</p>
   </div>
 
@@ -955,7 +957,7 @@
     <thead><tr><th>Card</th><th>What you sign</th></tr></thead>
     <tbody>
       <tr><td>Buy</td><td>A one-time buy into your vault. No fee.</td></tr>
-      <tr><td>Recurring buy</td><td>An approval and a plan (weekly, every 2 or 4 weeks, for 4, 12, 26 or 52 weeks). The 0.15% fee is shown per buy and in total.</td></tr>
+      <tr><td>Recurring buy</td><td>An approval and a plan (weekly, every 2 or 4 weeks, for 4, 12, 26 or 52 weeks). The recurring buy fee the contracts charge (0.1% from the next deployment, 0.15% on the live testnet until then) is shown per buy and in total.</td></tr>
       <tr><td>Stop a plan</td><td>Cancels that asset's recurring buy.</td></tr>
       <tr><td>Sell</td><td>Withdraws from your vault, then sells to the testnet mock sell desk for test USDC. The card says "You could borrow against it instead".</td></tr>
       <tr><td>Withdraw</td><td>Assets from your vault to your connected wallet.</td></tr>
@@ -1039,6 +1041,7 @@
 
   <h2>Guardrails</h2>
   <ul>
+    <li><strong>Test network only.</strong> The app's one network setting decides it: unless the site is set to Base Sepolia, the dock is not shown and <code>POST /api/chat</code> answers "off" on the server before sign-in, limits or the model. This is the site's network, not your wallet's: if your wallet is on another network you still see the dock, but each card says "Switch your wallet to Base Sepolia to confirm" and Confirm stays off.</li>
     <li><strong>No keys, no signing.</strong> The model only writes text. Your wallet shows its own prompt for every step.</li>
     <li><strong>Who gets it.</strong> Withdrawals and borrows always go to your connected wallet. Only a send or gift goes to someone else: the one Stackday ID, @username or (for a send) address you typed. A plain name never makes a card.</li>
     <li><strong>Caps.</strong> At most 500 test USDC per card and 100 for a send; repay, unlock, withdraw and stop earning have no cap. A borrow is refused if health afterwards would be below your chosen risk level.</li>
@@ -1066,12 +1069,12 @@
     <li><strong>One approval for all recurring buys.</strong> With a second plan running, a card cannot promise how long each one runs, so it states the total that all of them may take. Over 500 test USDC it sends you to the Invest page.</li>
     <li><strong>An order the app cannot read</strong> makes no card. You see one line to type instead, with the amount and asset you gave where they were clear. A small typo in the action or the asset gets a "Did you mean" button that types the corrected order for you.</li>
     <li><strong>Mistakes happen.</strong> The model can be wrong. The card, not the chat text, is what you check, and why nothing happens without your signature.</li>
-    <li><strong>How it was checked.</strong> The buy, recurring buy, stop, sell, borrow, repay and withdraw cards were sent and succeeded on a copy of Base Sepolia. The live model was not called from a developer machine.</li>
+    <li><strong>How it was checked.</strong> The buy, recurring buy, stop, sell, borrow, repay and withdraw cards were sent and succeeded on a copy of Base Sepolia. The live model was not called from a developer machine, and real wallets and phones were not tested yet.</li>
     <li><strong>No model key, no chat.</strong> Without the server's model key the assistant answers that it is unavailable; commands, orders and the rest of the app are unaffected.</li>
   </ul>
 </article>
 
-<article class="page" id="private-pay" data-title="Private pay" data-section="Features" data-keywords="confidential private salary fairblock stabletrust encrypted payday collect csv">
+<article class="page" id="private-pay" data-title="Private pay" data-section="Features" data-keywords="confidential private salary fairblock stabletrust encrypted payday collect csv fee pay all twice">
   <p class="crumb">Features</p>
   <h1>Private pay</h1>
   <p class="lead">Salaries on a public blockchain are visible to anyone. Private pay uses Fairblock confidential transfers so that payday amounts are encrypted on chain, while the rest of Stackday works as before.</p>
@@ -1084,7 +1087,7 @@
   </div>
 
   <h2>How it works</h2>
-  <p>Private pay runs <strong>beside</strong> the Payroll contract, through Fairblock's StableTrust contract on Base Sepolia (<span class="addr">0xb6cdAE7ccfEE03e351694c63436D5c5c073aEF84</span>, also live on Base mainnet). Amounts are encrypted; wallet addresses stay visible. The keys come from one wallet signature per visit and stay in your browser.</p>
+  <p>Private pay runs <strong>beside</strong> the Payroll contract, through Fairblock's StableTrust contract on Base Sepolia (<span class="addr">0xb6cdAE7ccfEE03e351694c63436D5c5c073aEF84</span>). This is real, not mocked. Fairblock's Base mainnet contract is a different address (<span class="addr">0xF90a80eef61e934CF20E5B4fa48FBe9F5fB58aED</span>, checked on chain November 29, 2026). Amounts are encrypted; wallet addresses stay visible. The keys come from one wallet signature per visit and stay in your browser.</p>
   <figure class="diagram">
     <div class="diagram-frame">
       <svg viewBox="0 0 480 400" width="480" role="img" aria-label="A private payday. The owner presses Pay all. People not set up for private pay are paid the normal way from the Payroll treasury. People who turned on private pay get an encrypted transfer from the owner's private balance through Fairblock into their own private balance. A team member collects: their browser decrypts and withdraws to USDC, then they can invest a share with one-time buys into their vault, and the rest can stay private.">
@@ -1127,6 +1130,15 @@
     <li>Team members turn on private pay from the team invite. On Payroll, Pay the team (Once, now) lists everyone with a <strong>Private</strong> tick box: ticked for people who are ready, locked to normal pay for anyone not set up.</li>
     <li>A private payroll balance with Unlock, Top up and Withdraw leftover, so it can be funded before payday, and an estimate of how many signatures a payday needs.</li>
     <li>A payday log on the device: one entry per payday that opens to show every payment, private or normal, with its transaction, and a CSV export for an accountant or auditor.</li>
+    <li><strong>Stackday fee, 0.1% of private payroll.</strong> Paid by the business on top of salaries, so employees receive their full pay. It is 0.1% of what the payday actually paid privately, rounded up to the next whole cent, sent as one encrypted transfer after the salaries to Stackday's own Fairblock account, so the amount stays private. The line shows on Pay the team whenever someone is ticked Private. The app collects it (paying through Fairblock directly avoids it). No fee on adding money to the private balance, withdrawing, collecting or normal pay. If the fee cannot be paid yet, it is kept as unpaid and collected with a later payday; it never blocks or undoes pay.</li>
+  </ul>
+  <h3>Pay all is safe to press again</h3>
+  <ul>
+    <li><strong>Nobody is paid twice.</strong> Each payment is saved with its transaction the moment your wallet sends it, before the app waits for the network. After a partial failure the button says Pay the remaining N.</li>
+    <li><strong>An unknown outcome blocks.</strong> If a payment was sent but is not confirmed yet, Pay all waits until Check now reads it.</li>
+    <li><strong>A private person is never paid publicly.</strong> Someone with private pay on is only paid the normal way if you untick Private for them. If their readiness cannot be read, Pay all waits instead.</li>
+    <li><strong>Cancelled is not paid.</strong> A transaction you cancel or replace in your wallet is not recorded as paid.</li>
+    <li><strong>One tab at a time.</strong> Pay all runs in one browser tab at a time. The record lives in this browser, so another device does not see it.</li>
   </ul>
   <h3>For a team member</h3>
   <ul>
@@ -1145,40 +1157,43 @@
   </ul>
 </article>
 
-<article class="page" id="fees" data-title="Fees" data-section="Trust and safety" data-keywords="fee fees cost bps recurring buy borrow earn revenue subscription immutable">
+<article class="page" id="fees" data-title="Fees" data-section="Trust and safety" data-keywords="fee fees cost bps recurring buy private payroll fairblock borrow earn revenue subscription immutable redeploy">
   <p class="crumb">Trust and safety</p>
   <h1>Fees</h1>
-  <p class="lead">Three small fees, 0.2% at most, each fixed in the contracts when they were deployed. Nobody can change them later, and none is ever taken from your salary, your vault or your collateral.</p>
+  <p class="lead">Two small fees: 0.1% on recurring buys and 0.1% on private payroll, paid by the business. No fee on borrowing or earning. These apply from the next testnet deployment; until then the live testnet charges 0.15% on recurring buys, 0.1% a year on loans and 0.1% a year on earning. No fee is ever taken from your salary, your vault or your collateral.</p>
 
   <div class="plain">
     <p class="plain-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0 0 12 3Z"/></svg>In plain words</p>
-    <p>Buying once is free. A recurring buy costs 0.15% of what it buys: 15 cents on $100. A loan costs 0.1% a year on top of the lender's interest: about $1 on $1,000 borrowed for a year. Earning interest costs 0.1% a year, paid only out of the interest you earn.</p>
-    <p>Gifts, withdrawals and collecting your pay are free (you only pay the network's own small gas fee).</p>
+    <p>Buying once is free. A recurring buy costs 0.1% of what it buys: 10 cents on $100. A business that pays salaries privately pays 0.1% of that private payroll on top, so every employee still receives their full pay. Borrowing and earning interest carry no Stackday fee.</p>
+    <p>Gifts, private deposits, withdrawals and collecting your pay are free (you only pay the network's own small gas fee).</p>
+    <p>The live test network still runs the older contracts until the founder redeploys them, so for now it charges 0.15% on recurring buys, 0.1% a year on loans and 0.1% a year on earning. The screens read the fees from the contracts, so they always show what is really charged.</p>
   </div>
 
-  <h2>The three fees</h2>
+  <h2>The fees</h2>
   <div class="table-wrap"><table>
-    <thead><tr><th>Fee</th><th class="num">Rate</th><th>When it is taken</th><th>Where in the code</th></tr></thead>
+    <thead><tr><th>Fee</th><th class="num">From the next deployment</th><th class="num">Live testnet now</th><th>When it is taken</th><th>Where in the code</th></tr></thead>
     <tbody>
-      <tr><td>Recurring buy</td><td class="num">0.15%</td><td>On the USDC a recurring plan puts into an asset: an every-payday plan or a recurring buy. One-time buys are free.</td><td>Payroll, SipRouter</td></tr>
-      <tr><td>Borrow</td><td class="num">0.1% a year</td><td>Builds up by the second on the amount owed, paid on repayment before the loan. You receive the full amount you borrow. If a loan is liquidated instead, the unpaid fee is dropped.</td><td>EmployeeVault, set in VaultFactory</td></tr>
-      <tr><td>Earn</td><td class="num">0.1% a year</td><td>On USDC earning interest, taken only out of the interest when you stop earning. If interest is lower, the fee is only the interest.</td><td>EmployeeVault, set in VaultFactory</td></tr>
+      <tr><td>Recurring buy</td><td class="num">0.1%</td><td class="num">0.15%</td><td>On the USDC a recurring plan puts into an asset: an every-payday plan or a recurring buy. One-time buys are free.</td><td>Payroll, SipRouter</td></tr>
+      <tr><td>Private payroll</td><td class="num">0.1%</td><td class="num">0.1% (in the app, from this release)</td><td>Paid by the business, on top of salaries, on what a payday actually paid privately. Employees receive their full pay. One encrypted Fairblock transfer per payday, after the salaries, to Stackday's own Fairblock account, so the fee amount stays private too. Rounded up to the next whole cent. If it cannot be paid yet, it is kept as unpaid and collected with a later payday; it never blocks pay.</td><td>Collected by the app, not a contract: web/lib/payrollFee.ts</td></tr>
+      <tr><td>Borrow</td><td class="num">None</td><td class="num">0.1% a year</td><td>Live testnet only: builds up by the second on the amount owed, paid on repayment before the loan. If a loan is liquidated instead, the unpaid fee is dropped.</td><td>EmployeeVault, set in VaultFactory</td></tr>
+      <tr><td>Earn</td><td class="num">None</td><td class="num">0.1% a year</td><td>Live testnet only: on USDC earning interest, taken only out of the interest when you stop earning. If interest is lower, the fee is only the interest.</td><td>EmployeeVault, set in VaultFactory</td></tr>
     </tbody>
   </table></div>
-  <p>The borrow fee is shown inside one <strong>Borrow APY</strong> together with Morpho's interest, which goes to Morpho's lenders, not to Stackday. Every fee is visible on the screen (and on chat cards) before you confirm.</p>
+  <p>The redeploy plan is in docs/REDEPLOY-PLAN.md in the code repository; only the founder runs it. Every fee is visible on the screen (and on chat cards) before you confirm. Morpho's interest on a loan goes to Morpho's lenders, not to Stackday.</p>
 
   <h2>The rules every fee follows</h2>
   <ul>
-    <li><strong>Fixed at deployment.</strong> Fee rates are set when a contract is deployed, and no function exists to change them.</li>
+    <li><strong>On-chain fees are fixed at deployment.</strong> Fee rates are set when a contract is deployed, and no function exists to change them.</li>
     <li><strong>Capped in code at 0.2%</strong> (20 basis points). A deployment with a higher fee would fail.</li>
     <li><strong>Never from salary paid out</strong>, never from money in a vault, never from collateral.</li>
-    <li><strong>No fee on gifts.</strong> The GiftBox contract has no fee setting at all.</li>
+    <li><strong>No fee on one-time buys, gifts, private deposits, withdrawals or collecting.</strong> The GiftBox contract has no fee setting at all.</li>
+    <li><strong>The private payroll fee is never public.</strong> It is one confidential transfer, never logged or stored on Stackday's server. Because the app collects it, paying through Fairblock directly avoids it.</li>
     <li><strong>The fee wallet has no powers.</strong> It only receives.</li>
   </ul>
 
   <h2>Values on the testnet deployment</h2>
   <div class="table-wrap"><table><thead><tr><th>Setting</th><th>Value on the testnet deployment</th></tr></thead><tbody><tr><td>Recurring buy fee (sipFeeBps)</td><td>15 bps = 0.15%</td></tr><tr><td>Borrow fee (borrowFeeBps)</td><td>10 bps = 0.1% a year</td></tr><tr><td>Earn fee (earnFeeBps)</td><td>10 bps = 0.1% a year</td></tr><tr><td>Fee wallet</td><td><a class="addr" href="https://sepolia.basescan.org/address/0xC0F2c3CDd7D11FC9eC388ff2B2F57d81A38190df" rel="noopener" target="_blank">0xC0F2c3CDd7D11FC9eC388ff2B2F57d81A38190df</a></td></tr><tr><td>Shortest payroll rhythm (minScheduleInterval)</td><td>60 seconds</td></tr><tr><td>Chain id</td><td>84532 (Base Sepolia)</td></tr></tbody></table></div>
-  <p>On testnet the fee wallet is the demo wallet.</p>
+  <p>These are the values the live testnet contracts charge today. The next deployment sets the recurring buy fee to 10 bps (0.1%) and the borrow and earn fees to 0. On testnet the fee wallet is the demo wallet.</p>
 
   <h2>Planned, not built</h2>
   <ul>
@@ -1232,10 +1247,11 @@
   <h3>What stands in for what</h3>
   <ul>
     <li><strong>Asset tokens</strong>: mock tokens stand in for Coinbase tokenized stocks (AAPLc, NVDAc and others), cbBTC, WETH, PAXG and the deSPXA and wtSGOV fund tokens. The same code is tested with the real AAPLc token, a real Aerodrome pool and the real Morpho market on a private copy of Base mainnet. Bitcoin and Ether have no mainnet test yet.</li>
-    <li><strong>Price feeds</strong>: mock feeds, moved by the demo wallet. Price charts in the app show real market prices, for reference only.</li>
-    <li><strong>The exchange</strong>: a mock that mints the asset at exactly the feed price. On mainnet, buys go through Aerodrome Slipstream pools.</li>
-    <li><strong>The sell desk</strong>: a mock that buys assets back at the feed price minus 0.5%, from a small test USDC reserve. Used only by the chat's sell card.</li>
-    <li><strong>The interest venue</strong>: a plain mock interest vault. A real Morpho vault was tested on a copy of mainnet.</li>
+    <li><strong>Price feeds</strong>: mock feeds (MockPriceFeed), set by the demo wallet, not live. Price charts in the app show real market prices, for reference only.</li>
+    <li><strong>The exchange</strong>: a mock (MockSwapAdapter) that mints the asset at exactly the feed price. On mainnet, buys go through Aerodrome Slipstream pools (SlipstreamSwapAdapter, mainnet only).</li>
+    <li><strong>The sell desk</strong>: a mock (MockSellDesk) that buys assets back at the feed price minus 0.5%, from a small test USDC reserve. Used only by the chat's sell card.</li>
+    <li><strong>The interest venue</strong>: a plain mock interest vault (MockYieldVault). A real Morpho vault was tested on a copy of mainnet.</li>
+    <li><strong>Real on testnet</strong>: Stackday's own contracts (including GiftBox), the Morpho markets (Morpho's own contract on Base Sepolia, with markets Stackday created and funded), Circle test USDC and Fairblock confidential transfers for private pay.</li>
     <li><strong>Market mood</strong> in Themes: a hand-built snapshot, labelled "not live".</li>
   </ul>
 
@@ -1247,7 +1263,7 @@
     <li>Adapters act only on the caller's own position and hold nothing between calls.</li>
     <li>Employer treasuries are separate. A paused schedule pays nothing.</li>
     <li>A failed purchase never blocks a salary. Over-repaying only takes the debt.</li>
-    <li>Fees are fixed and capped. Reentrancy guards and checks on every external call; tests on every money path (over 100 local contract tests, plus fork tests on a copy of Base mainnet).</li>
+    <li>On-chain fees are fixed at deployment and capped at 0.2%. Reentrancy guards and checks on every external call; tests on every money path (over 100 local contract tests, plus fork tests on a copy of Base mainnet).</li>
   </ul>
 
   <h2>How the app protects you</h2>
@@ -1258,13 +1274,18 @@
     <li><strong>The database</strong> has row level security on with no public policies: browsers cannot read or write it directly. Only the server can, after checking the signature.</li>
     <li><strong>Consent</strong>: a business only sees a person's attendance after that person accepts the team invite.</li>
     <li><strong>Every transaction is simulated</strong> before your wallet is asked to sign it, with extra gas margin for Morpho.</li>
+    <li><strong>Right network, every time.</strong> The app refuses to ask your wallet to sign anything unless the wallet itself says it is on Base Sepolia. It asks again right before every transaction, and sends each one pinned to Base Sepolia, so the wallet also refuses if it switches mid-way.</li>
+    <li><strong>Payday safety.</strong> Pay all never pays anyone twice, saves each payment the moment it is sent, never pays a private person publicly, waits when a payment or a readiness check is unknown, does not count a cancelled transaction as paid, and runs in one tab at a time. See <a href="#private-pay">Private pay</a>.</li>
+    <li><strong>Approvals are set, never stacked.</strong> Recurring buys share one USDC approval that the app sets to what your plans need (at most 52 weeks), never adds to, and never makes unlimited.</li>
+    <li><strong>A failed read is not zero.</strong> If a balance could not be read, the screen shows a dash with a Retry or Try again button, and the money actions that need it wait.</li>
+    <li><strong>Chat on the test network only.</strong> Elsewhere the dock is hidden and the server refuses. See <a href="#chat">Chat assistant</a>.</li>
   </ul>
 
   <h2>Risks you should know</h2>
   <div class="note danger">
     <svg class="note-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 10v4M12 17v.5"/></svg>
     <div class="note-body">
-      <p><strong>No independent audit.</strong> The review so far is the builders' own. Do not use with real money.</p>
+      <p><strong>No independent audit (audit pending).</strong> The review so far is the builders' own, with their AI assistants. Do not use with real money.</p>
     </div>
   </div>
   <ul>
@@ -1480,6 +1501,7 @@ npm test                        # web unit tests (Node 22.18 or later)</code></p
 
   <h2>Fixed settings</h2>
   <div class="table-wrap"><table><thead><tr><th>Setting</th><th>Value on the testnet deployment</th></tr></thead><tbody><tr><td>Recurring buy fee (sipFeeBps)</td><td>15 bps = 0.15%</td></tr><tr><td>Borrow fee (borrowFeeBps)</td><td>10 bps = 0.1% a year</td></tr><tr><td>Earn fee (earnFeeBps)</td><td>10 bps = 0.1% a year</td></tr><tr><td>Fee wallet</td><td><a class="addr" href="https://sepolia.basescan.org/address/0xC0F2c3CDd7D11FC9eC388ff2B2F57d81A38190df" rel="noopener" target="_blank">0xC0F2c3CDd7D11FC9eC388ff2B2F57d81A38190df</a></td></tr><tr><td>Shortest payroll rhythm (minScheduleInterval)</td><td>60 seconds</td></tr><tr><td>Chain id</td><td>84532 (Base Sepolia)</td></tr></tbody></table></div>
+  <p>These are the live testnet values. The next deployment (founder only, plan in docs/REDEPLOY-PLAN.md) sets the recurring buy fee to 10 bps (0.1%) and the borrow and earn fees to 0. The 0.1% private payroll fee is not a contract setting: the app collects it (web/lib/payrollFee.ts).</p>
 
   <h2>Deploying your own copy</h2>
   <p>Never overwrite the official <code>deployments/base-sepolia.json</code>. To deploy a copy for testing, set <code>DEPLOYMENTS_FILE=deployments/local-yourname.json</code> and run <code>forge script script/Deploy.s.sol --rpc-url base_sepolia --broadcast --slow --gas-estimate-multiplier 150</code> with a test-only wallet. It needs about 36 test USDC to fund the markets and a little test ETH. Scripts that touch Morpho need a gas margin, because simulations see no interest accrual.</p>
@@ -1739,7 +1761,7 @@ npm test                        # web unit tests (Node 22.18 or later)</code></p
       <tr><td>Collateral basket</td><td>Locking several assets at once with one total and one limit, while each stays its own market.</td></tr>
       <tr><td>Oracle, price feed</td><td>A contract that reports a price. On testnet these are mocks.</td></tr>
       <tr><td>Slippage</td><td>How much worse a trade's price can be than expected. Stackday refuses buys more than 1% worse.</td></tr>
-      <tr><td>bps</td><td>Basis points: hundredths of a percent. 15 bps = 0.15%.</td></tr>
+      <tr><td>bps</td><td>Basis points: hundredths of a percent. 10 bps = 0.1%.</td></tr>
       <tr><td>APY</td><td>Annual percentage yield: the yearly rate including compounding.</td></tr>
       <tr><td>Adapter</td><td>A small contract that connects Stackday to an outside service (lending, prices, swaps, interest), so the service can be swapped.</td></tr>
       <tr><td>Invest only</td><td>An asset you can buy and hold but not borrow against, because it has no Morpho market.</td></tr>
@@ -1788,7 +1810,7 @@ npm test                        # web unit tests (Node 22.18 or later)</code></p
   <p>No. New buys always land free. You lock them yourself. The only automatic lock is the optional emergency rule, and only when a payday is claimed.</p>
 
   <h2>What does it cost?</h2>
-  <p>One-time buys, gifts and withdrawals are free. Recurring buys cost 0.15%, loans 0.1% a year on top of Morpho's interest, and earning interest 0.1% a year taken from the interest. See <a href="#fees">Fees</a>.</p>
+  <p>One-time buys, gifts, private deposits, withdrawals and collecting your pay are free. Recurring buys cost 0.1%. A business that pays salaries privately pays 0.1% of that private payroll on top, so employees receive their full pay. There is no Stackday fee on borrowing or earning. These fees apply from the next deployment: until then the live testnet charges 0.15% on recurring buys, 0.1% a year on loans and 0.1% a year on earning. See <a href="#fees">Fees</a>.</p>
 
   <h2>Is the research investment advice?</h2>
   <p>No. It is general research for every reader, with sources for every number and a public scorecard that keeps wrong calls. It never tells a person what to buy or sell. See <a href="#research">Research</a>.</p>

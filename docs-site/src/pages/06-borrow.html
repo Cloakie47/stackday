@@ -18,7 +18,7 @@
 
   <figure class="diagram">
     <div class="diagram-frame wide">
-      <svg viewBox="0 0 640 300" width="640" role="img" aria-label="Where your money sits when you borrow. Buys go from your wallet into the free part of your vault. You lock free assets into the Morpho market as collateral. Morpho lends USDC from its lenders to your wallet. You repay from your wallet, Stackday's small fee first, then the loan. Unlock and withdraw bring assets back.">
+      <svg viewBox="0 0 640 300" width="640" role="img" aria-label="Where your money sits when you borrow. Buys go from your wallet into the free part of your vault. You lock free assets into the Morpho market as collateral. Morpho lends USDC from its lenders to your wallet. You repay from your wallet: any Stackday borrow fee first (none from the next deployment), then the loan. Unlock and withdraw bring assets back.">
         <rect class="d-box" x="16" y="58" width="150" height="112" rx="10"/>
         <text class="d-t" x="91" y="98" text-anchor="middle">Your wallet</text>
         <text class="d-s" x="91" y="118" text-anchor="middle">holds your USDC</text>
@@ -54,7 +54,7 @@
         <path class="d-e acc" d="M476 222H104V174" marker-end="url(#ah-acc)"/>
         <text class="d-l acc" x="300" y="215" text-anchor="middle">2 borrow: USDC to your wallet</text>
         <path class="d-e" d="M60 172V258H474" marker-end="url(#ah)"/>
-        <text class="d-l" x="300" y="251" text-anchor="middle">3 repay: Stackday fee first, then the loan</text>
+        <text class="d-l" x="300" y="251" text-anchor="middle">3 repay: any fee first, then the loan</text>
       </svg>
     </div>
     <figcaption><b>Where your money sits.</b> Buys land free in your vault. You lock some into the Morpho market (1), borrow USDC to your wallet (2), repay when you like (3), then unlock (4) and withdraw. Each asset's market is separate and can be liquidated on its own.</figcaption>
@@ -106,7 +106,7 @@
   </figure>
 
   <h3>What it costs</h3>
-  <p>Borrowing is shown as one <strong>Borrow APY</strong>: Morpho's interest, which compounds every second, plus Stackday's fee of 0.1% a year. The fee builds up by the second on the amount you owe. You receive the full amount you borrow; the fee is paid when you repay, before the loan itself. If a loan ends in liquidation instead, the unpaid fee is dropped. See <a href="#fees">Fees</a>.</p>
+  <p>Borrowing is shown as one <strong>Borrow APY</strong>: Morpho's interest, which compounds every second, plus any Stackday borrow fee the deployed contracts charge. There is no Stackday borrow fee from the next deployment. Until that redeploy the live testnet charges 0.1% a year: it builds up by the second on the amount you owe, you receive the full amount you borrow, and the fee is paid when you repay, before the loan itself. If a loan ends in liquidation instead, the unpaid fee is dropped. The page reads the fee from the contract, so it shows whatever is deployed. See <a href="#fees">Fees</a>.</p>
 
   <h3>Repaying and taking assets out</h3>
   <ul>

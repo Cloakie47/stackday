@@ -17,18 +17,18 @@
   <ul>
     <li><strong>Amount</strong>: any amount, with quick picks of $5, $10, $25 and $50.</li>
     <li><strong>How often</strong>: weekly, every 2 weeks or every 4 weeks.</li>
-    <li><strong>How long</strong>: 4, 12 or 26 weeks, a year, or until you stop it. The length is set by an exact wallet approval: SipRouter can never take more than you approved.</li>
+    <li><strong>How long</strong>: 4, 12 or 26 weeks, or a year. There is no open-ended option and never an unlimited approval. All your recurring buys share one USDC approval, and the app <strong>sets</strong> it to what all your active plans need for the chosen weeks: it never adds to the old one. Saving the same plan twice leaves the approval where it was, cancelling a plan lowers it, and cancelling the last plan sets it to 0. SipRouter can never take more than you approved.</li>
     <li><strong>When</strong>: a weekday you pick, at 11:00 New York time while the US market is open. The plan keeps that slot.</li>
-    <li><strong>Fee</strong>: 0.15% of each recurring buy, shown before you sign.</li>
+    <li><strong>Fee</strong>: 0.1% of each recurring buy from the next deployment (0.15% on the live testnet until then), read from the contracts and shown before you sign.</li>
     <li>One plan per asset. Each plan has Run now (when due), Extend (when finished) and Cancel.</li>
   </ul>
 
   <figure class="diagram">
     <div class="diagram-frame">
-      <svg viewBox="0 0 480 470" width="480" role="img" aria-label="Recurring buy flow. Once, you sign an exact USDC approval and save the plan in SipRouter. On each due weekday the trigger bot checks the plan. If it is not due, the approval is used up, or the wallet has no USDC, it skips. Otherwise it calls executePlan. SipRouter takes that buy's USDC from your wallet, checks the price, buys the asset and puts it in your vault as free. The 0.15 percent fee goes to the fee wallet. Then it waits for the next slot.">
+      <svg viewBox="0 0 480 470" width="480" role="img" aria-label="Recurring buy flow. Once, you sign a USDC approval set to what all your plans need, never added to, and save the plan in SipRouter. On each due weekday the trigger bot checks the plan. If it is not due, the approval is used up, or the wallet has no USDC, it skips. Otherwise it calls executePlan. SipRouter takes that buy's USDC from your wallet, checks the price, buys the asset and puts it in your vault as free. The recurring buy fee goes to the fee wallet. Then it waits for the next slot.">
         <text class="d-cap" x="20" y="20">Once, you sign</text>
         <rect class="d-box accent" x="20" y="30" width="440" height="52" rx="10"/>
-        <text class="d-t acc" x="240" y="52" text-anchor="middle">Exact USDC approval + save the plan</text>
+        <text class="d-t acc" x="240" y="52" text-anchor="middle">USDC approval (set, never added) + save the plan</text>
         <text class="d-s" x="240" y="70" text-anchor="middle">asset, amount per buy, how often, first buy slot</text>
         <path class="d-e" d="M240 82V106" marker-end="url(#ah)"/>
         <text class="d-cap" x="20" y="124">Every due weekday</text>
@@ -54,7 +54,7 @@
         <text class="d-t good" x="140" y="408" text-anchor="middle">Asset lands free</text>
         <text class="d-s" x="140" y="426" text-anchor="middle">in your vault</text>
         <rect class="d-box" x="252" y="386" width="108" height="52" rx="10"/>
-        <text class="d-t" x="306" y="408" text-anchor="middle">0.15% fee</text>
+        <text class="d-t" x="306" y="408" text-anchor="middle">recurring fee</text>
         <text class="d-s" x="306" y="426" text-anchor="middle">to fee wallet</text>
         <path class="d-e dash" d="M40 412H24V160H106" marker-end="url(#ah)"/>
         <text class="d-l" x="12" y="300" transform="rotate(-90 12 300)" text-anchor="middle">next slot</text>
