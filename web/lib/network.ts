@@ -35,6 +35,30 @@ export type Features = {
   keeper: boolean;
 };
 
+/**
+ * Extra limits the app applies on the mainnet pilot (issue #114). They are app rules only: someone calling the
+ * contracts directly is not bound by them. Set at build time; the defaults are deliberately small.
+ */
+export type PilotLimits = {
+  /** Most the app lets a wallet borrow in total, in USDC (6 decimals). NEXT_PUBLIC_PILOT_WALLET_BORROW_CAP_USDC, default 100. */
+  walletDebtCapUsdc: bigint;
+  /** Highest share of the liquidation line the app will borrow to, in bps. NEXT_PUBLIC_PILOT_MAX_CAP_BPS, default 5000 (the vault allows 8500). */
+  maxCapBps: bigint;
+  /** Kill switch for NEW risk (deposits, payroll runs, locks, borrows, buys). Withdraw, repay and claim always work. NEXT_PUBLIC_PILOT_PAUSED=true. */
+  paused: boolean;
+};
+
+/** Reads the pilot limits from the build environment, refusing nonsense values (they stop the build). */
+export function pilotLimits(env: { paused?: string; walletCapUsdc?: string; maxCapBps?: string }): PilotLimits {
+  const cap = (env.walletCapUsdc ?? "").trim() || "100";
+  if (!/^\d{1,9}$/.test(cap)) throw new Error(`NEXT_PUBLIC_PILOT_WALLET_BORROW_CAP_USDC="${env.walletCapUsdc}" must be whole USDC.`);
+  const bps = Number((env.maxCapBps ?? "").trim() || "5000");
+  if (!Number.isInteger(bps) || bps < 100 || bps > 8500) throw new Error(`NEXT_PUBLIC_PILOT_MAX_CAP_BPS="${env.maxCapBps}" must be 100 to 8500.`);
+  const paused = (env.paused ?? "").trim().toLowerCase();
+  if (paused !== "" && paused !== "true" && paused !== "false") throw new Error(`NEXT_PUBLIC_PILOT_PAUSED="${env.paused}" must be true or false.`);
+  return { walletDebtCapUsdc: BigInt(cap) * 1_000_000n, maxCapBps: BigInt(bps), paused: paused === "true" };
+}
+
 export type Network = {
   key: NetworkKey;
   name: string;
@@ -50,6 +74,8 @@ export type Network = {
   /** Oldest oracle price (seconds) a buy may be prepared with. null: no check (the testnet mock feed is moved by hand). */
   maxPriceAgeS: number | null;
   features: Features;
+  /** Mainnet pilot limits; null on testnet (no extra limits). */
+  pilot: PilotLimits | null;
 };
 
 const ALL_ON: Features = { mocks: true, chat: true, walletBuys: true, recurringBuys: true, gifts: true, privatePay: true, keeper: true };
@@ -68,6 +94,7 @@ export const NETWORKS: Record<NetworkKey, Network> = {
     deployment: sepoliaDeployment as Record<string, unknown>,
     maxPriceAgeS: null,
     features: ALL_ON,
+    pilot: null,
   },
   base: {
     key: "base",
@@ -83,6 +110,11 @@ export const NETWORKS: Record<NetworkKey, Network> = {
     // from Friday evening to Monday (and on US holidays) buys are refused and the salary is paid in USDC.
     maxPriceAgeS: 26 * 3600,
     features: PILOT,
+    pilot: pilotLimits({
+      paused: process.env.NEXT_PUBLIC_PILOT_PAUSED,
+      walletCapUsdc: process.env.NEXT_PUBLIC_PILOT_WALLET_BORROW_CAP_USDC,
+      maxCapBps: process.env.NEXT_PUBLIC_PILOT_MAX_CAP_BPS,
+    }),
   },
 };
 

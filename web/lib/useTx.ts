@@ -6,6 +6,7 @@ import { erc20Abi, type Abi, type WalletClient } from "viem";
 import { useAccount, usePublicClient, useWalletClient, useWriteContract } from "wagmi";
 import { CHAIN_ID, type Address } from "./contracts";
 import { CHAIN, sendBlocked, wrongNetworkMessage } from "./network";
+import { pilotRefusal } from "./pilot";
 import { explainTxError } from "./txError";
 
 export type Call = {
@@ -67,7 +68,8 @@ export function useTx() {
       }
       // No real deployment on this network, or a wallet on another network: refuse before any prompt.
       // The pre-checks read this network, so a wallet elsewhere would sign on the wrong chain (real gas on mainnet).
-      const blocked = sendBlocked(chainId);
+      // Mainnet pilot rules (kill switch for new risk, borrow cap share): null on testnet.
+      const blocked = sendBlocked(chainId) ?? pilotRefusal(calls);
       if (blocked) {
         setState({ busy: false, error: blocked });
         return false;

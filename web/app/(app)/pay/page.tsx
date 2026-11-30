@@ -27,7 +27,8 @@ import { assetForUsdc, fmtAsset, fmtHealth, fmtPct, fmtUsdc, intervalLabel, unti
 import { useNames } from "@/lib/useAccount";
 import { usePortfolio, type Position } from "@/lib/usePortfolio";
 import { buyFloor } from "@/lib/buyFloor";
-import { FEATURES } from "@/lib/network";
+import { FEATURES, NETWORK } from "@/lib/network";
+import { IssuerNotice } from "@/components/issuer-notice";
 import { useTx, type Call } from "@/lib/useTx";
 import { BRAND } from "@/lib/brand";
 import { guideHref } from "@/lib/guide";
@@ -116,7 +117,8 @@ export default function PayPage() {
     }
     // No usable price (mainnet: missing or older than 26 hours): never send minOut 0. An impossible floor
     // makes Payroll skip that buy (its try/catch) and pay that share in USDC instead.
-    const floors = mins.map((m) => m ?? MAX_UINT);
+    // Pilot kill switch: claims still work, but every buy is skipped the same way and paid in USDC.
+    const floors = mins.map((m) => (NETWORK.pilot?.paused ? MAX_UINT : (m ?? MAX_UINT)));
     const calls: Call[] = [];
     if (frequency === "always") {
       const same =
@@ -290,6 +292,10 @@ export default function PayPage() {
                 </Notice>
               ))}
 
+            {NETWORK.isMainnet && sipUsdc > 0n && <IssuerNotice />}
+            {NETWORK.pilot?.paused && sipUsdc > 0n && (
+              <Notice tone="warn">New buys are paused on this pilot. Your whole salary is paid in USDC; nothing is bought.</Notice>
+            )}
             {stale.map((l) => (
               <Notice key={`stale-${l.pos.asset.symbol}`} tone="warn">
                 The {l.pos.asset.name} price is older than 26 hours (the stock market is closed) or missing, so that buy is

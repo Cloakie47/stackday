@@ -53,6 +53,21 @@ $env:FEE_WALLET="0xcBa28b38103307Ec8dA98377ffF9816C164f9AFa"; forge script scrip
 
 The real deploy is **not** written here as a ready-to-paste command on purpose: it needs Justin's go, his own Safe address in `FEE_WALLET`, his own hardware wallet or keystore, a weekday in market hours, and `--broadcast --slow` added to the dry-run command against `--rpc-url base`. After a deploy, copy `deployments/base-mainnet.json` (never the DRY-RUN file) to `web/lib/deployment.base.json` and build with `NEXT_PUBLIC_NETWORK=base`.
 
+## Pilot limits in the app (issue #114 follow-up)
+
+These are app rules, set at build time. Anyone calling the contracts directly is not bound by them.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `NEXT_PUBLIC_PILOT_WALLET_BORROW_CAP_USDC` | 100 | Most a wallet may owe in total through the app |
+| `NEXT_PUBLIC_PILOT_MAX_CAP_BPS` | 5000 | Highest share of the liquidation line the app borrows to (health 2.0 or more). The vault itself allows up to 8500, and the app refuses to raise it above this |
+| `NEXT_PUBLIC_PILOT_PAUSED` | false | Kill switch for new risk: deposits, payroll runs, schedules, locks, borrows, buys and plans are refused. Claim (buys are skipped and paid in USDC), repay and withdraw always work |
+
+- **Market capacity.** The Borrow screen shows "Available to borrow in this market" (the Morpho market's live free liquidity) and never offers more. The market had about 632 USDC free at block 62,180,000 and about 472 USDC on November 30. **More capacity needs someone to supply USDC to the Morpho AAPLc market. That is real money, so it is Justin's decision.** Nothing in this PR supplies liquidity.
+- **Weekend prices.** On mainnet, new borrows are off while the price of any locked or borrowed asset is older than 26 hours. Morpho's own oracle has no age check, so a Monday price gap can liquidate a loan. The Borrow screen says so, and the pilot keeps loans at or below 50% of the liquidation line by default.
+- **Issuer controls.** Before any buy on mainnet, the Payday page shows that the AAPLc issuer can block an address, pause transfers or seize a balance at any time. The Borrow screen repeats it. Evidence is in the section below.
+- **Contract gap.** There is still no on-chain price floor or price-age check at claim. Issue #117 proposes one, with a draft PR. It also lists the pause options as a founder decision; this PR builds only the app kill switch.
+
 ## Does AAPLc restrict who can hold or move it?
 
 AAPLc is not a Solidity contract: `cast code 0xb200000000000000000000C2e324d24d7eEcd1fb --rpc-url https://mainnet.base.org` returns `0xef` and the EIP-1967 slot is empty. It is a "B20 Asset" precompile built into the Base node (source: `base/base`, `crates/common/precompiles/src/b20_asset/logic/v3.rs`; spec: docs.base.org/specifications/b20). So there is no Basescan source to read; the evidence is the node source, the spec and read-only calls on the real RPC (November 30, 2026).
