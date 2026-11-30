@@ -84,3 +84,18 @@ test("every chip under an answer says 'action' only when its text prepares a car
   }
   assert.ok(seen > 5);
 });
+
+test("every action schema refuses a field it does not know (an address can never ride along)", async () => {
+  const { parseAction } = await import("./intent.ts");
+  const valid: [string, Record<string, unknown>][] = [
+    ["send", { to: { kind: "id", id: "maria" }, asset: "USDC", amount: "5", unit: "usdc", from: "auto" }],
+    ["buy", { asset: "mNVDA", usdc: "5" }],
+    ["borrow", { asset: "mNVDA", usdc: "5", risk: "mid" }],
+    ["gift", { recipient_id: "maria", usdc: "5", box: "one_stock", asset: "mNVDA" }],
+  ];
+  for (const [name, params] of valid) {
+    assert.equal(parseAction(name, params).ok, true, name);
+    for (const extra of [{ address: X }, { to_address: X }, { recipient: X }]) assert.equal(parseAction(name, { ...params, ...extra }).ok, false, `${name} + ${Object.keys(extra)[0]}`);
+  }
+  assert.equal(parseAction("send", { ...valid[0][1], to: { kind: "id", id: "maria", address: X } }).ok, false, "nested");
+});
