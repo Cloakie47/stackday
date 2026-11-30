@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { BaseError, ContractFunctionRevertedError, ContractFunctionZeroDataError, erc20Abi, type Abi, type ReadContractParameters } from "viem";
 import { usePublicClient } from "wagmi";
-import { factoryAbi, mockSellDeskAbi, routerAbi, vaultAbi } from "../abis";
-import { ADDR, ASSETS, EARN_FEE_BPS, GIFT_BOX, ZERO, type Address } from "../contracts";
+import { factoryAbi, mockSellDeskAbi, payrollAbi, routerAbi, vaultAbi } from "../abis";
+import { ADDR, ASSETS, GIFT_BOX, ZERO, type Address } from "../contracts";
 import { parseUsdc } from "../format";
 import { surpriseMix } from "../gifts/mix";
 import { searchPeople } from "../useAccount";
@@ -12,6 +12,7 @@ import type { Portfolio } from "../usePortfolio";
 import { assetBySymbol, earnFeeNow, type BuildContext, type BuildResult, type Plan, type RecipientInfo } from "./buildCalls";
 import type { Intent } from "./intent";
 import { makeCard, type CardReads } from "./plan";
+import { feesFrom } from "./fees";
 import { decidePrecheck, needsPrecheck, PRECHECK_TIMEOUT_MS, type PrecheckState, type SimOutcome } from "./precheck";
 import { pickRecipient, typedAddress } from "./recipient";
 
@@ -165,6 +166,16 @@ export function usePlan(intent: Intent | null, nonce: number, p: Portfolio, me: 
       if ((intent.action === "repay" || intent.action === "earn") && vault && vault !== ZERO) {
         reads.vaultUsdcAllowance = (await read<bigint>({ address: ADDR.usdc, abi: erc20Abi, functionName: "allowance", args: [me, vault] }, "allowance")) ?? 0n;
       }
+      // The fee a card shows comes from the contracts themselves (right before and after a redeploy).
+      if (["recurring_buy", "borrow", "repay", "earn", "stop_earning"].includes(intent.action)) {
+        const [payrollSip, routerSip, borrow, earn] = await Promise.all([
+          read<number>({ address: ADDR.payroll, abi: payrollAbi, functionName: "sipFeeBps" }),
+          read<number>({ address: ADDR.router, abi: routerAbi, functionName: "sipFeeBps" }),
+          read<number>({ address: ADDR.factory, abi: factoryAbi, functionName: "borrowFeeBps" }),
+          read<number>({ address: ADDR.factory, abi: factoryAbi, functionName: "earnFeeBps" }),
+        ]);
+        reads.fees = feesFrom({ payrollSip, routerSip, borrow, earn });
+      }
       if (intent.action === "earn" || intent.action === "stop_earning") {
         reads.yieldAdapter = await read<Address>({ address: ADDR.factory, abi: factoryAbi, functionName: "yieldAdapter" }, "earning");
         if (p.vault) {
@@ -175,7 +186,7 @@ export function usePlan(intent: Intent | null, nonce: number, p: Portfolio, me: 
             read<number>({ address: p.vault, abi: vaultAbi, functionName: "earnFeeUpdatedAt" }, "earning"),
           ]);
           if (balance !== undefined && principal !== undefined) {
-            reads.earning = { balance, principal, feeOwed: earnFeeNow(owed ?? 0n, principal, BigInt(at ?? 0), EARN_FEE_BPS, Math.floor(Date.now() / 1000)) };
+            reads.earning = { balance, principal, feeOwed: earnFeeNow(owed ?? 0n, principal, BigInt(at ?? 0), reads.fees!.earn, Math.floor(Date.now() / 1000)) };
           }
         }
       }

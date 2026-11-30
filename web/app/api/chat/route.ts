@@ -3,7 +3,7 @@ import { readSnapshot } from "@/lib/chat/chain";
 import { isCommandText } from "@/lib/chat/history";
 import { chatError, createMessage, limitError } from "@/lib/chat/model";
 import { loanText, portfolioText, pricesText, weeklyAnswer, type Snapshot } from "@/lib/chat/summary";
-import { EXPLANATIONS, READ_TOOL_NAMES } from "@/lib/chat/tools";
+import { explanations, READ_TOOL_NAMES } from "@/lib/chat/tools";
 import { CHAT_HEADER, CHAT_OFF, CHAT_ON, currentClient } from "@/lib/chat/version";
 import type { Address } from "@/lib/contracts";
 import { researchFlags } from "@/lib/research/flags";
@@ -83,7 +83,7 @@ export async function POST(request: Request) {
           const found = await supabaseStore(db()).latestWeekly(true);
           return weeklyAnswer(found?.approved ? found.report : null, asset);
         },
-        explain: (topic) => EXPLANATIONS[topic],
+        explain: (topic) => explanations(snap?.fees)[topic],
       },
     });
     // Log: tool calls only. No wallet, no message text, no keys.

@@ -1,7 +1,8 @@
 import { createPublicClient, erc20Abi, http, type Abi, type ContractFunctionParameters } from "viem";
 import { baseSepolia } from "viem/chains";
-import { factoryAbi, lendingAdapterAbi, mockFeedAbi, routerAbi, vaultAbi } from "../abis.ts";
-import { ADDR, ASSETS, EARN_FEE_BPS, ZERO, type Address, type Asset } from "../contracts.ts";
+import { factoryAbi, lendingAdapterAbi, mockFeedAbi, payrollAbi, routerAbi, vaultAbi } from "../abis.ts";
+import { ADDR, ASSETS, ZERO, type Address, type Asset } from "../contracts.ts";
+import { feesFrom } from "./fees.ts";
 import { earnFeeNow } from "./buildCalls.ts";
 import type { Holding, Snapshot } from "./summary.ts";
 
@@ -87,6 +88,11 @@ async function readOnce(wallet: Address, client: ChainClient): Promise<Snapshot>
   }
   ask("wallet USDC", ADDR.usdc, erc20Abi, "balanceOf", [wallet]);
   ask("yield adapter", ADDR.factory, factoryAbi, "yieldAdapter");
+  // Optional: unread, the deployment file's value is used (lib/chat/fees.ts).
+  ask("payroll fee", ADDR.payroll, payrollAbi, "sipFeeBps");
+  ask("router fee", ADDR.router, routerAbi, "sipFeeBps");
+  ask("borrow fee", ADDR.factory, factoryAbi, "borrowFeeBps");
+  ask("earn fee", ADDR.factory, factoryAbi, "earnFeeBps");
   if (hasVault) {
     ask("vault USDC", ADDR.usdc, erc20Abi, "balanceOf", [v]);
     ask("borrow cap", v, vaultAbi, "borrowCapBps");
@@ -134,12 +140,14 @@ async function readOnce(wallet: Address, client: ChainClient): Promise<Snapshot>
     };
   });
   const principal = hasVault ? need<bigint>("earning principal") : 0n;
+  const fees = feesFrom({ payrollSip: got.get("payroll fee"), routerSip: got.get("router fee"), borrow: got.get("borrow fee"), earn: got.get("earn fee") });
   return {
+    fees,
     earnAvailable: need<Address>("yield adapter") !== ZERO,
     earning: {
       balance: hasVault ? need<bigint>("earning balance") : 0n,
       principal,
-      feeOwed: hasVault ? earnFeeNow(need<bigint>("earning fee"), principal, BigInt(need<number>("earning fee time")), EARN_FEE_BPS, Math.floor(Date.now() / 1000)) : 0n,
+      feeOwed: hasVault ? earnFeeNow(need<bigint>("earning fee"), principal, BigInt(need<number>("earning fee time")), fees.earn, Math.floor(Date.now() / 1000)) : 0n,
     },
     hasVault,
     walletUsdc: need<bigint>("wallet USDC"),

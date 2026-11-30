@@ -81,7 +81,8 @@ const everyRead = async () => {
   await snap(f);
   return f.log[0];
 };
-const OPTIONAL = /\.availableLiquidity$/;
+// The fee settings fall back to the deployment file (lib/chat/fees.ts), never to zero.
+const OPTIONAL = /\.availableLiquidity$|\.(?:sip|borrow|earn)FeeBps$/;
 
 test("any single failing read fails the whole snapshot, after one retry: nothing turns into zero", async () => {
   const names = await everyRead();
@@ -185,4 +186,12 @@ test("reads that hang stop at the time budget, so the model call still fits in t
 test("the error names reads only: no address", async () => {
   const f = fake({ bad: (n) => n === "usdc.balanceOf(wallet)" });
   await assert.rejects(snap(f), (e: Error) => !/0x[0-9a-f]{4}/i.test(e.message));
+});
+
+test("the snapshot reads the fees from the contracts, and falls back to the deployment file when it cannot (release audit 12)", async () => {
+  const { FILE_FEES } = await import("./fees.ts");
+  const on = await snap(fake({ value: (n) => (/sipFeeBps$/.test(n) ? 10 : /borrowFeeBps$|earnFeeBps$/.test(n) ? 0 : undefined) }));
+  assert.deepEqual(on.fees, { sip: 10n, borrow: 0n, earn: 0n });
+  const off = await snap(fake({ bad: (n) => /FeeBps$/.test(n) }));
+  assert.deepEqual(off.fees, FILE_FEES);
 });

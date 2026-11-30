@@ -28,6 +28,8 @@ export type CardReads = {
   yieldAdapter?: Address;
   recipient?: BuildContext["recipient"];
   gift?: BuildContext["gift"];
+  /** Fees read from the contracts for this card. */
+  fees?: BuildContext["fees"];
   /** Names of these reads that failed. */
   unread?: readonly string[];
 };
@@ -50,6 +52,7 @@ export function makeCard(intent: Intent, p: PortfolioForCard, me: Address, reads
     yieldAdapter: reads.yieldAdapter,
     recipient: reads.recipient,
     gift: reads.gift,
+    fees: reads.fees,
     unread: new Set([...(p.unread ?? []), ...(reads.unread ?? [])]),
   });
 }

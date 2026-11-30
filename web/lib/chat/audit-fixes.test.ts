@@ -147,3 +147,20 @@ test("a chip whose text has no slash gets its kind from what its text does", asy
   const r = readTurn("sennd 1$ NVDA", null, CTX);
   if (r.do === "say") for (const c of r.msgs[1].chips ?? []) if (!c.text.startsWith("/")) assert.equal(c.kind, interpret(c.text, null, CTX).result?.kind === "intent" ? "action" : "question", c.label);
 });
+
+test("chat fees come from the contracts, with the deployment file only for a read that failed (release audit 12)", async () => {
+  const { feesFrom, FILE_FEES } = await import("./fees.ts");
+  const { explanations } = await import("./tools.ts");
+  assert.deepEqual(feesFrom({ payrollSip: 10, routerSip: 10, borrow: 0, earn: 0 }), { sip: 10n, borrow: 0n, earn: 0n });
+  assert.equal(feesFrom({ payrollSip: 10, routerSip: 15 }).sip, 15n, "the higher recurring fee when they differ");
+  assert.deepEqual(feesFrom({}), FILE_FEES);
+  assert.deepEqual(feesFrom({ payrollSip: "x", borrow: -1, earn: 1.5 }), FILE_FEES);
+  // The card shows the fee it is given.
+  const after = { sip: 10n, borrow: 0n, earn: 0n };
+  const weekly = buildPlan({ action: "recurring_buy", params: { asset: "mNVDA", usdc: "10", every: "weekly", weeks: 4 } } as Intent, ctx({ fees: after })) as Plan;
+  assert.match(weekly.fee, /^0\.1% on each buy: 0\.01 USDC per buy/);
+  const borrow = buildPlan({ action: "borrow", params: { asset: "mNVDA", usdc: "5", risk: "mid" } } as Intent, ctx({ fees: after, positions: positions({ mNVDA: { idle: tokens(1, 8) } }) }));
+  if ("fee" in borrow) assert.match(borrow.fee, /^0% a year/);
+  assert.match(explanations(after).fees, /Recurring buys: 0\.1%/);
+  assert.match(explanations(after).fees, /Borrowing: 0% a year/);
+});

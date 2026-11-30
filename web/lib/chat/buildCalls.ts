@@ -24,7 +24,8 @@ import { splitRepay } from "../basket.ts";
 import { vaultBatch } from "../batch.ts";
 import { BRAND } from "../brand.ts";
 import deployment from "../deployment.json" with { type: "json" };
-import { ADDR, ASSETS, BORROW_FEE_BPS, EARN_FEE_BPS, GIFT_BOX, MAX_UINT, SIP_FEE_BPS, ZERO, type Address, type Asset } from "../contracts.ts";
+import { ADDR, ASSETS, GIFT_BOX, MAX_UINT, ZERO, type Address, type Asset } from "../contracts.ts";
+import { FILE_FEES, type FeeBps } from "./fees.ts";
 import { assetForUsdc, assetValue, fmtAssetExact, fmtHealth, fmtPct, fmtPrice, fmtUsdc, parseAmount, parseUsdc, shortAddr, WAD } from "../format.ts";
 import { buildCreateCalls } from "../gifts/calls.ts";
 import { amountProblem, expiryFrom, oneStockMix, ratiosToBps, type MixLeg } from "../gifts/mix.ts";
@@ -70,6 +71,8 @@ export type RecipientInfo =
 export type BuildContext = {
   /** The connected wallet. The only receiver most calls may name. */
   me: Address;
+  /** Fees read from the contracts (lib/chat/fees.ts). Missing: the deployment file's values. */
+  fees?: FeeBps;
   vault?: Address;
   /** The vault's address before it exists (factory.predictVault). */
   predictedVault?: Address;
@@ -332,6 +335,7 @@ function recurring(params: { asset: string; usdc: string; every: keyof typeof IN
   const total = perBuy * BigInt(count);
   if (total > CARD_CAP_UNITS)
     return refuse(`That plan is ${usd(total)} in total (${count} buys). A chat card can set up at most ${CARD_CAP_LABEL}: use fewer weeks, a smaller amount, or the Invest page.`);
+  const SIP_FEE_BPS = (ctx.fees ?? FILE_FEES).sip;
   const feePerBuy = (perBuy * SIP_FEE_BPS) / 10_000n;
   const first = nextSlot(DEFAULT_SLOT.day, DEFAULT_SLOT.time, ctx.nowSec);
   const pos = ctx.positions.find((p) => p.asset.symbol === a.symbol);
@@ -623,7 +627,7 @@ function borrow(params: { asset: string; usdc: string; risk: "low" | "mid" | "hi
         { label: "Liquidation price", value: `$${fmtPrice(liquidationPrice)} per ${a.symbol} (now $${fmtPrice(pos.price)}, a ${dropPct}% fall)` },
         ...(raiseCap ? [{ label: "Vault safety cap", value: "Raised to 65% (your High risk choice)" }] : []),
       ],
-      fee: `${fmtPct(BORROW_FEE_BPS)} a year on the loan, paid when you repay. You receive the full amount. The lending market also charges variable interest.`,
+      fee: `${fmtPct((ctx.fees ?? FILE_FEES).borrow)} a year on the loan, paid when you repay. You receive the full amount. The lending market also charges variable interest.`,
       receiverLabel: "USDC goes to your wallet",
       notes: ["If prices fall far enough, part of the collateral can be sold to repay the loan. Not investment advice."],
       calls: vaultBatch(vault, steps, `Borrow ${usd(usdc)} against your ${a.name}`),
@@ -686,7 +690,7 @@ function repay(params: { asset: string; usdc: string; all: boolean }, ctx: Build
         { label: `${BRAND.name} fee owed`, value: `${usd(fees)} (paid first)` },
         { label: "Owed after", value: all ? "0 USDC" : usd(owed > total ? owed - total : 0n) },
       ],
-      fee: `${fmtPct(BORROW_FEE_BPS)} a year on the loan, built up so far and paid first. Included above.`,
+      fee: `${fmtPct((ctx.fees ?? FILE_FEES).borrow)} a year on the loan, built up so far and paid first. Included above.`,
       receiverLabel: "Paid from your wallet into your own vault's loan",
       notes: all ? ["Repaying all also covers interest that builds up until the transaction lands."] : [],
       calls: vaultBatch(ctx.vault, steps, all ? "Repay every loan" : "Repay your loans"),
@@ -951,7 +955,7 @@ function earn(params: { usdc: string }, ctx: BuildContext): BuildResult {
         ...(fromWallet > 0n ? [{ label: "From your wallet", value: usd(fromWallet) }] : []),
         { label: "Earning after", value: `about ${usd(now + amount)}` },
       ],
-      fee: `${fmtPct(EARN_FEE_BPS)} a year of the amount earning, taken only out of the interest.`,
+      fee: `${fmtPct((ctx.fees ?? FILE_FEES).earn)} a year of the amount earning, taken only out of the interest.`,
       receiverLabel: "Stays in your own vault's name, controlled only by your wallet",
       notes: ["Testnet: a MOCK interest venue stands in for a Morpho vault.", "Interest is variable and not guaranteed. You can take it back any time."],
       calls,
@@ -991,7 +995,7 @@ function stopEarning(params: { usdc: string }, ctx: BuildContext): BuildResult {
         { label: `${BRAND.name} fee`, value: `${usd(fee)}, only out of the interest` },
         ...(all ? [] : [{ label: "Still earning after", value: `about ${usd(available - amount)}` }]),
       ],
-      fee: `${fmtPct(EARN_FEE_BPS)} a year of the amount earning, taken only out of the interest. Included above.`,
+      fee: `${fmtPct((ctx.fees ?? FILE_FEES).earn)} a year of the amount earning, taken only out of the interest. Included above.`,
       receiverLabel: "Goes to your wallet",
       notes: all ? ["Interest keeps building until the transaction lands, so you may get a little more."] : [],
       calls: [{ label: all ? "Take all earning USDC back" : "Take earning USDC back", address: ctx.vault, abi: vaultAbi, functionName: "stopEarning", args: [all ? MAX_UINT : amount, ctx.me] }],

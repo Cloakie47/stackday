@@ -1,4 +1,5 @@
-import { ASSETS, BORROW_FEE_BPS, EARN_FEE_BPS, SIP_FEE_BPS } from "../contracts.ts";
+import { ASSETS } from "../contracts.ts";
+import { FILE_FEES, type FeeBps } from "./fees.ts";
 import { fmtPct } from "../format.ts";
 import { ASSET_SYMBOLS, SEND_CAP_USDC } from "./intent.ts";
 
@@ -62,8 +63,11 @@ export const ASSET_LIST = ASSETS.map((a) => `${a.symbol} = ${a.name} (${a.kind}$
 
 const fee = (bps: bigint) => fmtPct(bps);
 
-/** Stackday's own wording, from the fee rules in CLAUDE.md and README.md. Trusted text. */
-export const EXPLANATIONS: Record<ExplainTopic, string> = {
+/**
+ * Stackday's own wording, from the fee rules in CLAUDE.md and README.md. Trusted text. The fees are the ones
+ * the contracts charge (read on chain by the caller, lib/chat/fees.ts); the deployment file's values otherwise.
+ */
+export const explanations = ({ sip: SIP_FEE_BPS, borrow: BORROW_FEE_BPS, earn: EARN_FEE_BPS }: FeeBps = FILE_FEES): Record<ExplainTopic, string> => ({
   fees: [
     "Stackday charges three small fees, each fixed when the contracts were deployed and capped in code at 0.2%. Nobody can change them.",
     `1. Recurring buys: ${fee(SIP_FEE_BPS)} of the USDC each recurring buy or payday share puts into an asset. One-time buys are free.`,
@@ -90,4 +94,7 @@ export const EXPLANATIONS: Record<ExplainTopic, string> = {
     "You can take it back any time: all of it with its interest, or part of it, to your wallet.",
   ].join("\n"),
   sending: `You can send USDC or an asset to another person: to their Stackday ID or username, or to a 0x address you type yourself. At most ${SEND_CAP_USDC} test USDC in value per card. Stock sent to a Stackday user goes into their own vault; stock sent to a plain address leaves Stackday. Sends cannot be undone, so check the name or the full address before you confirm.`,
-};
+});
+
+/** The explanations with the deployment file's fees (kept for callers that have no chain read). */
+export const EXPLANATIONS: Record<ExplainTopic, string> = explanations();
