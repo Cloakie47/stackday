@@ -187,10 +187,11 @@ function compose(cmd: Cmd, p: Pieces): { text: string; stand: boolean } {
   const standAmount = DEFS[cmd].needs.includes("amount") && (!a || !usable);
   const shownAsset = cmd !== "earn" && cmd !== "stop_earning" && !(cmd === "gift" && p.box);
   const standAsset = shownAsset && asset !== p.asset && !(asset === "USDC" && a?.k === "num" && a.unit === "usd");
-  const stand = standAmount || standAsset || (cmd === "weekly" && p.weeks === undefined);
-  const out = (text: string) => ({ text, stand });
   const what = amount.k === "num" && asset === "USDC" ? `${amount.v} USDC` : `${amountText(amount)} of ${ticker}`;
   const to = p.to && !(cmd === "gift" && "address" in p.to) ? recipientText(p.to) : "@name";
+  // "@name" stands in for a recipient too: someone may own the username "name".
+  const stand = standAmount || standAsset || (cmd === "weekly" && p.weeks === undefined) || ((cmd === "send" || cmd === "gift") && to === "@name");
+  const out = (text: string) => ({ text, stand });
   switch (cmd) {
     case "send":
       return out(`send ${what} to ${to}${p.from ? ` from my ${p.from}` : ""}`);
@@ -896,7 +897,6 @@ export function ownExample(message: string, typed: string): string {
   const wrongAmount = typedNumbers.size > 0 && amountsIn(example).some((n) => !typedNumbers.has(n));
   const wrongPerson = (example.match(/@[a-z0-9_]+|SD-[0-9A-Z]{8}|0x[0-9a-f]{40}|0x[0-9a-f]{4}\.\.\.[0-9a-f]{4}/gi) ?? []).some((r) => {
     const x = r.toLowerCase();
-    if (x === "@name") return false;
     if (x.startsWith("@")) return !new RegExp(`(?:^|[^a-z0-9_])${x.slice(1)}(?![a-z0-9_])`).test(low);
     if (x.startsWith("sd-")) return !low.replace(/[\s_-]/g, "").includes(x.slice(3));
     const [head, tail] = x.split("...");

@@ -99,3 +99,11 @@ test("every action schema refuses a field it does not know (an address can never
   }
   assert.equal(parseAction("send", { ...valid[0][1], to: { kind: "id", id: "maria", address: X } }).ok, false, "nested");
 });
+
+test('no example shows "@name" in place of a recipient (someone may own that username)', () => {
+  for (const m of ["send 1 usdc to SD-ABCD1234", `send 1 usdc to ${X} and 0x1234567890abcdef1234567890abcdef12345678`, "send 1 usdc to", "gift 5$ nvda to my friend", "send 5$ usdc to maria and john"]) {
+    const r = interpret(m, null, CTX).result;
+    const text = r && "message" in r ? r.message : r && "question" in r ? r.question : "";
+    assert.doesNotMatch(text, /like this: .*@name/, `${m}: ${text}`);
+  }
+});
