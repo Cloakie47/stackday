@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
 import { Badge, Button, Card, Field, FillAmount, InfoTip, LabelTip, Notice, Row, Spinner } from "@/components/ui";
-import { addPrivateRecord, fmt6, isCents, readyToReceive, recordsCsv, replaceRecordTx, setRecordStatus, toCents, useLastPrivateStepAt, usePrivatePay, usePrivateRecords, type PrivateRecord, type PrivateStatus } from "@/lib/confidential";
+import { addPrivateRecord, fmt6, isCents, readyToReceive, recordPaidWithoutHash, recordsCsv, replaceRecordTx, setRecordStatus, toCents, useLastPrivateStepAt, usePrivatePay, usePrivateRecords, type PrivateRecord, type PrivateStatus } from "@/lib/confidential";
 import { alreadyPaid, clearAsked, decideMode, feeOutcome, feeUnknown, hashUnknown, isWalletRejection, itemOf, loadOrStartPayday, loadPayday, markAsking, markOutcome, markSent, paydayComplete, resolveAsked, resolveFeeAsked, savePayday, setFee, storageWorks, unknownPayments, type Payday } from "@/lib/payday";
 import { carriedTotal, carry, feeDue, feeSettled as feeIsSettled, feeToCarry, loadCarried, payrollFee, privatePaid, privatePartDone, saveCarried } from "@/lib/payrollFee";
 import { fmtUsdc, parseUsdc, shortAddr } from "@/lib/format";
@@ -406,7 +406,7 @@ export function PayNow({
     const it = itemOf(loadPayday(address), wallet);
     // Keep the history complete: a payment recorded as paid without a transaction hash.
     if (before && it?.status === "confirmed" && itemOf(before, wallet)?.status !== "confirmed")
-      addPrivateRecord(address, { at: Date.now(), kind: "paid", who: it.wallet, name: it.name, amount: fmt6(BigInt(it.amount)), payday: before.id, private: it.mode === "private", status: "confirmed" });
+      recordPaidWithoutHash(address, { wallet: it.wallet, name: it.name, amount: BigInt(it.amount), private: it.mode === "private", payday: before.id });
   }
 
   async function payAll() {
