@@ -48,7 +48,12 @@ A redeploy creates new Payroll, VaultFactory, SipRouter, mock tokens, mock feeds
 4. Redeploy on Base Sepolia with the real deployer key in your own environment:
    First keep the old file: `Copy-Item deployments/base-sepolia.json deployments/base-sepolia-v13-retired.json`. Then
    `forge script script/Deploy.s.sol --rpc-url base_sepolia --broadcast --slow` (writes `deployments/base-sepolia.json`).
-5. `forge script script/DeployGifts.s.sol --rpc-url base_sepolia --broadcast --slow` (adds GiftBox and the sell desk to the same file). If limit orders merged, run their deploy script too.
+5. `forge script script/DeployGifts.s.sol --rpc-url base_sepolia --broadcast --slow` (adds GiftBox and the sell desk to the same file). Set `SELL_DESK_RESERVE=10000000` first for a 10 test USDC desk.
+5b. Limit orders (#112), only after step 5, because they sell through the new sell desk:
+   - optional dry run: `forge script script/DeployLimitOrders.s.sol --rpc-url base_sepolia` (writes nothing)
+   - deploy: `forge script script/DeployLimitOrders.s.sol --rpc-url base_sepolia --broadcast --slow`. It reads `deployments/base-sepolia.json` and writes only `deployments/base-sepolia-limit-orders.json`.
+   - step 6's `gen-abis.py` merges that file into `web/lib/deployment.json` while it matches the current deployment; commit both files.
+   - the faster trigger: add repo secrets `KEEPER_URL` (the site's `/api/keeper` address) and `CRON_SECRET` so `.github/workflows/keeper.yml` calls the keeper every 15 minutes (it does nothing until then).
 6. Copy the new file to the app: `Copy-Item deployments/base-sepolia.json web/lib/deployment.json`, then `forge build` and `python web/scripts/gen-abis.py`.
 7. Verify the sources on Sourcify (`forge verify-contract --verifier sourcify --chain 84532 <address> <path:Contract>`), as before.
 8. **Private payroll fee:** turn on a Fairblock account for the fee wallet (the deployer `0xC0F2...90df` on testnet), from the app's Private balance panel while connected with that wallet. Until then the app keeps each payday's fee as unpaid and collects it once later. Each fee is one extra confidential transfer per payday (Fairblock's own fee on Base Sepolia is about 1 wei; on Base mainnet 0.00004 ETH per transfer, read from its contract on November 29, 2026).
