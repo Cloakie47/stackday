@@ -246,10 +246,16 @@ export const DOLLARS_ONLY: ReadonlySet<Cmd> = new Set(["buy", "weekly", "earn", 
 /** What a sequence of tokens says. `found` also names the pieces that are there but malformed. */
 export type Read = { p: Pieces; found: PieceName[]; malformed?: Malformed };
 
+/** "from wallet @maria", "from to @maria": the person may be the source, so they are never read as the one to pay. */
+export function namedAsSource(t: readonly Token[]): boolean {
+  const raw = t.map((x) => (x.to ? "R" : x.raw.toLowerCase().replace(/,$/, ""))).join(" ");
+  return /(?:^| )from(?: (?:to|my|the|this|wallet|vault|address|id|stackday|user|username))* R(?: |$)/.test(raw) && !/(?:^| )from (?:(?:my|the) )?(?:wallet|vault) to (?:(?:this|the|wallet|address|id|stackday|user|username) )*R(?: |$)/.test(raw);
+}
+
 /** The pieces in a sequence of tokens, or null when the sequence is not in the table of shapes. */
 export function readShape(cmd: Cmd, t: readonly Token[]): Read | null {
   const codes = codesOf(t);
-  if (!SHAPES[cmd]?.test(codes)) return null;
+  if (!SHAPES[cmd]?.test(codes) || namedAsSource(t)) return null;
   const p: Pieces = {};
   let malformed: Malformed | undefined;
   const has = (c: string) => t.some((x) => x.code === c);

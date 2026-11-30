@@ -2,7 +2,7 @@ import { ASSETS, type Asset } from "../contracts.ts";
 import { assetValue, fmtAsset, parseAmount } from "../format.ts";
 import { assetBySymbol, usdcText, type PositionLike } from "./buildCalls.ts";
 import { commandChip, type Chip } from "./chips.ts";
-import { codesOf, DOLLARS_ONLY, near, nearAsset, readLead, readShape, stripTail, tokenize, unknownWord, VERB_WORDS, verbOf, type Amount, type Cmd, type Malformed, type PieceName, type Pieces, type Recipient, type Token } from "./grammar.ts";
+import { codesOf, DOLLARS_ONLY, namedAsSource, near, nearAsset, readLead, readShape, stripTail, tokenize, unknownWord, VERB_WORDS, verbOf, type Amount, type Cmd, type Malformed, type PieceName, type Pieces, type Recipient, type Token } from "./grammar.ts";
 import { borrowMaxView, helpView, tickerView, balanceView, positionsView, type InfoContext } from "./info.ts";
 import { CARD_CAP_USDC, parseAction, SEND_CAP_UNITS, SEND_CAP_USDC, type Intent } from "./intent.ts";
 import { addressesIn, bareWord, cleanText, explicitRecipients, typedAddress } from "./recipient.ts";
@@ -212,10 +212,6 @@ function compose(cmd: Cmd, p: Pieces): { text: string; stand: boolean } {
   }
 }
 
-function sentence(cmd: Cmd, p: Pieces): string {
-  return compose(cmd, p).text;
-}
-
 /** "Type it like this: <the order>" with only the pieces typed, or a pointer to /help when a stand-in would show. */
 function like(cmd: Cmd, p: Pieces, lead = "Type it like this: "): string {
   const c = compose(cmd, p);
@@ -239,7 +235,10 @@ function loosePieces(t: readonly Token[]): Pieces {
   if (amount && !foreign && !t.some((x) => x.bad?.piece === "amount") && (amount.code !== "L" || unknownWord(t) === undefined)) p.amount = amount.amount;
   if (asset) p.asset = asset.asset;
   else if (amount?.code === "U") p.asset = "USDC";
-  if (to && t.filter((x) => x.code === "R").length === 1) p.to = to.to;
+  // A person is only shown again when every word was understood: "except @maria", "not to @maria" and
+  // "send 5$ from @maria" name someone who must not be offered as the one to pay.
+  const source = namedAsSource(t);
+  if (to && !source && unknownWord(t.filter((x) => !/^[-=]>?$/.test(x.raw))) === undefined && t.filter((x) => x.code === "R").length === 1) p.to = to.to;
   if (box) p.box = box.box;
   if (p.amount?.k === "num" && (p.amount.unit === "usd" || p.amount.unit === "bare") && AMBIGUOUS.test(p.amount.v)) delete p.amount;
   return p;
@@ -628,13 +627,15 @@ function didYouMean(body: string): CommandResult | null {
   const read = new Map<string, Parsed>();
   for (const f of fixed) {
     const r = parse(f, false);
-    if (r && !r.malformed && (r.p.amount || r.p.asset || r.p.to)) read.set(render(r.cmd, r.p), r);
+    if (r && !r.malformed && (r.p.amount || r.p.asset || r.p.to) && !(r.cmd === "gift" && r.p.to && "address" in r.p.to)) read.set(render(r.cmd, r.p), r);
   }
   if (read.size !== 1) return null;
   const [[text, r]] = read;
   // What is missing stays missing: a chip never fills anything in.
   const whole = DEFS[r.cmd].needs.every((k) => filled(r.cmd, r.p, k)) && amountProblem(r.cmd, r.p) === null;
-  const shown = whole ? sentence(r.cmd, r.p) : text;
+  // Words with a stand-in in them (an asset that cannot be borrowed against) would not be what the chip types.
+  const c = compose(r.cmd, r.p);
+  const shown = whole && !c.stand ? c.text : text;
   return error(`Did you mean: ${shown}`, [commandChip(shown.replace(/0x[0-9a-f]{40}/i, (x) => `${x.slice(0, 6)}...${x.slice(-4)}`), text, chipKind(r.cmd, r.p))]);
 }
 

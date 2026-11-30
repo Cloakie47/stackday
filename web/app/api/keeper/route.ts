@@ -5,7 +5,7 @@ import { giftBoxAbi, limitOrdersAbi, payrollAbi, routerAbi } from "@/lib/abis";
 import { ADDR, GIFT_BOX, LIMIT_ORDERS } from "@/lib/contracts";
 import { toOrder } from "@/lib/orders";
 import { configured, db, json } from "@/lib/server/backend";
-import { MAX_ORDER_TX_PER_RUN, MAX_TX_PER_RUN, cronAuthorized, planDecision, refundExpiredGifts, runDueOrders, scheduleDecision } from "@/lib/server/keeper";
+import { MAX_ORDER_TX_PER_RUN, MAX_TX_PER_RUN, keeperAuthorized, planDecision, refundExpiredGifts, runDueOrders, scheduleDecision } from "@/lib/server/keeper";
 
 /**
  * The trigger bot. Vercel's cron calls this on a timer (vercel.json). It runs every due payroll
@@ -15,6 +15,7 @@ import { MAX_ORDER_TX_PER_RUN, MAX_TX_PER_RUN, cronAuthorized, planDecision, ref
  *
  * Server-only settings (set in Vercel, never in the repo or chat):
  *   CRON_SECRET          shared secret Vercel sends with each cron call
+ *   KEEPER_SECRET        optional second secret that opens only this route (GitHub workflow keeper.yml)
  *   KEEPER_PRIVATE_KEY   a dedicated bot wallet that only pays gas (holds no user money)
  *   KEEPER_RPC_URL       optional, defaults to the public Base Sepolia RPC
  * Without them the route does nothing and says it is not set up.
@@ -24,7 +25,7 @@ export const maxDuration = 60;
 type Tx = { kind: "payday" | "buy" | "gift-refund" | "order"; id: string; hash?: string; error?: string };
 
 export async function GET(request: Request) {
-  if (!cronAuthorized(request.headers.get("authorization"), process.env.CRON_SECRET)) return json({ error: "Not allowed." }, 401);
+  if (!keeperAuthorized(request.headers.get("authorization"), process.env)) return json({ error: "Not allowed." }, 401);
   const key = process.env.KEEPER_PRIVATE_KEY;
   if (!key || !/^0x[0-9a-fA-F]{64}$/.test(key)) return json({ error: "The trigger bot is not set up." }, 503);
 

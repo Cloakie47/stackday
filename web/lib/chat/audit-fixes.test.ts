@@ -165,3 +165,45 @@ test("chat fees come from the contracts, with the deployment file only for a rea
   assert.match(explanations(after).fees, /Recurring buys: 0\.1%/);
   assert.match(explanations(after).fees, /Borrowing: 0% a year/);
 });
+
+test("a \"Did you mean\" button says exactly what it types, also for an asset that cannot be borrowed against", () => {
+  for (const m of ["locck 3 amazon", "unlck mstr 0.5 shares", "repay microsohft 7 dollars", "reppy all of us treasuries", "borrow 7 dollars with esla as collateral"]) {
+    const r = interpret(m, null, CTX).result;
+    assert.ok(r && r.kind === "error" && r.message.startsWith("Did you mean"), m);
+    assert.equal(r.chips?.length, 1, m);
+    const chip = r.chips![0];
+    assert.doesNotMatch(`${r.message} ${chip.label}`, /NVDA/, m);
+    assert.equal(r.message, `Did you mean: ${chip.label}`, m);
+    for (const t of ["AMZN", "MSTR", "MSFT", "SGOV", "TSLA"]) assert.equal(chip.label.includes(t), (chip.text ?? "").includes(t), `${m}: ${t}`);
+  }
+});
+
+test("a gift to an address gets no button, because gifts never go to an address", () => {
+  const r = interpret(`gidft 9 $ amzn to ${X}`, null, CTX).result;
+  assert.equal(r?.kind === "error" ? (r.chips ?? []).length : -1, 0);
+});
+
+test("an example never names a person the message left out, took back, or only named as the source", () => {
+  for (const m of ["transfer except @maria 5$ btc", "send 5$ from @maria", "can you send $ 9 from SD-ABCD2345", "send 5$ nvda to everyone but @maria", "send 5 usdc not to @maria", "don't send 5 usdc to @maria", "send 5$ without @maria", `pay except 9 $ from ${X}`, "send 5 usdc instead of @maria", "send 5 usdc never to @maria", "send 5$ nahi @maria", "send 5$ nvda to @maria mat", "send 5$ nvda to @maria no", "send 5$ request from @maria", "gift 5$ nvda except @maria"]) {
+    const r = interpret(m, null, CTX).result;
+    const text = r && "message" in r ? r.message : "";
+    assert.doesNotMatch(text, /type it like this:[^]*(@maria|SD-ABCD2345|0x582f)/i, `${m} => ${text}`);
+    assert.equal(r && "chips" in r ? (r.chips ?? []).length : 0, 0, m);
+  }
+  // A slip in the order's own words still gets the corrected order for the same person.
+  const ok = interpret("sned 5$ nvda to @maria", null, CTX).result;
+  assert.ok(ok && ok.kind === "error" && /send 5\$ of NVDA to @maria/.test(ok.message));
+});
+
+test("a person named after from is never the one to pay, unless a to comes between", () => {
+  for (const m of ["send 5 usdc from wallet @john", "send 7 usd gold from vault @maria", "pay 5 usdc from my wallet SD-ABCD2345", "send 5 usdc from to @john", "$ 9 from wallet @john", "gift 5$ nvda from wallet @john", `send 5 usdc from wallet ${X}`]) {
+    const r = interpret(m, null, CTX).result;
+    assert.notEqual(r?.kind, "intent", m);
+    assert.doesNotMatch(r && "message" in r ? r.message : "", /type it like this:[^]*(@john|@maria|SD-ABCD2345|0x582f)/i, m);
+  }
+  for (const start of ["send 5 usdc", "/send"]) {
+    const d = interpret(start, null, CTX).draft;
+    for (const a of ["from wallet @john", "from @john", "from to @john"]) assert.doesNotMatch(JSON.stringify(interpret(a, d, CTX)), /"to":\{/, `${start} / ${a}`);
+  }
+  for (const m of ["send 5 usdc from my wallet to @john", "send from my wallet 5 usdc to @john", "send 5 usdc to @john from my wallet", "send 5 usdc from wallet to @john"]) assert.equal(interpret(m, null, CTX).result?.kind, "intent", m);
+});

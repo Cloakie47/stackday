@@ -349,7 +349,7 @@ Not fixed, known limitations:
 
 - No independent audit. Do not use with real money.
 - A stranger can send tiny "paydays" to an address. They cannot take or block anything, but they add entries to that address's payday list. The app looks at the latest 60 entries, so heavy spam could hide an older unclaimed salary from the screen (it stays claimable).
-- A recurring payroll does not pay itself. Someone has to press the button when a payday is due: the employer, the employee, or the app's trigger bot (/api/keeper, a Vercel cron on weekdays at 16:00 UTC, which needs CRON_SECRET and KEEPER_PRIVATE_KEY set in Vercel; a GitHub Actions trigger can call it every 15 minutes once the founder adds the KEEPER_URL and CRON_SECRET repository secrets). Until someone does, the payday waits.
+- A recurring payroll does not pay itself. Someone has to press the button when a payday is due: the employer, the employee, or the app's trigger bot (/api/keeper, a Vercel cron on weekdays at 16:00 UTC, which needs CRON_SECRET and KEEPER_PRIVATE_KEY set in Vercel; a GitHub Actions trigger can call it every 15 minutes once the founder adds the KEEPER_URL and KEEPER_SECRET repository secrets). Until someone does, the payday waits.
 - If the treasury is short, a due payday waits. Employees are not guaranteed future paydays: nothing is locked in advance.
 - The emergency rule only acts when a salary is claimed. It is not automatic protection between paydays.
 - The mainnet exchange adapter buys from a single Aerodrome pool and has only been tested with a stock token. BTC and ETH on mainnet would need their own pools configured.

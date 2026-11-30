@@ -107,6 +107,14 @@ export function cronAuthorized(header: string | null, secret: string | undefined
   return diff === 0;
 }
 
+/**
+ * The trigger bot's own check: Vercel's CRON_SECRET, or KEEPER_SECRET. KEEPER_SECRET opens nothing but
+ * /api/keeper, so the GitHub workflow that calls it every 15 minutes never holds the secret that also
+ * starts the paid research runs. Neither counts when it is not set.
+ */
+export const keeperAuthorized = (header: string | null, env: Record<string, string | undefined>): boolean =>
+  cronAuthorized(header, env.CRON_SECRET) || cronAuthorized(header, env.KEEPER_SECRET);
+
 /** Order states read per multicall when scanning every order id (stateOf is a small read). */
 export const STATE_READ_CHUNK = 500;
 /** Full orders read per multicall, for live orders only. */

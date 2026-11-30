@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cronAuthorized, giftDecision, planDecision, refundExpiredGifts, scheduleDecision } from "./keeper.ts";
+import { cronAuthorized, keeperAuthorized, giftDecision, planDecision, refundExpiredGifts, scheduleDecision } from "./keeper.ts";
 
 const plan = { usdcPerBuy: 10_000_000n, nextBuyAt: 1000, allowance: 30_000_000n, walletUsdc: 50_000_000n };
 
@@ -160,4 +160,22 @@ test("limit orders: every id is scanned, only live ones are read in full, and th
   });
   assert.deepEqual(read, [2400n, 7n], "only live orders are read in full, rotated by one");
   assert.deepEqual(tried, [2400n, 7n], "the oldest real order is still tried");
+});
+
+test("the trigger bot accepts Vercel's secret or its own, and neither is accepted when it is not set", () => {
+  const env = { CRON_SECRET: "a".repeat(20), KEEPER_SECRET: "b".repeat(20) };
+  assert.equal(keeperAuthorized(`Bearer ${env.CRON_SECRET}`, env), true);
+  assert.equal(keeperAuthorized(`Bearer ${env.KEEPER_SECRET}`, env), true);
+  assert.equal(keeperAuthorized(`Bearer ${"c".repeat(20)}`, env), false);
+  assert.equal(keeperAuthorized(`Bearer ${env.KEEPER_SECRET}`, { CRON_SECRET: env.CRON_SECRET }), false);
+  assert.equal(keeperAuthorized("Bearer undefined", {}), false);
+  assert.equal(keeperAuthorized(null, env), false);
+});
+
+test("only the trigger bot reads KEEPER_SECRET, and the GitHub workflow never holds CRON_SECRET", async () => {
+  const fs = await import("node:fs");
+  const read = (p: string) => fs.readFileSync(new URL(p, import.meta.url), "utf8");
+  for (const p of ["../../app/api/research/run/route.ts", "../../app/api/research/weekly/run/route.ts", "../../app/api/research/scores/run/route.ts"]) assert.doesNotMatch(read(p), /KEEPER_SECRET|keeperAuthorized/);
+  assert.match(read("../../app/api/keeper/route.ts"), /keeperAuthorized\(/);
+  assert.doesNotMatch(read("../../../.github/workflows/keeper.yml"), /CRON_SECRET/);
 });
