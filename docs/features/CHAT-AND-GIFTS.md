@@ -12,6 +12,8 @@ Both features are new to the anchor. Section 5 has the proposed anchor sentences
 
 A chat panel inside the app. **Cards are built in code from what the person types.** A command or a plain order is read by fixed rules in the browser (1.5a, 1.5b), becomes a card with the exact amounts, and the person confirms it in their own wallet. Everything else goes to an AI that can only read and explain: it has no action tools, cannot make or change a card, and never signs or sends anything. For an order the app did not understand, it shows one example line to type.
 
+**Test network only** (founder decision, issue #108): the dock is shown and POST /api/chat answers only when the app runs on Base Sepolia (`CHAT_ON` in `web/lib/chat/version.ts`, read from `CHAIN_ID`). On mainnet there is no dock and the route answers 403 with code "off" before any limit, database or model call.
+
 The "Card" rows below are therefore made by the app's code, not by the AI, and only for orders typed in a form the app knows.
 
 | Ask | What happens | Build status |

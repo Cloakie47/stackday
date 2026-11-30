@@ -4,7 +4,7 @@ import { isCommandText } from "@/lib/chat/history";
 import { chatError, createMessage, limitError } from "@/lib/chat/model";
 import { loanText, portfolioText, pricesText, weeklyAnswer, type Snapshot } from "@/lib/chat/summary";
 import { EXPLANATIONS, READ_TOOL_NAMES } from "@/lib/chat/tools";
-import { CHAT_HEADER, currentClient } from "@/lib/chat/version";
+import { CHAT_HEADER, CHAT_OFF, CHAT_ON, currentClient } from "@/lib/chat/version";
 import type { Address } from "@/lib/contracts";
 import { researchFlags } from "@/lib/research/flags";
 import { supabaseStore } from "@/lib/research/engine/store";
@@ -17,6 +17,7 @@ import { dbRateLimitStore } from "@/lib/server/rate-limit-store";
  *   -> { kind: "answer" | "failed", text, untrusted, research, tools, wallet }
  *   or { kind: "failed", error, code }
  *
+ * Only on Base Sepolia (CHAT_ON, from the app's CHAIN_ID): anywhere else it answers 403 code "off" first.
  * The header x-stackday-chat must name this version (lib/chat/version.ts): a page from before an update
  * is asked to refresh, before any limit or model call. A message that is a command is refused the same
  * way: the app answers those itself.
@@ -29,6 +30,8 @@ import { dbRateLimitStore } from "@/lib/server/rate-limit-store";
 export const maxDuration = 60;
 
 export async function POST(request: Request) {
+  // Test network only (issue #108), checked first: no limit, no database, no model on any other network.
+  if (!CHAT_ON) return json({ kind: "failed", error: CHAT_OFF, code: "off" }, 403);
   if (!currentClient(request.headers.get(CHAT_HEADER))) return json({ kind: "failed", error: "Stackday was updated. Refresh the page.", code: "refresh" }, 409);
   if (!configured()) return notConfigured();
   const wallet = sessionWallet(request);
