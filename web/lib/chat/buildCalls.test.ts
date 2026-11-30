@@ -7,6 +7,7 @@ import { assetValue, WAD } from "../format.ts";
 import type { Call } from "../useTx.ts";
 import { buildPlan, capFor, checkCalls, CARD_TTL_SEC, earnFeeNow, minHealthFor, type Plan } from "./buildCalls.ts";
 import type { Intent } from "./intent.ts";
+import { makeCard, NOT_LOADED_REASON } from "./plan.ts";
 import { addressArgs, ATTACKER, ctx, ME, positions, tokens, usd, VAULT } from "./test-fixtures.ts";
 
 const asset = (s: string) => ASSETS.find((a) => a.symbol === s)!;
@@ -61,10 +62,12 @@ test("buy: no approval step when the allowance already covers it; refused withou
   refused(buildPlan({ action: "buy", params: { asset: "mNVDA", usdc: "10" } }, ctx({ walletUsdc: usd(5), quotes: { oracleOut: 1000n } })), /wallet has 5\.00/);
 });
 
-test("recurring buy: approval for exactly the planned buys, setPlan with 1% slippage, fee shown", () => {
+test("recurring buy: approval SET to exactly the planned buys (a leftover is not added), setPlan with 1% slippage, fee shown", () => {
   const plan = ok(buildPlan({ action: "recurring_buy", params: { asset: "mNVDA", usdc: "10", every: "weekly", weeks: 12 } }, ctx({ routerAllowance: usd(3) })));
-  assert.deepEqual(plan.calls[0].args, [ADDR.router, usd(3) + usd(120)]);
-  const [token, perBuy, interval, slippage, first] = plan.calls[1].args as [string, bigint, number, number, number];
+  // Raising: the plan first, the approval last (a rejected second step leaves less approved).
+  assert.deepEqual(plan.calls.map((x) => x.functionName), ["setPlan", "approve"]);
+  assert.deepEqual(plan.calls[1].args, [ADDR.router, usd(120)]);
+  const [token, perBuy, interval, slippage, first] = plan.calls[0].args as [string, bigint, number, number, number];
   assert.equal(token, asset("mNVDA").token);
   assert.equal(perBuy, usd(10));
   assert.equal(interval, 7 * 86400);
@@ -84,6 +87,52 @@ test("cancel plan: only when a plan exists", () => {
   const c = ctx({ positions: positions({ mAAPL: { recurring: { usdcPerBuy: usd(5), interval: 604800, nextBuyAt: 0, slippageBps: 100 } } }) });
   const plan = ok(buildPlan({ action: "cancel_plan", params: { asset: "mAAPL" } }, c));
   assert.deepEqual(plan.calls.map((x) => x.functionName), ["cancelPlan"]);
+});
+
+test("approval stacking (issue #108): chat replace and cancel set the approval, never add", () => {
+  const aaplPlan = { usdcPerBuy: usd(5), interval: 604800, nextBuyAt: 0, slippageBps: 100 };
+  // Justin's wallet: one 5 x 4 plan, approval stacked to 60. Replacing it sets 20, before setPlan.
+  const stacked = ctx({ routerAllowance: usd(60), positions: positions({ mAAPL: { recurring: aaplPlan } }) });
+  const replace = ok(buildPlan({ action: "recurring_buy", params: { asset: "mAAPL", usdc: "5", every: "weekly", weeks: 4 } }, stacked));
+  assert.deepEqual(replace.calls.map((x) => x.functionName), ["approve", "setPlan"]);
+  assert.deepEqual(replace.calls[0].args, [ADDR.router, usd(20)]);
+  // Cancelling the last plan removes the approval, first.
+  const cancel = ok(buildPlan({ action: "cancel_plan", params: { asset: "mAAPL" } }, stacked));
+  assert.deepEqual(cancel.calls.map((x) => x.functionName), ["approve", "cancelPlan"]);
+  assert.deepEqual(cancel.calls[0].args, [ADDR.router, 0n]);
+  // Two plans sharing one approval of 60 (AAPL 5 a week, NVDA 10 a week, 4 weeks each): cancel NVDA keeps AAPL's 20.
+  const both = ctx({ routerAllowance: usd(60), positions: positions({ mAAPL: { recurring: aaplPlan }, mNVDA: { recurring: { ...aaplPlan, usdcPerBuy: usd(10) } } }) });
+  const cancelNvda = ok(buildPlan({ action: "cancel_plan", params: { asset: "mNVDA" } }, both));
+  assert.deepEqual(cancelNvda.calls[0].args, [ADDR.router, usd(20)]);
+  // Adding a third plan sets the shared approval for all plans' weeks, and says so on the card.
+  const add = ok(buildPlan({ action: "recurring_buy", params: { asset: "mMETA", usdc: "5", every: "weekly", weeks: 4 } }, both));
+  assert.deepEqual(add.calls.map((x) => x.functionName), ["setPlan", "approve"]);
+  assert.deepEqual(add.calls[1].args, [ADDR.router, usd(80)]);
+  assert.ok(add.notes.some((n) => /share one approval/.test(n) && /80\.00 USDC/.test(n)));
+});
+
+test("chat makes no card while the portfolio reads are missing (issue #108)", () => {
+  const c = ctx({ routerAllowance: usd(10), quotes: { oracleOut: 1000n } });
+  const reads = { quotes: c.quotes, toVault: 0n, toDesk: 0n, vaultUsdcAllowance: 0n };
+  const known = { wallet: true, allowance: true, vault: true, positions: true, plans: true };
+  const intent = { action: "buy", params: { asset: "mNVDA", usdc: "10" } } as const;
+  ok(makeCard(intent, { ...c, known }, c.me, reads, c.nowSec));
+  for (const k of Object.keys(known) as (keyof typeof known)[]) {
+    const r = makeCard(intent, { ...c, known: { ...known, [k]: false } }, c.me, reads, c.nowSec);
+    assert.equal(r.ok, false, k);
+    assert.equal(r.ok === false && r.reason, NOT_LOADED_REASON);
+  }
+  // The card uses the router allowance read for it, not the portfolio's 10-second copy; a failed read refuses.
+  const aaplPlan = { usdcPerBuy: usd(5), interval: 604800, nextBuyAt: 0, slippageBps: 100 };
+  const withPlan = { ...ctx({ routerAllowance: usd(20), positions: positions({ mAAPL: { recurring: aaplPlan } }) }), known };
+  const cancel = { action: "cancel_plan", params: { asset: "mAAPL" } } as const;
+  const fresh = makeCard(cancel, withPlan, c.me, { ...reads, routerAllowance: usd(60) }, c.nowSec);
+  assert.ok(fresh.ok && fresh.calls[0].functionName === "approve" && (fresh.calls[0].args as bigint[])[1] === 0n);
+  assert.equal(makeCard(cancel, withPlan, c.me, { ...reads, routerAllowance: null }, c.nowSec).ok, false);
+  // A buy while the plan runs adds to the freshly read 60, not to the stale 20.
+  const buyFresh = makeCard(intent, withPlan, c.me, { ...reads, routerAllowance: usd(60) }, c.nowSec);
+  assert.ok(buyFresh.ok, buyFresh.ok ? "" : buyFresh.reason);
+  assert.deepEqual(buyFresh.calls[0].args, [ADDR.router, usd(70)]);
 });
 
 test("sell half: withdraw to my wallet, approve the desk, swap with the USDC to my wallet; 18-decimal gold", () => {

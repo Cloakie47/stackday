@@ -6,7 +6,7 @@ import { useState } from "react";
 import { erc20Abi } from "viem";
 import { useReadContracts } from "wagmi";
 import { useViewer } from "@/components/providers";
-import { AddressLink, AssetIcon, Badge, Button, Card, Field, MockBadge, Notice, PageHeader, Row, TxStatus } from "@/components/ui";
+import { AddressLink, AssetIcon, Badge, Button, Card, Field, MockBadge, Notice, PageHeader, Row, TxStatus, Known } from "@/components/ui";
 import { mockFeedAbi, mockStockAbi, mockSwapAbi, payrollAbi } from "@/lib/abis";
 import { ADDR, ASSETS } from "@/lib/contracts";
 import { fmtPrice, fmtUsdc, parseUsdc } from "@/lib/format";
@@ -200,11 +200,11 @@ export default function DemoPage() {
       <Card title="Quick payday" tip="Pays the connected wallet from its own test USDC.">
         <div className="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
           <Field label="Salary" inputMode="decimal" suffix="USDC" value={payday} onChange={(e) => setPayday(e.target.value)} />
-          <Button disabled={!viewer.canAct || tx.state.busy || parseUsdc(payday) === 0n || parseUsdc(payday) > p.walletUsdc} onClick={runPayday}>
+          <Button disabled={!viewer.canAct || tx.state.busy || !p.known.wallet || parseUsdc(payday) === 0n || parseUsdc(payday) > p.walletUsdc} onClick={runPayday}>
             Create payday
           </Button>
         </div>
-        <p className="mt-1.5 text-xs text-muted">Wallet: {fmtUsdc(p.walletUsdc)} USDC</p>
+        <p className="mt-1.5 text-xs text-muted">Wallet: <Known known={p.known.wallet}>{fmtUsdc(p.walletUsdc)}</Known> USDC</p>
       </Card>
 
       <Card title="Housekeeping" badge={<MockBadge />}>

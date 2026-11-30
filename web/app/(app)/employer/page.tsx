@@ -16,6 +16,7 @@ import {
   FillAmount,
   InfoTip,
   LabelTip,
+  LoadError,
   Money,
   Notice,
   PageHeader,
@@ -24,6 +25,7 @@ import {
   Select,
   TxStatus,
   cx,
+  NotLoaded,
 } from "@/components/ui";
 import { payrollAbi } from "@/lib/abis";
 import { ADDR, MIN_SCHEDULE_INTERVAL, type Address } from "@/lib/contracts";
@@ -67,6 +69,18 @@ function PastRuns({ employer }: { employer?: string }) {
     .filter((x) => x.run && employer && x.run[0].toLowerCase() === employer.toLowerCase());
 
   if (!employer) return <Empty>Connect your wallet to see your paydays.</Empty>;
+  // A failed read is not "no paydays" (issue #108).
+  const failed = count.data?.[0]?.status !== "success" || (ids.length > 0 && (runs.data?.length !== ids.length || runs.data.some((r) => r.status !== "success")));
+  if (failed && !count.isLoading && !runs.isLoading)
+    return (
+      <Empty>
+        Could not load your paydays.{" "}
+        <button type="button" className="font-semibold underline underline-offset-2" onClick={() => void count.refetch().then(() => runs.refetch())}>
+          Try again
+        </button>
+      </Empty>
+    );
+  if (failed) return <Empty>Loading your paydays…</Empty>;
   if (mine.length === 0) return <Empty>No paydays from this wallet yet.</Empty>;
   return (
     <div>
@@ -355,20 +369,24 @@ export default function EmployerPage() {
   const nextPayAt = activeSchedules.length ? Math.min(...activeSchedules.map((s) => Number(s.nextPayAt))) : 0;
   const treasuryShortfall = committed > p.employerBalance ? committed - p.employerBalance : 0n;
   const pending = team.filter((m) => m.status !== "accepted").length;
+  // Issue #108: the treasury, schedules and wallet must be read before anything that pays or moves USDC.
+  const treasuryKnown = !me || (p.known.employer && p.known.schedules);
+  const walletKnown = !me || p.known.wallet;
 
   return (
     <>
       <PageHeader title="Payroll" lead="Fund the treasury, pick a rhythm, pay your team." />
 
       {!me && <Notice>Connect a wallet to run payroll.</Notice>}
+      <LoadError show={!!me && p.failed} onRetry={p.retry} what="your treasury or wallet balance" />
 
-      {treasuryShortfall > 0n && me && (
+      {treasuryKnown && treasuryShortfall > 0n && me && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-warn/40 bg-warn-soft px-4 py-3">
           <p className="max-w-xl text-[13px] text-warn">
             <strong>Top up your treasury.</strong> Your next scheduled payday is {nextPayAt <= now ? "due now" : until(nextPayAt, now)} and needs{" "}
             {fmtUsdc(committed)} USDC; the treasury holds {fmtUsdc(p.employerBalance)}. Add {fmtUsdc(treasuryShortfall)} USDC so your team is paid on time.
           </p>
-          <Button size="sm" disabled={!viewer.canAct || tx.state.busy || treasuryShortfall > p.walletUsdc} onClick={() => fund(treasuryShortfall)}>
+          <Button size="sm" disabled={!viewer.canAct || tx.state.busy || !walletKnown || treasuryShortfall > p.walletUsdc} onClick={() => fund(treasuryShortfall)}>
             Add ${fmtUsdc(treasuryShortfall)}
           </Button>
         </div>
@@ -382,9 +400,9 @@ export default function EmployerPage() {
               <LabelTip label="Treasury" tip="Public pay, once or on a schedule, is paid only from here. Withdraw unused funds any time." />
             </div>
             <div className="mt-2 font-display text-[34px] font-normal leading-[1.1] tracking-[-0.02em] sm:text-[40px]">
-              <Money value={me ? p.employerBalance : 0n} dimCents />
+              {treasuryKnown ? <Money value={me ? p.employerBalance : 0n} dimCents /> : <NotLoaded />}
             </div>
-            {committed > 0n && (
+            {treasuryKnown && committed > 0n && (
               <p className="mt-1.5 text-xs text-muted">
                 Covers {(Number(p.employerBalance) / Number(committed)).toFixed(1)} more paydays of your active schedules ({fmtUsdc(committed)} USDC each).
               </p>
@@ -400,25 +418,29 @@ export default function EmployerPage() {
                 hint={
                   <>
                     Wallet{" "}
-                    <FillAmount onFill={() => setTreasuryAmt(fmtUsdc(p.walletUsdc).replace(/,/g, ""))} label="Use your whole wallet balance">
-                      {fmtUsdc(p.walletUsdc)}
-                    </FillAmount>{" "}
+                    {walletKnown ? (
+                      <FillAmount onFill={() => setTreasuryAmt(fmtUsdc(p.walletUsdc).replace(/,/g, ""))} label="Use your whole wallet balance">
+                        {fmtUsdc(p.walletUsdc)}
+                      </FillAmount>
+                    ) : (
+                      <NotLoaded />
+                    )}{" "}
                     USDC
                   </>
                 }
               />
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button disabled={!viewer.canAct || treasury === 0n || treasury > p.walletUsdc || tx.state.busy} onClick={() => fund()}>
+                <Button disabled={!viewer.canAct || !walletKnown || treasury === 0n || treasury > p.walletUsdc || tx.state.busy} onClick={() => fund()}>
                   Fund treasury
                 </Button>
-                <Button variant="secondary" disabled={!viewer.canAct || p.employerBalance === 0n || tx.state.busy} onClick={withdrawAll}>
+                <Button variant="secondary" disabled={!viewer.canAct || !treasuryKnown || p.employerBalance === 0n || tx.state.busy} onClick={withdrawAll}>
                   Withdraw all
                 </Button>
               </div>
             </div>
           </div>
           <div className="border-t border-line-soft pt-6 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
-            <PrivateBalancePanel address={me} canAct={viewer.canAct && !tx.state.busy} walletUsdc={p.walletUsdc} />
+            <PrivateBalancePanel address={me} canAct={viewer.canAct && !tx.state.busy && walletKnown} walletUsdc={p.walletUsdc} />
           </div>
         </div>
       </Card>
@@ -578,7 +600,7 @@ export default function EmployerPage() {
             <div className="mt-4 rounded-2xl border border-line bg-popover px-4 py-1.5">
               <Row label="People paid">{payable.length}</Row>
               <Row label="Each payday costs">{fmtUsdc(total)} USDC</Row>
-              <Row label="Your treasury covers">{total > 0n ? `${(Number(p.employerBalance) / Number(total)).toFixed(1)} paydays` : "…"}</Row>
+              <Row label="Your treasury covers">{!treasuryKnown ? <NotLoaded /> : total > 0n ? `${(Number(p.employerBalance) / Number(total)).toFixed(1)} paydays` : "…"}</Row>
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
               <Button size="lg" disabled={!viewer.canAct || payable.length === 0 || tx.state.busy || p.loading || p.readFailed} onClick={startSchedule}>
@@ -599,7 +621,7 @@ export default function EmployerPage() {
             <PayNow
               team={payable.map((m) => ({ wallet: m.wallet, name: m.name, salary: m.salary }))}
               address={me}
-              canAct={viewer.canAct && !tx.state.busy}
+              canAct={viewer.canAct && !tx.state.busy && treasuryKnown && walletKnown}
               treasury={p.employerBalance}
               onPayNormally={payMembers}
               onFundTreasury={fund}
@@ -611,7 +633,9 @@ export default function EmployerPage() {
 
       {/* Schedules */}
       <Card title="Your schedules">
-        {p.schedulesIRun.length === 0 ? (
+        {!treasuryKnown ? (
+          <Empty>{p.loading ? "Loading your schedules…" : `Could not load your schedules.`}</Empty>
+        ) : p.schedulesIRun.length === 0 ? (
           <Empty>No recurring payroll yet.</Empty>
         ) : (
           <div className="divide-y divide-line-soft">

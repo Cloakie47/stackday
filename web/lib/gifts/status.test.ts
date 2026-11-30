@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { STATUS, expiresIn, giftState, giftsFor, openable, recentIds, type ChainGift } from "./status.ts";
+import { STATUS, expiresIn, giftState, giftsFor, openable, openedGiftUsdc, recentIds, type ChainGift } from "./status.ts";
 
 const A = "0x00000000000000000000000000000000000000AA" as const;
 const B = "0x00000000000000000000000000000000000000bb" as const;
@@ -39,4 +39,17 @@ test("expiry reads in days, hours or minutes", () => {
   assert.equal(expiresIn(90, 0), "in 1 minute");
   assert.equal(expiresIn(600, 0), "in 10 minutes");
   assert.equal(expiresIn(10, 20), "expired");
+});
+
+test("opened gifts count as money put in; pending, revoked, declined and refunded do not", () => {
+  const list = [
+    g(1n, { status: STATUS.Opened, usdc: 5_000_000n }),
+    g(2n, { status: STATUS.Pending, usdc: 7_000_000n }),
+    g(3n, { status: STATUS.Opened, usdc: 2_500_000n }),
+    g(4n, { status: STATUS.Revoked }),
+    g(5n, { status: STATUS.Declined }),
+    g(6n, { status: STATUS.Refunded }),
+  ];
+  assert.equal(openedGiftUsdc(list), 7_500_000n);
+  assert.equal(openedGiftUsdc([]), 0n);
 });

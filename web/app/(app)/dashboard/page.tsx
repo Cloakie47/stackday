@@ -21,6 +21,7 @@ import {
   HealthMeter,
   InfoTip,
   LabelTip,
+  LoadError,
   Money,
   Notice,
   PageHeader,
@@ -29,6 +30,8 @@ import {
   buttonClass,
   cx,
   splitColor,
+  NotLoaded,
+  Known,
 } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import { apyPpm, summarize } from "@/lib/basket";
@@ -37,6 +40,8 @@ import { useFees } from "@/lib/useFees";
 import { fmtAsset, fmtHealth, fmtPct, fmtPrice, fmtUsdc, intervalLabel, until } from "@/lib/format";
 import { answerInvite, saveUsername, useAccountState, useAttendance, useLastDays, useNames } from "@/lib/useAccount";
 import { usePortfolio, type Portfolio } from "@/lib/usePortfolio";
+import { useGifts } from "@/lib/gifts/useGifts";
+import { openedGiftUsdc } from "@/lib/gifts/status";
 
 function useNow() {
   const [now, setNow] = useState(0);
@@ -322,7 +327,9 @@ function PaydayPlanCard({ p, now }: { p: Portfolio; now: number }) {
         </Link>
       }
     >
-      {legs.length === 0 ? (
+      {p.user && !(p.known.sipPlan && p.known.schedules) ? (
+        <p className="text-[13px] text-muted">{p.loading ? "Loading your payday plan…" : `Could not load your payday plan.`}</p>
+      ) : legs.length === 0 ? (
         <p className="text-[13px] text-muted">No payday plan yet. Choose a share of every salary on Payday.</p>
       ) : (
         <>
@@ -366,6 +373,12 @@ function PaydayPlanCard({ p, now }: { p: Portfolio; now: number }) {
 
 function RecurringCard({ p, now }: { p: Portfolio; now: number }) {
   const recurring = p.positions.filter((x) => x.recurring);
+  if (p.user && !p.known.plans)
+    return (
+      <Card title="Recurring buys">
+        <p className="text-[13px] text-muted">{p.loading ? "Loading your recurring buys…" : `Could not load your recurring buys.`}</p>
+      </Card>
+    );
   return (
     <Card
       title="Recurring buys"
@@ -399,8 +412,15 @@ function RecurringCard({ p, now }: { p: Portfolio; now: number }) {
   );
 }
 
-function LoanCard({ p, health, available, rate }: { p: Portfolio; health: number | undefined; available: bigint; rate: number }) {
+function LoanCard({ p, health, available, rate, known }: { p: Portfolio; health: number | undefined; available: bigint; rate: number; known: boolean }) {
   const { borrow: BORROW_FEE_BPS } = useFees();
+  if (!known)
+    return (
+      <Card title="Loan">
+        <span className="font-display text-[28px] leading-none tracking-[-0.02em] text-muted"><NotLoaded /></span>
+        <p className="mt-3 text-[13px] text-muted">{p.loading ? "Loading your loan…" : "Could not load your loan. Use Try again at the top of the page."}</p>
+      </Card>
+    );
   const loans = p.positions.filter((x) => x.debt > 0n).sort((a, b) => (b.debt > a.debt ? 1 : -1));
   const backing = p.positions.filter((x) => x.collateral > 0n).sort((a, b) => (b.value > a.value ? 1 : -1));
   return (
@@ -475,13 +495,22 @@ export default function DashboardPage() {
   // Whole basket, the same numbers the Borrow page shows.
   const borrowable = p.positions.filter((x) => x.asset.borrowable);
   const basket = summarize(borrowable.map((x) => legOf(x)), p.borrowCapBps);
-  const health = healthNum(basket.health);
+  // Issue #108: a number whose reads failed or are still loading shows "–", never a made-up 0.
+  const holdingsKnown = !viewer.address || p.known.positions;
+  const cashKnown = !viewer.address || p.known.vault;
+  const totalsKnown = holdingsKnown && cashKnown;
+  const health = holdingsKnown ? healthNum(basket.health) : undefined;
+  // An opened gift bought stock into the vault: count it as money put in, or it would show as a gain.
+  const gifts = useGifts(viewer.address);
+  const giftsIn = openedGiftUsdc(gifts.received);
+  const putIn = p.totalPutIn + giftsIn;
   const debtSum = p.positions.reduce((a, x) => a + x.debt, 0n);
   const morpho = debtSum > 0n ? p.positions.reduce((a, x) => a + apyPpm(x.ratePerSecond) * Number(x.debt), 0) / Number(debtSum) / 10_000 : 0;
   const rate = morpho + Number(BORROW_FEE_BPS) / 100;
   const splitOf = (token: string) => p.sipPlan.find((l) => l.asset.toLowerCase() === token.toLowerCase())?.bps;
   const showSplit = businessMode || p.sipPlan.length > 0;
-  const money = (v: bigint) => (loading ? <span className="skeleton inline-block min-w-24">0</span> : <DimCents text={`$${fmtUsdc(v)}`} />);
+  const money = (v: bigint, known = true) =>
+    loading ? <span className="skeleton inline-block min-w-24">0</span> : known ? <DimCents text={`$${fmtUsdc(v)}`} /> : <NotLoaded />;
 
   return (
     <>
@@ -504,6 +533,7 @@ export default function DashboardPage() {
       />
 
       {!viewer.address && <Notice>Connect a wallet to see your portfolio.</Notice>}
+      <LoadError show={!!viewer.address && p.failed} onRetry={p.retry} />
       {viewer.address && <PrivatePayWaiting address={viewer.address} />}
       {viewer.address && viewer.canAct && <GiftWaitingCard address={viewer.address} />}
 
@@ -528,35 +558,35 @@ export default function DashboardPage() {
           className="col-span-3 lg:col-span-1"
           label="Net worth"
           tip="Assets plus cash in your vault, minus your loan."
-          value={viewer.address ? <Money value={netWorth} dimCents /> : <DimCents text="$0.00" />}
+          value={viewer.address ? totalsKnown && !loading ? <Money value={netWorth} dimCents /> : money(netWorth, totalsKnown) : <DimCents text="$0.00" />}
           sub={
-            p.totalPutIn > 0n ? (
+            holdingsKnown && !gifts.failed && !gifts.loading && putIn > 0n ? (
               <>
-                <Change now={p.totalAssetValue} putIn={p.totalPutIn} /> on{" "}
+                <Change now={p.totalAssetValue} putIn={putIn} /> on{" "}
                 <LabelTip
-                  label={`$${fmtUsdc(p.totalPutIn)} invested`}
-                  tip="USDC you put in through buys and payday shares, before fees. It never goes down, so assets you withdraw show as a loss here."
+                  label={`$${fmtUsdc(putIn)} invested${giftsIn > 0n ? ` (incl. $${fmtUsdc(giftsIn)} of gifts)` : ""}`}
+                  tip="USDC you put in through buys and payday shares, before fees, plus gifts you opened. It never goes down, so assets you withdraw show as a loss here."
                 />
               </>
             ) : undefined
           }
         />
-        <Figure label="Assets" value={money(p.totalAssetValue)} sub={`${held.length} ${held.length === 1 ? "asset" : "assets"} in your vault`} />
-        <Figure label="Loan" value={money(p.totalDebt)} sub={p.totalDebt > 0n ? `USDC at ${rate.toFixed(2)}% a year` : "No loan open"} />
+        <Figure label="Assets" value={money(p.totalAssetValue, holdingsKnown)} sub={holdingsKnown ? `${held.length} ${held.length === 1 ? "asset" : "assets"} in your vault` : "Could not load"} />
+        <Figure label="Loan" value={money(p.totalDebt, holdingsKnown)} sub={!holdingsKnown ? "Could not load" : p.totalDebt > 0n ? `USDC at ${rate.toFixed(2)}% a year` : "No loan open"} />
         <Figure
           label="Health"
           tip="How safe your loan is. Healthy above 1.25. At 1.00, part of your collateral can be sold to repay the loan."
-          value={health !== undefined ? health.toFixed(2) : "–"}
+          value={!holdingsKnown ? <NotLoaded /> : health !== undefined ? health.toFixed(2) : "No loan"}
           tone={health !== undefined ? healthTone(health) : "text-muted"}
-          sub="Liquidation at 1.00"
+          sub={holdingsKnown ? "Liquidation at 1.00" : "Could not load"}
         />
         <Figure
           className="hidden lg:block"
           label="Available to borrow"
           tip="How much more USDC you can borrow now, within your borrow limit."
-          value={money(basket.available)}
+          value={money(basket.available, totalsKnown)}
           tone="text-brand"
-          sub={`of $${fmtUsdc(basket.limit > basket.debt ? basket.limit - basket.debt : 0n)} max`}
+          sub={totalsKnown ? `of $${fmtUsdc(basket.limit > basket.debt ? basket.limit - basket.debt : 0n)} max` : "Could not load"}
         />
       </section>
 
@@ -582,14 +612,14 @@ export default function DashboardPage() {
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-3.5 text-xs text-muted">
             <span className="inline-flex items-center gap-1">
-              Cash <span className="tabular-nums text-ink">${fmtUsdc(cash)}</span>
+              Cash <span className="tabular-nums text-ink">{cashKnown ? `$${fmtUsdc(cash)}` : <NotLoaded />}</span>
               <InfoTip label="Cash">
-                USDC in your vault. Earning: ${fmtUsdc(p.earning)}. Idle: ${fmtUsdc(p.vaultUsdc)}.
+                USDC in your vault. Earning: <Known known={cashKnown}>{fmtUsdc(p.earning)}</Known>. Idle: <Known known={cashKnown}>{fmtUsdc(p.vaultUsdc)}</Known>.
               </InfoTip>
             </span>
             <span className="hidden h-4 w-px bg-line sm:block" aria-hidden />
-            <span className="hidden sm:inline">Earning on idle USDC: {p.earning > 0n ? <span className="text-grow">On</span> : "Off"}</span>
-            {p.earning === 0n && (
+            <span className="hidden sm:inline">Earning on idle USDC: {!cashKnown ? <NotLoaded /> : p.earning > 0n ? <span className="text-grow">On</span> : "Off"}</span>
+            {cashKnown && p.earning === 0n && (
               <Link href="/invest" className="hidden font-semibold text-ink hover:text-brand-ink sm:inline">
                 Turn on
               </Link>
@@ -597,7 +627,11 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {held.length === 0 ? (
+        {held.length === 0 && !holdingsKnown ? (
+          <div className="p-4 sm:p-5">
+            <Empty>{loading ? "Loading your holdings…" : `Could not load your holdings.`}</Empty>
+          </div>
+        ) : held.length === 0 ? (
           <div className="p-4 sm:p-5">
             <Empty>
               <div className="flex flex-col items-center gap-3">
@@ -666,7 +700,7 @@ export default function DashboardPage() {
                             <span>
                               {fmtAsset(x.idle + x.collateral, x.asset.decimals, 4)} <span className="text-muted">{x.asset.symbol}</span>
                             </span>
-                            <span className="rounded-[6px] bg-press px-[7px] text-[11px] font-medium leading-5 text-ink-soft">${fmtUsdc(x.value)}</span>
+                            <span className="rounded-[6px] bg-press px-[7px] text-[11px] font-medium leading-5 text-ink-soft">{x.known ? `$${fmtUsdc(x.value)}` : <NotLoaded />}</span>
                           </div>
                         </td>
                         <td className="r">
@@ -674,7 +708,7 @@ export default function DashboardPage() {
                             <span className="h-1 w-[72px] overflow-hidden rounded bg-press" aria-hidden>
                               <i className="block h-full rounded bg-ink-soft" style={{ width: `${Math.min(100, share)}%` }} />
                             </span>
-                            <span className="min-w-[42px] text-right">{share.toFixed(1)}%</span>
+                            <span className="min-w-[42px] text-right">{holdingsKnown ? `${share.toFixed(1)}%` : <NotLoaded />}</span>
                           </div>
                         </td>
                         {showSplit && <td className={cx("r", !split && "text-muted")}>{split ? fmtPct(split) : "0%"}</td>}
@@ -718,8 +752,8 @@ export default function DashboardPage() {
                         </div>
                       </div>
                       <div className="text-right tabular-nums">
-                        <div className="text-[13.5px]">${fmtUsdc(x.value)}</div>
-                        <div className="text-xs text-muted">{share.toFixed(1)}%</div>
+                        <div className="text-[13.5px]">{x.known ? `$${fmtUsdc(x.value)}` : <NotLoaded />}</div>
+                        <div className="text-xs text-muted">{holdingsKnown ? `${share.toFixed(1)}%` : <NotLoaded />}</div>
                       </div>
                     </li>
                   );
@@ -732,7 +766,7 @@ export default function DashboardPage() {
 
       <div className="grid gap-6 lg:grid-cols-2">
         {businessMode ? <PaydayPlanCard p={p} now={now} /> : <RecurringCard p={p} now={now} />}
-        <LoanCard p={p} health={health} available={basket.available} rate={rate} />
+        <LoanCard p={p} health={health} available={basket.available} rate={rate} known={totalsKnown} />
       </div>
 
       {businessMode && p.positions.some((x) => x.recurring) && <RecurringCard p={p} now={now} />}

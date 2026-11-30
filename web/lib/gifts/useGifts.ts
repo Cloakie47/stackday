@@ -85,12 +85,19 @@ export function useGifts(address: string | undefined) {
     staleTime: 30_000,
   });
 
+  const loading = enabled && (next.isLoading || (ids.length > 0 && reads.isLoading));
+  // A gift whose read failed would simply be missing from the list, so "No gifts yet" could be false (issue #108).
+  const failed =
+    enabled && !loading && (!!next.error || next.data === undefined || (ids.length > 0 && (!!reads.error || !reads.data || reads.data.some((r) => r.status !== "success"))));
+
   return {
     deployed: !!GIFT_BOX,
+    /** Finished trying and some gift could not be read: show "Could not load" with a retry, not an empty list. */
+    failed,
     received: received as Gift[],
     sent: sent as Gift[],
     messages: messages.data ?? {},
-    loading: enabled && (next.isLoading || (ids.length > 0 && reads.isLoading)),
+    loading,
     error: next.error ?? reads.error,
     refetch: async () => {
       await next.refetch();

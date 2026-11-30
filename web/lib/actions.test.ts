@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { approveMoreCall, approvalIfNeeded, borrowCalls, buysFor, lockCalls, MAX_APPROVAL, minOutAfterSlippage, repayApprovalAmount, repayCalls } from "./actions.ts";
+import { activePlans, approvalIfNeeded, borrowCalls, buysFor, cancelPlanCall, investCall, lockCalls, minOutAfterSlippage, repayApprovalAmount, repayCalls, routerApprovalCalls, setPlanCall } from "./actions.ts";
 import { ADDR, ASSETS, MAX_UINT } from "./contracts.ts";
 
 /** The shared calls behind Invest, Borrow and the chat cards keep what the pages sent before. */
@@ -13,17 +13,35 @@ test("1% slippage floor matches the Invest page's old x * 99 / 100", () => {
   for (const q of [0n, 1n, 99n, 100n, 12_345_678n, 10n ** 20n + 7n]) assert.equal(minOutAfterSlippage(q, 100n), (q * 99n) / 100n);
 });
 
-test("plan length: N weeks at an interval, 0 means until stopped", () => {
+test("plan length: N weeks at an interval, 0 weeks is no plan", () => {
   assert.equal(buysFor(12, 7), 12);
   assert.equal(buysFor(12, 14), 6);
   assert.equal(buysFor(4, 28), 1);
   assert.equal(buysFor(0, 7), 0);
 });
 
-test("approveMore adds to the current allowance and saturates at the maximum", () => {
-  assert.deepEqual(approveMoreCall(5n, 10n, "x").args, [ADDR.router, 15n]);
-  assert.deepEqual(approveMoreCall(5n, MAX_APPROVAL, "x").args, [ADDR.router, MAX_APPROVAL]);
-  assert.deepEqual(approveMoreCall(MAX_APPROVAL - 3n, 10n, "x").args, [ADDR.router, MAX_APPROVAL]);
+test("router approval is set, never added: replace, cancel and one-time buy calls", () => {
+  const nvda = ASSETS.find((a) => a.symbol === "mNVDA")!;
+  const plans = activePlans([{ asset: aapl, recurring: { usdcPerBuy: 5_000_000n, interval: 7 * 86400, nextBuyAt: 0, slippageBps: 100 } }, { asset: nvda }]);
+  assert.deepEqual(plans, [{ key: "mAAPL", usdcPerBuy: 5_000_000n, interval: 7 * 86400 }]);
+  // Replace on a stacked 60: the approval is lowered to 20, before the plan call.
+  const replace = routerApprovalCalls(60_000_000n, plans, { kind: "set", key: "mAAPL", usdcPerBuy: 5_000_000n, interval: 7 * 86400, weeks: 4 }, [setPlanCall(aapl, 5_000_000n, 7 * 86400, 100, 0)], "x");
+  assert.deepEqual(replace.calls.map((c) => c.functionName), ["approve", "setPlan"]);
+  assert.deepEqual(replace.calls[0].args, [ADDR.router, 20_000_000n]);
+  // A new plan from 0: plan first, the approval (raise) last.
+  const fresh = routerApprovalCalls(0n, [], { kind: "set", key: "mAAPL", usdcPerBuy: 5_000_000n, interval: 7 * 86400, weeks: 4 }, [setPlanCall(aapl, 5_000_000n, 7 * 86400, 100, 0)], "x");
+  assert.deepEqual(fresh.calls.map((c) => c.functionName), ["setPlan", "approve"]);
+  assert.deepEqual(fresh.calls[1].args, [ADDR.router, 20_000_000n]);
+  // Cancel the last plan: approval to 0, first.
+  const cancel = routerApprovalCalls(20_000_000n, plans, { kind: "cancel", key: "mAAPL" }, [cancelPlanCall(aapl)], "x");
+  assert.deepEqual(cancel.calls.map((c) => c.functionName), ["approve", "cancelPlan"]);
+  assert.deepEqual(cancel.calls[0].args, [ADDR.router, 0n]);
+  // One-time buy with a plan: the approval adds this buy and comes before the buy.
+  const buy = routerApprovalCalls(20_000_000n, plans, { kind: "buyOnce", usdc: 7_000_000n }, [investCall(aapl, 7_000_000n, 1n)], "x");
+  assert.deepEqual(buy.calls.map((c) => c.functionName), ["approve", "invest"]);
+  assert.deepEqual(buy.calls[0].args, [ADDR.router, 27_000_000n]);
+  // One-time buy, no plan, approval already exact: no approval step.
+  assert.deepEqual(routerApprovalCalls(7_000_000n, [], { kind: "buyOnce", usdc: 7_000_000n }, [investCall(aapl, 7_000_000n, 1n)], "x").calls.map((c) => c.functionName), ["invest"]);
 });
 
 test("approval only when the allowance is short", () => {
