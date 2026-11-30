@@ -29,8 +29,10 @@ export async function assertLiveChain(getChainId: () => Promise<number>, expecte
   if ((await getChainId()) !== expected) throw new Error(WRONG_NETWORK);
 }
 
-/** Write arguments pinned to `expected`, so wagmi/viem make the wallet refuse a send on another network. */
-export const pinnedToChain = <T extends object>(args: T, expected: number = CHAIN_ID): T & { chainId: number } => ({ ...args, chainId: expected });
+/** Write arguments pinned to the app's chain, so wagmi/viem make the wallet refuse a send on another network. */
+export function pinnedToChain<T extends object>(args: T): T & { chainId: typeof CHAIN_ID } {
+  return { ...args, chainId: CHAIN_ID };
+}
 
 /**
  * An ethers signer for the wallet that checks the wallet's real network right before EVERY

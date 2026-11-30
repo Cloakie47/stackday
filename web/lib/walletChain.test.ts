@@ -108,7 +108,7 @@ test("assertLiveChain: the wallet's live chain must match right before sendCalls
 });
 
 test("pinnedToChain: every single write carries Base Sepolia's chain id", () => {
-  assert.deepEqual(pinnedToChain({ functionName: "x" }, SEPOLIA), { functionName: "x", chainId: SEPOLIA });
+  assert.deepEqual(pinnedToChain({ functionName: "x" }), { functionName: "x", chainId: SEPOLIA });
 });
 
 test("signerForWallet: refuses at once on another network, and returns the checked signer otherwise", async () => {
