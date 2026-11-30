@@ -115,3 +115,18 @@ test("the 3-decimal rule covers 3-digit wholes and the explicit tokens unit", ()
     assert.match(r && "message" in r ? r.message : "", /two ways/, m);
   }
 });
+
+test("the last check on examples drops one with an amount or a person that was not typed", async () => {
+  const { ownExample } = await import("./commands.ts");
+  const CUT = /Type \/help to see how to write each order\.$/;
+  assert.match(ownExample("1.234 can be read in two ways. Nothing was prepared. Type it like this: send 5 USDC to @bob", "send 1.234 usdc to @bob"), CUT);
+  assert.match(ownExample("Nothing was prepared. Type it like this: send 1 USDC to @eve", "send 1 usdc to @bob"), CUT);
+  assert.match(ownExample("Nothing was prepared. Type it like this: send 1 USDC to @name", "send 1 usdc to SD-ABCD1234"), CUT);
+  assert.match(ownExample(`Nothing was prepared. Type it like this: send 1 USDC to ${X}`, "send 1 usdc to 0x1234567890abcdef1234567890abcdef12345678"), CUT);
+  for (const [m, t] of [
+    ["Nothing was prepared. Type it like this: send 1 USDC to @bob", "send 1 usdc to bob please"],
+    ["Nothing was prepared. Type it like this: send 1000 USDC to @bob", "send 1,000 usdc to bob"],
+    ["Nothing was prepared. Type it like this: buy 5$ of NVDA every week for 12 weeks", "weekly 5$ nvda for 12 weeks forever"],
+    ["Nothing was prepared.", "anything"],
+  ]) assert.equal(ownExample(m, t), m, t);
+});
