@@ -2,7 +2,7 @@
 
 Stackday, salary maxxing on Base.
 
-A payroll and investing app on Base. Teams paid in USDC can send a share of every payday into tokenized stocks, cbBTC or Ether, and anyone can invest on a schedule from their own wallet, then borrow against what they hold instead of selling. Built for the Base Stocks Maxxing competition, Track 3. Next step: confidential salary payments (a testnet preview with Fairblock is in progress).
+A payroll and investing app on Base. Teams paid in USDC can send a share of every payday into tokenized stocks, cbBTC or Ether, and anyone can invest on a schedule from their own wallet, then borrow against what they hold instead of selling. Built for the Base Stocks Maxxing competition, Track 3. Confidential salary payments: private pay with Fairblock runs on Base Sepolia today (real, not mocked, beside the Payroll contract); confidential salaries inside Payroll are the next step.
 
 Live site: https://stackday-rho.vercel.app (Base Sepolia testnet demo)
 
