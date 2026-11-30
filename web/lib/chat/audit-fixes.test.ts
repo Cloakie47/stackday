@@ -107,3 +107,11 @@ test('no example shows "@name" in place of a recipient (someone may own that use
     assert.doesNotMatch(text, /like this: .*@name/, `${m}: ${text}`);
   }
 });
+
+test("the 3-decimal rule covers 3-digit wholes and the explicit tokens unit", () => {
+  for (const m of ["sell 123.456 nvda", "sell 1.250 nvda tokens", "sell 1.250 tokens of nvda", "send 1.250 tokens of nvda to @maria", "lock 12.500 nvda tokens", "withdraw 100.125 nvda tokens", "buy 123.456$ nvda"]) {
+    const r = interpret(m, null, CTX).result;
+    assert.notEqual(r?.kind, "intent", m);
+    assert.match(r && "message" in r ? r.message : "", /two ways/, m);
+  }
+});
