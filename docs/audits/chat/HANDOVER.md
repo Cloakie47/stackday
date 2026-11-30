@@ -13,3 +13,6 @@ Open, must be done before merge:
 4. Punctuation before the verb must refuse: "could you ,lend 0.5" was flagged as making a card (same, recheck).
 5. Merge with #97: conflict in web/lib/useTx.ts. Order in run(): address, running guard, chain check, lock check, lock.
 6. Not independently tested after aec374c: wrong network, account switch, lost wallet answer, holds, bad destinations, phone width, two tabs. Not tested at all: real wallet, real AI, batch wallets in this version.
+
+## Update, November 30, 2026 (growth, branch gg/chat-fix)
+Items 1 to 5 are done on gg/chat-fix (see SPEC round 4): the dock test passes, drafts drop on any unknown word, examples show only typed pieces, punctuation before the verb refuses, and #97 is merged (useTx run(): address, running guard, chain check, lock check, lock). The chat is now on only on Base Sepolia. web/lib/chat/rounds.test.ts replays the round 2 and round 3 files: zero wrong cards. Item 6 goes to the independent audits on the PR.

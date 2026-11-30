@@ -488,6 +488,21 @@ test("a slip in the verb or the asset: one chip with the same amount and recipie
   for (const m of ["buy 50 cents of nvda", "sell all but one nvda", "buy half of nvda", "can you pay 1.234 usdc in usdc to nooo @send?", "send 1.5 usdc to sd 7kq2m9xa", "buy 2 nvda tomorrow"]) assert.match(errorOf(parse(m, FULL)), /Type \/help to see how to write each order\.$/, m);
 });
 
+test("punctuation before the verb prepares nothing; one comma right after an opening word is fine", () => {
+  const cards: string[] = [];
+  const marks = [",", ".", ";", ":", "-", "!", "(", '"', "'", "?", "*"]; // "/" starts a command ("please /send")
+  for (const lead of ["", "please", "pls", "could you", "can you", "hey", "ok", "i want to", "please could you"])
+    for (const p of marks)
+      for (const order of ["lend 0.5", "buy 5$ nvda", "send 1 usdc to @maria", "sell 1 nvda"]) {
+        const at = lead ? `${lead} ` : "";
+        for (const m of [`${at}${p}${order}`, `${at}${p} ${order}`, ...(lead ? [`${lead} ${p}${order}`, `${lead}${p}${order}`] : [])])
+          if (parse(m, FULL)?.kind === "intent") cards.push(m);
+        if (lead && p !== "," && parse(`${lead}${p} ${order}`, FULL)?.kind === "intent") cards.push(`${lead}${p} ${order}`);
+      }
+  assert.deepEqual(cards, []);
+  for (const m of ["hey, lend 0.5", "please, buy 5$ nvda", "could you lend 0.5", "ok, send 1 usdc to @maria"]) assert.equal(parse(m, FULL)?.kind, "intent", m);
+});
+
 test("errors give one plain example and no usage line; what starts with an action verb never goes to the AI", () => {
   for (const v of ["buy", "sell", "send", "transfer", "gift", "borrow", "repay", "lock", "unlock", "withdraw", "lend", "earn", "unlend", "weekly", "pay", "pay back", "cancel plan", "stop earning"])
     for (const rest of ["blah blah", "5$ of nvda if it drops", "the thing?", '"5$ nvda"', "5$ nvdа", "5$ nvda 10$ tsla", "x".repeat(400)]) {

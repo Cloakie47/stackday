@@ -112,3 +112,9 @@ Tests: every example in the retest report, all of lang2/msgs.mjs as regression w
 14. Drafts: a single unknown word that is not a correction, negation, verb, or filled piece keeps the draft and repeats the question with the order so far (a possible name: "Type @maria"). Nothing else changes. Draft with at > now is expired. "sell all" then "nvda" keeps "all".
 15. Errors: one plain example using the person's own pieces, never the technical usage line with | and brackets. Anything starting with an action verb and not understood gets that in code, never the AI. "my loans", "how much nvda do i have" are info.
 16. Zero wrong cards remains the gate: rerun the tester's attack files (scratchpad of this session: b11b0730-40fc-41b2-8f7e-2a85f0f509e2/scratchpad a.txt b.txt c.txt run.mjs attack2.mjs att3.mjs att4.mjs att5.mjs) and extend the property test to every new shape.
+
+# ROUND 4 (November 30, 2026, branch gg/chat-fix; overrides the rounds above where they conflict)
+1. Reverses round 3 item 14: in a draft, ANY word that is no piece, no "yes" and no command drops the order ("chodo", "nicht", "scam"). A possible name gets: "I dropped that order... If "maria" is a name, type the whole order again with @maria in it."
+2. An example ("Type it like this: ...") shows only pieces that were typed. When a stand-in would be needed (an amount that cannot be used, no asset, no weeks), it says "Type /help to see how to write each order." instead. A last check in interpret() leaves out any example holding an amount or a person that was not typed.
+3. An opening word may be followed by one comma ("hey, buy ..."); any other punctuation before the verb prepares nothing ("could you ,lend 0.5").
+4. The chat is on only when the app's CHAIN_ID is Base Sepolia (CHAT_ON in web/lib/chat/version.ts): no dock otherwise, and POST /api/chat answers 403 code "off" before anything else.

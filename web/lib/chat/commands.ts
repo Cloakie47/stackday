@@ -187,7 +187,7 @@ function compose(cmd: Cmd, p: Pieces): { text: string; stand: boolean } {
   const standAmount = DEFS[cmd].needs.includes("amount") && (!a || !usable);
   const shownAsset = cmd !== "earn" && cmd !== "stop_earning" && !(cmd === "gift" && p.box);
   const standAsset = shownAsset && asset !== p.asset && !(asset === "USDC" && a?.k === "num" && a.unit === "usd");
-  const stand = standAmount || standAsset;
+  const stand = standAmount || standAsset || (cmd === "weekly" && p.weeks === undefined);
   const out = (text: string) => ({ text, stand });
   const what = amount.k === "num" && asset === "USDC" ? `${amount.v} USDC` : `${amountText(amount)} of ${ticker}`;
   const to = p.to && !(cmd === "gift" && "address" in p.to) ? recipientText(p.to) : "@name";
@@ -521,7 +521,7 @@ export const DROPPED = "I dropped that order. Nothing was prepared. Start again 
 const drop = (): Interpreted => ({ result: note(DROPPED), draft: null });
 
 /** How a sentence that holds an order, but is not one, is answered when it must be answered in code. */
-const EXPLAIN = "I did not prepare anything, because that does not read as one plain order. Type just the order, for example: send 5 USDC to @maria, with the address or ID in place of @maria.";
+const EXPLAIN = "I did not prepare anything, because that does not read as one plain order. Type just the order on its own: what to do, one amount, one asset and one @name, Stackday ID or address. Type /help to see each order.";
 
 /** A refusal when a message names more than one recipient, whatever else it says. */
 function twoRecipients(s: string): string | null {
