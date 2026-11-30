@@ -1,13 +1,15 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useAccount, useWalletClient } from "wagmi";
+import { useAccount, usePublicClient, useWalletClient } from "wagmi";
 import { BeforeAfter, Button, HealthMeter, Notice, Row, Skeleton, Spinner, TxStatus } from "@/components/ui";
-import type { Address } from "@/lib/contracts";
+import { CHAIN_ID, type Address } from "@/lib/contracts";
 import type { BuildResult, Destination } from "@/lib/chat/buildCalls";
-import { confirmAllowed, precheckLine, type PrecheckState } from "@/lib/chat/precheck";
+import { confirmEnd } from "@/lib/chat/confirmEnd";
+import { mayConfirm } from "@/lib/chat/confirmGate";
+import { clearHold, holdOutcome, nowMs, readHold, writeHold, type Hold, type Mined } from "@/lib/chat/hold";
+import { precheckLine, type PrecheckState } from "@/lib/chat/precheck";
 import { recipientName } from "@/lib/chat/recipient";
 import { searchPeople } from "@/lib/useAccount";
 import { canBatchAtomically, useTx } from "@/lib/useTx";
@@ -161,6 +163,7 @@ export function ActionCardSkeleton() {
 export function ActionCard({
   result,
   me,
+  order,
   check,
   onRefresh,
   onClose,
@@ -169,7 +172,9 @@ export function ActionCard({
 }: {
   result: BuildResult;
   me: Address;
-  /** The pre-check of this card's calls (undefined for a refusal or a hand-off). */
+  /** Which order this card is (orderKey): the same order typed or refreshed again has the same one. */
+  order: string;
+  /** The pre-check of this card's calls (undefined for a refusal). */
   check?: PrecheckState;
   /**
    * Rebuilds this card from the same intent (fresh chain reads, fresh expiry, a new pre-check). No
@@ -186,6 +191,16 @@ export function ActionCard({
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [finished, setFinished] = useState(false);
   const [typed, setTyped] = useState("");
+  // Set before any await: a second click on Confirm does nothing, whatever has rendered by then.
+  const confirming = useRef(false);
+  const [starting, setStarting] = useState(false);
+  // This card was tried and something may have gone out: its numbers are no longer good.
+  const [stale, setStale] = useState(false);
+  // The same order was sent before (from this card or an earlier one) and its outcome is not known.
+  const [hold, setHold] = useState<Hold | null>(() => readHold(me, order));
+  const { address: connected, chainId } = useAccount();
+  const client = usePublicClient();
+  const busy = tx.state.busy || starting;
   const suffixId = useId();
   const steps = result.ok ? result.calls.length : 0;
   const oneSignature = useOneSignature(steps);
@@ -201,14 +216,39 @@ export function ActionCard({
   const giftName = giftId && people.data ? recipientName(giftId, people.data.people) : null;
 
   useEffect(() => {
-    onBusyChange?.(tx.state.busy);
-  }, [tx.state.busy, onBusyChange]);
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
   // If the card goes away mid-flow (the dock swaps it for its receipt), the panel is not left "busy".
   const busyChange = useRef(onBusyChange);
   useEffect(() => {
     busyChange.current = onBusyChange;
   });
   useEffect(() => () => busyChange.current?.(false), []);
+
+  // Watches the transactions of a held order until the chain says what became of them.
+  const receiptRef = useRef(onReceipt);
+  useEffect(() => {
+    receiptRef.current = onReceipt;
+  });
+  useEffect(() => {
+    if (!hold || !client) return;
+    let live = true;
+    const look = async () => {
+      const mined = await Promise.all(hold.hashes.map((hash): Promise<Mined> => client.getTransactionReceipt({ hash }).then((r) => r.status, () => null)));
+      const outcome = holdOutcome(hold, mined);
+      if (!live || outcome === "wait") return;
+      live = false;
+      clearHold(me, order);
+      setHold(null);
+      if (outcome === "done") receiptRef.current?.({ ...hold.receipt, hashes: hold.hashes, at: Date.now() });
+    };
+    void look();
+    const id = setInterval(() => void look(), 4000);
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, [hold, client, me, order]);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
@@ -241,8 +281,10 @@ export function ActionCard({
   const plan = result;
   const headline = plan.headline || plan.title;
   const dest = plan.destination;
-  const suffix = dest.confirmSuffix?.trim();
-  const suffixOk = !suffix || typed.trim().toLowerCase() === suffix.toLowerCase();
+  // A send or gift: the end of the address or of the Stackday ID is typed by the person, never filled in.
+  const end = confirmEnd(dest);
+  const suffixOk = !end || end.matches(typed);
+  const facts = { expiresAt: plan.expiresAt, calls: plan.calls.length, check, endOk: suffixOk, stale, held: !!hold, finished, busy, connected, madeFor: plan.receiver, chainId };
   const left = Math.max(0, plan.expiresAt - now);
   const expired = left === 0 && !finished;
   const rowValue = (r: { label: string; value: string }) => (giftName && r.value === plan.giftRecipient ? `${r.value} (${giftName})` : r.value);
@@ -255,9 +297,30 @@ export function ActionCard({
     plan.calls.length === 0 ? null : !multi || oneSignature ? "1 signature" : oneSignature === null ? "Checking your wallet..." : `${plan.calls.length} steps`;
 
   async function confirm() {
-    if (Math.floor(Date.now() / 1000) >= plan.expiresAt || !confirmAllowed(check) || !suffixOk) return;
-    const ok = await tx.run(plan.calls, plan.doneMessage);
-    if (!ok) return;
+    if (confirming.current) return;
+    // Asked again at the press itself: the clock, and what another tab may have sent meanwhile.
+    if (!mayConfirm({ ...facts, held: facts.held || !!readHold(me, order), nowSec: Math.floor(nowMs() / 1000) })) return;
+    confirming.current = true;
+    onBusyChange?.(true);
+    setStarting(true);
+    const asked: Hold = { hashes: [], steps: plan.calls.length, lost: true, at: nowMs(), receipt: { title: plan.title, headline: plan.headline, fee: plan.fee, rows: plan.rows } };
+    writeHold(me, order, asked);
+    // Each hash is written down the moment it is known: after a reload while it is pending, the card can still
+    // find out what became of it (and once every step has a hash, the outcome is the receipts, not a guess).
+    const ok = await tx.run(plan.calls, plan.doneMessage, (hashes) => writeHold(me, order, { ...asked, hashes, lost: hashes.length < plan.calls.length }));
+    setStarting(false);
+    if (!ok) {
+      const { maybeSent, lost, hashes } = tx.lastRun();
+      if (maybeSent) {
+        const kept = { ...asked, lost, hashes };
+        writeHold(me, order, kept);
+        setHold(kept);
+        setStale(true);
+      } else clearHold(me, order);
+      confirming.current = false;
+      return;
+    }
+    clearHold(me, order);
     setFinished(true);
     if (plan.registerKeeper) {
       // Let the trigger bot know, so future buys run on time (as the Invest page does). Optional.
@@ -268,10 +331,16 @@ export function ActionCard({
       }).catch(() => {});
     }
     // Leave a receipt in the chat with every transaction of this action (the dock shows it in place of the card).
-    onReceipt?.({ title: plan.title, headline: plan.headline, fee: plan.fee, rows: plan.rows, hashes: tx.hashesOfLastRun(), at: Date.now() });
+    onReceipt?.({ title: plan.title, headline: plan.headline, fee: plan.fee, rows: plan.rows, hashes: tx.hashesOfLastRun(), at: nowMs() });
   }
 
-  const showFooter = !plan.handoff && !finished;
+  /** The person looked in their wallet: it did not go out. */
+  function letGo() {
+    clearHold(me, order);
+    setHold(null);
+  }
+  const showFooter = !finished;
+  const held = !!hold && !busy && !finished;
 
   return (
     <div className="rounded-2xl border border-line bg-popover shadow-[var(--shadow-pop)]" aria-label={`Confirm: ${plan.title}`}>
@@ -288,10 +357,10 @@ export function ActionCard({
         <div className="mt-2">
           {key && <Row label={key.label}>{rowValue(key)}</Row>}
           <Row label="Fee">{plan.fee}</Row>
-          {signatures && !plan.handoff && <Row label="Signatures">{signatures}</Row>}
+          {signatures && <Row label="Signatures">{signatures}</Row>}
         </div>
 
-        {(rest.length > 0 || plan.notes.length > 0 || (multi && !plan.handoff)) && (
+        {(rest.length > 0 || plan.notes.length > 0 || multi) && (
           <details className="chat-details group mt-1 rounded-xl border border-line-soft">
             <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 px-3 text-xs font-medium text-ink-soft hover:text-ink sm:min-h-9">
               Details
@@ -305,7 +374,7 @@ export function ActionCard({
                   {rowValue(r)}
                 </Row>
               ))}
-              {multi && !plan.handoff && (
+              {multi && (
                 <div className="py-2 text-xs leading-relaxed">
                   <div className="font-medium text-ink">
                     {oneSignature ? "Your wallet signs these steps at once:" : `Your wallet asks you ${plan.calls.length} times, one step after another:`}
@@ -328,11 +397,12 @@ export function ActionCard({
           </details>
         )}
 
-        {showFooter && suffix && (
+        {showFooter && end && (
           <div className="mt-3">
             <label htmlFor={suffixId} className="block text-xs font-medium text-ink">
-              Type the last {suffix.length} characters of the address to confirm
+              {end.label}
             </label>
+            {end.who && <p className="mt-0.5 break-all font-mono text-[11.5px] text-ink">{end.who}</p>}
             <input
               id={suffixId}
               value={typed}
@@ -340,31 +410,17 @@ export function ActionCard({
               autoComplete="off"
               autoCapitalize="off"
               spellCheck={false}
-              maxLength={suffix.length + 4}
+              maxLength={end.length + 4}
               required
               aria-invalid={typed.length > 0 && !suffixOk}
               className="mt-1.5 h-10 w-full rounded-xl border border-line bg-popover px-3 font-mono text-base text-ink placeholder:text-muted focus:border-[var(--focus)] focus:outline-none sm:text-sm"
-              placeholder={`${suffix.length} characters`}
+              placeholder={`${end.length} characters`}
             />
-            {typed.length >= suffix.length && !suffixOk && <p className="mt-1 text-xs text-danger">That does not match the end of the address.</p>}
+            {typed.length >= end.length && !suffixOk && <p className="mt-1 text-xs text-danger" role="alert">{end.wrong}</p>}
           </div>
         )}
 
-        {plan.handoff ? (
-          <div className="mt-3">
-            <Notice>{plan.handoff}</Notice>
-            <div className="mt-2 flex items-center justify-end gap-3">
-              {plan.link && (
-                <Link href={plan.link.href} className="text-xs font-semibold text-ink underline hover:text-brand-ink">
-                  {plan.link.label}
-                </Link>
-              )}
-              <Button size="sm" variant="ghost" onClick={() => onClose("cancelled")}>
-                Close
-              </Button>
-            </div>
-          </div>
-        ) : finished ? (
+        {finished ? (
           <div className="mt-3">
             <div className="text-xs font-medium text-grow">{plan.doneMessage}</div>
             <TxLinks hashes={tx.state.hashes ?? (tx.state.hash ? [tx.state.hash] : [])} />
@@ -377,7 +433,29 @@ export function ActionCard({
         ) : (
           <>
             {expired && <p className="mt-3 text-xs text-warn">This card expired, so its numbers may be out of date.</p>}
-            {check && !expired && !tx.state.busy && <PrecheckNote check={check} onRefresh={onRefresh} />}
+            {chainId !== CHAIN_ID && !busy && (
+              <p className="mt-3 rounded-xl bg-danger-soft px-3 py-2 text-xs font-medium text-danger" role="alert">
+                Switch your wallet to Base Sepolia to confirm.
+              </p>
+            )}
+            {held && (
+              <div className="mt-3 rounded-xl bg-warn-soft px-3 py-2.5 text-xs leading-relaxed text-warn" role="alert">
+                <p className="font-semibold">This order may already have gone through.</p>
+                <p className="mt-0.5">
+                  {hold.lost ? "Your wallet did not say what became of it. Look in your wallet's activity before you send it again." : "It was sent and is not final yet. This card watches it and tells you."}
+                </p>
+                {hold.hashes.length > 0 && <TxLinks hashes={hold.hashes} />}
+                {hold.hashes.length < hold.steps && (
+                  <div className="mt-2">
+                    <Button size="sm" variant="secondary" onClick={letGo}>
+                      It did not go out
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+            {busy && <p className="mt-3 text-xs leading-relaxed text-muted">Waiting for your wallet. If it shows nothing, refresh the page: the app remembers this order, so it is not sent twice by accident.</p>}
+            {check && !expired && !busy && !stale && !held && <PrecheckNote check={check} onRefresh={onRefresh} />}
             {plan.calls.length > 0 && <p className="mt-2 text-[11.5px] text-muted">Once confirmed on chain, it cannot be undone.</p>}
           </>
         )}
@@ -389,18 +467,18 @@ export function ActionCard({
         <div className="sticky bottom-0 z-[1] flex items-center justify-between gap-2 rounded-b-2xl border-t border-line-soft bg-popover px-3.5 py-2.5">
           {/* The countdown is not announced every second; only the change to expired is (below). */}
           <span className="min-w-0 text-xs tabular-nums text-muted" aria-hidden>
-            {expired ? "Expired" : `Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`}
+            {busy ? "" : expired ? "Expired" : `Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`}
           </span>
           <div className="flex shrink-0 gap-2">
-            <Button size="sm" variant="ghost" disabled={tx.state.busy} onClick={() => onClose(expired ? "expired" : "cancelled")}>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => onClose(expired ? "expired" : "cancelled")}>
               {expired ? "Close" : "Cancel"}
             </Button>
-            {expired && onRefresh ? (
+            {(expired || (stale && !held)) && !busy && onRefresh ? (
               <Button size="sm" onClick={onRefresh}>
                 Refresh numbers
               </Button>
             ) : (
-              <Button size="sm" disabled={expired || tx.state.busy || plan.calls.length === 0 || !confirmAllowed(check) || !suffixOk} onClick={confirm}>
+              <Button size="sm" disabled={!mayConfirm({ ...facts, nowSec: now })} onClick={confirm}>
                 Confirm in wallet
               </Button>
             )}

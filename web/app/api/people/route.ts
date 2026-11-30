@@ -19,11 +19,20 @@ export async function GET(request: Request) {
 
   if (/^0x[0-9a-fA-F]{40}$/.test(q)) {
     query = query.eq("wallet", q.toLowerCase());
-  } else if (/^sd-?[0-9a-z]{2,8}$/i.test(q)) {
-    const tail = q.toUpperCase().replace(/^SD-?/, "");
-    query = query.like("uid", `SD-${tail}%`);
+  } else if (/^sd-[0-9a-z]{2,8}$/i.test(q)) {
+    query = query.like("uid", `${q.toUpperCase()}%`);
   } else if (/^@?[a-z0-9_]{2,20}$/i.test(q)) {
-    query = query.like("username", `${q.replace(/^@/, "").toLowerCase()}%`);
+    const name = q.replace(/^@/, "").toLowerCase();
+    // "sd7kq2" may be a name or the start of an ID typed without its dash. Letters and digits only, so
+    // nothing in it can change the filter.
+    const tail = /^sd([0-9a-z]{2,8})$/.exec(q.toLowerCase())?.[1];
+    query = tail ? query.or(`username.like.${name}%,uid.like.SD-${tail.toUpperCase()}%`) : query.like("username", `${name}%`);
+    // The exact name comes first, however many others start the same way.
+    const exact = await db().from("profiles").select(select).neq("wallet", me).eq("username", name).limit(1);
+    const { data, error } = await query;
+    if (error || exact.error) return json({ error: "Search failed." }, 500);
+    const first = exact.data ?? [];
+    return json({ people: [...first, ...(data ?? []).filter((p) => !first.some((x) => x.wallet === p.wallet))].slice(0, 8) });
   } else {
     return json({ people: [], hint: "Type at least 2 characters of a name, an ID like SD-7K3F9Q2M, or a wallet address." });
   }

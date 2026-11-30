@@ -15,6 +15,8 @@ export type PortfolioForCard = Pick<BuildContext, "vault" | "predictedVault" | "
   vaultUsdc?: bigint;
   /** Which portfolio reads arrived (usePortfolio). A card is never built on a number that failed to load. */
   known?: { wallet: boolean; allowance: boolean; vault: boolean; positions: boolean; plans: boolean };
+  /** Reads of the portfolio that failed (usePortfolio). */
+  unread?: ReadonlySet<string>;
 };
 
 /** Every card reads balances, loans, plans or the approval: refuse while any of them is missing (issue #108). */
@@ -34,6 +36,10 @@ export type CardReads = {
   yieldAdapter?: Address;
   recipient?: BuildContext["recipient"];
   gift?: BuildContext["gift"];
+  /** Fees read from the contracts for this card. */
+  fees?: BuildContext["fees"];
+  /** Names of these reads that failed. */
+  unread?: readonly string[];
 };
 
 export function makeCard(intent: Intent, p: PortfolioForCard, me: Address, reads: CardReads, nowSec: number): BuildResult {
@@ -55,5 +61,7 @@ export function makeCard(intent: Intent, p: PortfolioForCard, me: Address, reads
     yieldAdapter: reads.yieldAdapter,
     recipient: reads.recipient,
     gift: reads.gift,
+    fees: reads.fees,
+    unread: new Set([...(p.unread ?? []), ...(reads.unread ?? [])]),
   });
 }

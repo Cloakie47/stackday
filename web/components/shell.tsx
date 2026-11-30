@@ -489,7 +489,7 @@ export function WalletButton({ light = false, block = false }: { light?: boolean
     return (
       <span
         className={cx(
-          "inline-flex h-9 max-w-48 items-center gap-2 rounded-[10px] border pl-1.5 pr-3 text-[13px]",
+          "inline-flex h-9 min-w-0 max-w-36 items-center gap-2 rounded-[10px] border pl-1.5 pr-3 text-[13px] sm:max-w-48",
           light ? "border-white/25 text-white" : "border-line bg-popover text-ink shadow-pill",
         )}
       >

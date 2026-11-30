@@ -11,6 +11,7 @@
   <h2>Stackday contracts (real, no owner)</h2>
   <!--@core-->
   <p>Source verified on Sourcify: <code>https://repo.sourcify.dev/84532/ADDRESS</code>.</p>
+  <p>Not in this table yet: <strong>LimitOrders</strong> (src/LimitOrders.sol, limit buys, limit sells and take profit). It is built but not deployed; the founder deploys it with the next redeploy using <code>script/DeployLimitOrders.s.sol</code>, which writes its address to a separate file that <code>web/scripts/gen-abis.py</code> merges into the app. No owner and no fee.</p>
 
   <h2>Existing protocols used as they are</h2>
   <!--@external-->
@@ -68,6 +69,7 @@
 
   <h2>Fixed settings</h2>
   <!--@fees-->
+  <p>These are the live testnet values. The next deployment (founder only, plan in docs/REDEPLOY-PLAN.md) sets the recurring buy fee to 10 bps (0.1%) and the borrow and earn fees to 0. The 0.1% private payroll fee is not a contract setting: the app collects it (web/lib/payrollFee.ts).</p>
 
   <h2>Deploying your own copy</h2>
   <p>Never overwrite the official <code>deployments/base-sepolia.json</code>. To deploy a copy for testing, set <code>DEPLOYMENTS_FILE=deployments/local-yourname.json</code> and run <code>forge script script/Deploy.s.sol --rpc-url base_sepolia --broadcast --slow --gas-estimate-multiplier 150</code> with a test-only wallet. It needs about 36 test USDC to fund the markets and a little test ETH. Scripts that touch Morpho need a gas margin, because simulations see no interest accrual.</p>

@@ -5,6 +5,7 @@ import { CollateralBasket, type Tab } from "@/components/collateral-basket";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState, type ReactNode } from "react";
 import { useViewer } from "@/components/providers";
+import { ReadFailed } from "@/components/read-failed";
 import { useAccountState } from "@/lib/useAccount";
 import { Badge, Button, Card, Field, Notice, Row, Select, TxStatus } from "@/components/ui";
 import { payrollAbi, vaultAbi } from "@/lib/abis";
@@ -83,6 +84,7 @@ export default function BorrowPage() {
 
   return (
     <>
+      <ReadFailed failed={p.failed} />
       {!me && (
         <>
           {head}

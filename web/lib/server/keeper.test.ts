@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cronAuthorized, giftDecision, planDecision, refundExpiredGifts, scheduleDecision } from "./keeper.ts";
+import { cronAuthorized, keeperAuthorized, giftDecision, planDecision, refundExpiredGifts, scheduleDecision } from "./keeper.ts";
 
 const plan = { usdcPerBuy: 10_000_000n, nextBuyAt: 1000, allowance: 30_000_000n, walletUsdc: 50_000_000n };
 
@@ -87,4 +87,95 @@ test("the gift step does nothing when no box was ever made", async () => {
   const tried = await refundExpiredGifts({ nextId: async () => 1n, giftsOf: async () => (reads++, []), refund: async () => {}, skip: () => {} }, 1000);
   assert.deepEqual(tried, []);
   assert.equal(reads, 0);
+});
+
+test("limit orders: fills live orders, latches a take profit before its parts, stops at a failed latch", async () => {
+  const { runDueOrders } = await import("./keeper.ts");
+  const base = { owner: "0x1", expiresAt: 0, asset: "0x2", amountIn: 1n, minOut: 1n, limitPrice: 1n, startValue: 0n, targetValue: 0n, soldMask: 0n } as const;
+  const legs = [{ asset: "0x2", amount: 1n, minUsdcOut: 1n }, { asset: "0x3", amount: 1n, minUsdcOut: 1n }] as never;
+  const orders = {
+    "4": { ...base, id: 4n, kind: 2, state: 1, legs: [] }, // open limit sell
+    "3": { ...base, id: 3n, kind: 3, state: 1, legs }, // open take profit, target not reached
+    "2": { ...base, id: 2n, kind: 3, state: 2, legs, soldMask: 1n }, // reached, part 0 sold
+    "1": { ...base, id: 1n, kind: 1, state: 4, legs: [] }, // cancelled
+  } as never as Record<string, import("../orders.ts").Order>;
+  const tried: string[] = [];
+  const skipped: string[] = [];
+  const sent = await runDueOrders({
+    nextId: async () => 5n,
+    statesOf: async (ids) => ids.map((id) => orders[String(id)].state),
+    start: 0,
+    ordersOf: async (ids) => ids.map((id) => orders[String(id)]),
+    attempt: async (s) => {
+      tried.push(`${s.fn}:${s.args.join(",")}`);
+      return s.fn === "latch" ? "not-due" : "sent"; // the latch simulation fails: target not reached
+    },
+    skip: (w) => skipped.push(w),
+  });
+  // every id is scanned; the cancelled one (1) is dropped by its state, the live ones are tried oldest first
+  assert.deepEqual(tried, ["fillLeg:2,1", "latch:3", "fill:4"]);
+  assert.equal(sent, 2);
+  assert.deepEqual(skipped, ["order-not-live", "order-latch-not-due"]);
+});
+
+test("limit orders: a stop (time or budget) ends the step at once, a failed send is not counted", async () => {
+  const { runDueOrders } = await import("./keeper.ts");
+  const o = (id: bigint) => ({ id, owner: "0x1", kind: 2, state: 1, expiresAt: 0, asset: "0x2", amountIn: 1n, minOut: 1n, limitPrice: 1n, startValue: 0n, targetValue: 0n, legs: [], soldMask: 0n }) as never;
+  const tried: bigint[] = [];
+  const skipped: string[] = [];
+  const results = ["failed", "sent", "stop", "sent"] as const;
+  const sent = await runDueOrders({
+    nextId: async () => 5n,
+    statesOf: async (ids) => ids.map(() => 1),
+    start: 0,
+    ordersOf: async (ids) => ids.map(o),
+    attempt: async (s) => {
+      tried.push(s.args[0]);
+      return results[tried.length - 1];
+    },
+    skip: (w) => skipped.push(w),
+  });
+  assert.deepEqual(tried, [1n, 2n, 3n]);
+  assert.equal(sent, 1);
+  assert.deepEqual(skipped, ["order-fill-failed", "order-run-limit"]);
+});
+
+test("limit orders: every id is scanned, only live ones are read in full, and the start rotates (spam cannot hide old orders)", async () => {
+  const { runDueOrders, rotate } = await import("./keeper.ts");
+  assert.deepEqual(rotate([1, 2, 3, 4], 1), [2, 3, 4, 1]);
+  assert.deepEqual(rotate([1, 2, 3, 4], 9), [2, 3, 4, 1]);
+  assert.deepEqual(rotate([1, 2, 3], -1), [3, 1, 2]);
+  assert.deepEqual(rotate([], 5), []);
+  // 2,500 orders: id 7 is the only real open order, ids 8..2500 are spam that is filled or cancelled except 2400
+  const read: bigint[] = [];
+  const tried: bigint[] = [];
+  const mk = (id: bigint) => ({ id, owner: "0x1", kind: 2, state: 1, expiresAt: 0, asset: "0x2", amountIn: 1n, minOut: 1n, limitPrice: 1n, startValue: 0n, targetValue: 0n, legs: [], soldMask: 0n }) as never;
+  await runDueOrders({
+    nextId: async () => 2501n,
+    statesOf: async (ids) => ids.map((id) => (id === 7n || id === 2400n ? 1 : 4)),
+    ordersOf: async (ids) => (read.push(...ids), ids.map(mk)),
+    attempt: async (s) => (tried.push(s.args[0]), "not-due"),
+    skip: () => {},
+    start: 1,
+  });
+  assert.deepEqual(read, [2400n, 7n], "only live orders are read in full, rotated by one");
+  assert.deepEqual(tried, [2400n, 7n], "the oldest real order is still tried");
+});
+
+test("the trigger bot accepts Vercel's secret or its own, and neither is accepted when it is not set", () => {
+  const env = { CRON_SECRET: "a".repeat(20), KEEPER_SECRET: "b".repeat(20) };
+  assert.equal(keeperAuthorized(`Bearer ${env.CRON_SECRET}`, env), true);
+  assert.equal(keeperAuthorized(`Bearer ${env.KEEPER_SECRET}`, env), true);
+  assert.equal(keeperAuthorized(`Bearer ${"c".repeat(20)}`, env), false);
+  assert.equal(keeperAuthorized(`Bearer ${env.KEEPER_SECRET}`, { CRON_SECRET: env.CRON_SECRET }), false);
+  assert.equal(keeperAuthorized("Bearer undefined", {}), false);
+  assert.equal(keeperAuthorized(null, env), false);
+});
+
+test("only the trigger bot reads KEEPER_SECRET, and the GitHub workflow never holds CRON_SECRET", async () => {
+  const fs = await import("node:fs");
+  const read = (p: string) => fs.readFileSync(new URL(p, import.meta.url), "utf8");
+  for (const p of ["../../app/api/research/run/route.ts", "../../app/api/research/weekly/run/route.ts", "../../app/api/research/scores/run/route.ts"]) assert.doesNotMatch(read(p), /KEEPER_SECRET|keeperAuthorized/);
+  assert.match(read("../../app/api/keeper/route.ts"), /keeperAuthorized\(/);
+  assert.doesNotMatch(read("../../../.github/workflows/keeper.yml"), /CRON_SECRET/);
 });
