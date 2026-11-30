@@ -62,6 +62,7 @@
     <thead><tr><th>Path</th><th>Schedule (UTC)</th><th>What it does</th></tr></thead>
     <tbody>
       <tr><td><code>/api/keeper</code></td><td><code>0 16 * * 1-5</code></td><td>Trigger bot</td></tr>
+      <tr><td><code>/api/keeper</code> (GitHub Actions, <code>.github/workflows/keeper.yml</code>)</td><td><code>7,22,37,52 * * * *</code></td><td>Same trigger bot every 15 minutes, so limit orders and take profits run within minutes. Does nothing until the founder adds the KEEPER_URL and CRON_SECRET repository secrets</td></tr>
       <tr><td><code>/api/research/run</code></td><td><code>30 22 * * 1-5</code></td><td>Daily research note after the US close</td></tr>
       <tr><td><code>/api/research/weekly/run?slot=1</code> to <code>10</code></td><td>Mondays, hourly 12:00 to 21:00</td><td>Weekly report, one step per call</td></tr>
       <tr><td><code>/api/research/scores/run</code></td><td><code>0 23 * * 1-5</code></td><td>Scores daily notes after 1 and 5 trading days</td></tr>

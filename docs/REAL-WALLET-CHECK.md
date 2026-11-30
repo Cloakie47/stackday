@@ -8,6 +8,7 @@ For growthmindsetgg, with a real browser wallet on Base Sepolia. This checks the
 - **Wallet:** a test-only wallet, set to Base Sepolia. Never use a wallet that holds real money.
 - **Test money:** about 10 test USDC from https://faucet.circle.com (choose Base Sepolia) and a little Base Sepolia test ETH for gas (for example from the Coinbase Developer Platform faucet). A second test wallet is needed for steps 7 to 9; without one, skip them and write "not checked".
 - **Fees you should see:** the preview reads the live testnet contracts, so it shows the OLD fees until Justin's redeploy: 0.15% on recurring buys and 0.1% a year in the borrow rate. That is expected. After the redeploy it should show 0.1% and no borrow fee.
+- **Not in this check:** limit orders and take profit. Their Orders section on Invest stays hidden until the founder deploys their contract with the next redeploy.
 - If a sign-in, profile or chat step says the database or the assistant is "not switched on", the preview is missing its server keys. Write that down and go on.
 
 ## Steps

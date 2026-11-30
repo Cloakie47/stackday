@@ -1,4 +1,4 @@
-<article class="page" id="invest" data-title="Invest: one-time, recurring, themes" data-section="Features" data-keywords="buy invest recurring plan sip siprouter weekly schedule themes split risk level steady balanced bold market mood rebalance assets list">
+<article class="page" id="invest" data-title="Invest: one-time, recurring, themes" data-section="Features" data-keywords="buy invest recurring plan sip siprouter weekly schedule themes split risk level steady balanced bold market mood rebalance assets list limit order take profit">
   <p class="crumb">Features</p>
   <h1>Invest: one-time, recurring and themes</h1>
   <p class="lead">Buy an asset once from your own wallet, or set a recurring buy that runs every week. Themes suggest a split across assets from fixed, published rules. No employer needed.</p>
@@ -62,6 +62,17 @@
     </div>
     <figcaption><b>The bot presses the button; the rules are yours.</b> Anyone may run a due buy, but it can only do what you set up: that amount, that asset, into your own vault, within your price limit and your approval. The bot's wallet only pays gas. It runs once the founder has set its keys on the hosting side; until then, Run now on the Invest page does the same.</figcaption>
   </figure>
+
+  <h2>Limit orders and take profit</h2>
+  <div class="status-row"><span class="pill plan">Built, not deployed yet</span><span class="pill mock">Mock exchange and sell desk on testnet</span></div>
+  <p>The <strong>Orders</strong> section on Invest offers three kinds of order. It appears once the founder deploys the LimitOrders contract with the next redeploy; until then it is hidden.</p>
+  <ul>
+    <li><strong>Limit buy</strong>: spend a chosen amount of USDC when the price is at or below your limit.</li>
+    <li><strong>Limit sell</strong>: sell a chosen amount of a free (not locked) holding when the price is at or above your limit.</li>
+    <li><strong>Take profit</strong>: pick holdings and a gain (10, 50, 100, 200% or your own); when they are worth that much more than the start value (today's value by default), each is sold on its own.</li>
+  </ul>
+  <p>Nothing is held or pooled: your USDC or holdings stay in your wallet under an exact approval until the order runs, and the result lands in your own vault (holdings for a sell come out of the vault first, and while there they are not collateral). Each order has a floor fixed when you place it (your limit minus your slippage, at most 5%), checked on what is actually received. Orders expire after at most 90 days, and you can cancel any time. The smallest order is 1 USDC. There is no fee.</p>
+  <p><strong>Who runs them:</strong> anyone may trigger a due order, but only exactly as you placed it. Stackday's trigger bot does it on its runs, and Run now sends the trigger from your own wallet. On testnet, buys go through the mock exchange and sells through the mock sell desk, both at the mock feed price, and the sell desk holds only a small test USDC reserve.</p>
 
   <h2>What you can buy</h2>
   <p>On testnet every asset is a mock token that stands in for a real token on Base. Since November 18, 2026 an asset is either <strong>borrowable</strong> (it has a Morpho market) or <strong>invest only</strong> (no lending market: buy, hold and withdraw, never lock). The deployment has <!--@counts-->.</p>
