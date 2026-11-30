@@ -70,6 +70,40 @@ export function markSent(p: Payday, m: { wallet: string; name?: string }, amount
   return { ...p, items: { ...p.items, [key(m.wallet)]: { wallet: key(m.wallet), name: m.name, amount: amount.toString(), mode, status: "sent", txs } } };
 }
 
+/**
+ * The wallet is being asked to send this payment. Saved BEFORE the wallet answers, as "sent" with no
+ * hash yet, so a wallet that broadcasts and then errors without returning a hash can never lead to a
+ * second payment: the entry blocks Pay all until it is checked or the employer marks it not paid.
+ */
+export function markAsking(p: Payday, m: { wallet: string; name?: string }, amount: bigint, mode: PayMode): Payday {
+  const prev = p.items[key(m.wallet)];
+  const txs = prev?.txs ?? [];
+  return { ...p, items: { ...p.items, [key(m.wallet)]: { wallet: key(m.wallet), name: m.name, amount: amount.toString(), mode, status: "sent", txs } } };
+}
+
+/** Removes a payment the wallet clearly refused (nothing was sent), so it can be paid later. */
+export function clearAsked(p: Payday, wallet: string): Payday {
+  const it = p.items[key(wallet)];
+  if (!it || it.status !== "sent") return p;
+  // A retry of an earlier failed payment goes back to "failed"; a first attempt is removed.
+  if (it.txs.length > 0) return { ...p, items: { ...p.items, [key(wallet)]: { ...it, status: "failed" } } };
+  const items = { ...p.items };
+  delete items[key(wallet)];
+  return { ...p, items };
+}
+
+/** True when an error says the person refused in their wallet, so nothing was sent. */
+export function isWalletRejection(e: unknown): boolean {
+  const o = e as { code?: unknown; message?: unknown; shortMessage?: unknown; cause?: unknown } | undefined;
+  const code = o?.code ?? (o?.cause as { code?: unknown } | undefined)?.code;
+  if (code === 4001 || code === "ACTION_REJECTED") return true;
+  const text = `${String(o?.shortMessage ?? "")} ${String(o?.message ?? e ?? "")}`;
+  return /user rejected|user denied|rejected the request|request rejected|denied transaction signature/i.test(text);
+}
+
+/** A "sent" payment with no hash at all: the wallet was asked but never returned one. */
+export const hashUnknown = (it: PaydayItem) => it.status === "sent" && it.txs.length === 0;
+
 export function markStatus(p: Payday, wallet: string, status: PayStatus): Payday {
   const it = p.items[key(wallet)];
   if (!it) return p;

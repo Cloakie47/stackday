@@ -312,11 +312,17 @@ export default function EmployerPage() {
    * One-off payday through the Payroll contract for these people, paid only from the treasury.
    * PayNow records each payment from `onSent` (the hash, before the receipt wait), so nothing is lost.
    */
-  async function payMembers(list: { wallet: string; salary: string; name?: string }[], onSent: (hash: string) => void, onReplaced: (hash: string) => void) {
+  async function payMembers(
+    list: { wallet: string; salary: string; name?: string }[],
+    onSent: (hash: string) => void,
+    onReplaced: (hash: string) => void,
+    onAsking: () => void,
+    onFailed: (e: unknown) => void,
+  ) {
     const who = list.map((m) => m.wallet as Address);
     const how = list.map((m) => parseUsdc(m.salary));
     const calls: Call[] = [{ label: "Pay the team now", address: ADDR.payroll, abi: payrollAbi, functionName: "createRun", args: [who, how] }];
-    return tx.run(calls, "Payday created. Your team can claim now.", { onSent, onReplaced });
+    return tx.run(calls, "Payday created. Your team can claim now.", { onSent, onReplaced, onAsking, onFailed });
   }
 
 
@@ -575,9 +581,10 @@ export default function EmployerPage() {
               <Row label="Your treasury covers">{total > 0n ? `${(Number(p.employerBalance) / Number(total)).toFixed(1)} paydays` : "…"}</Row>
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-              <Button size="lg" disabled={!viewer.canAct || payable.length === 0 || tx.state.busy} onClick={startSchedule}>
+              <Button size="lg" disabled={!viewer.canAct || payable.length === 0 || tx.state.busy || p.loading || p.readFailed} onClick={startSchedule}>
                 Start {intervalLabel(Number(interval)).toLowerCase()} payroll
               </Button>
+              {p.readFailed && <span className="text-xs text-warn">Could not read your treasury. Reload, then try again.</span>}
               <span className="inline-flex items-center gap-1 text-xs text-muted">
                 Paid automatically, weekdays 16:00 UTC.
                 <InfoTip label="Automatic paydays">
