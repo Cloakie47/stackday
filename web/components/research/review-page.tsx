@@ -2,9 +2,14 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useAccount } from "wagmi";
 import { Badge, Button, Card, Field, Notice, PageHeader, Skeleton, cx } from "@/components/ui";
-import type { ResearchNote } from "@/lib/research/types";
-import { ApiError, approveWeekly, getSnapshot, getWeekly, gradeNote } from "./api";
+import { shortAddr } from "@/lib/format";
+import { canReview, reviewAccess, type ReviewAccess } from "@/lib/research/review-access";
+import type { ResearchNote, ResearchSnapshot } from "@/lib/research/types";
+import { useSession } from "@/lib/useAccount";
+import { ApiError, approveWeekly, getReview, getWeekly, gradeNote, type ReviewBody, type WeeklyProgress } from "./api";
+import { SAMPLE_SNAPSHOT } from "./fixtures/sample-snapshot";
 import {
   AiLabel,
   AsOf,
@@ -29,8 +34,10 @@ const errText = (e: unknown) =>
       ? e.message
       : "That did not work.";
 
-function Grade({ note, enabled }: { note: ResearchNote; enabled: boolean }) {
-  const [grade, setGrade] = useState<number | null>(null);
+function Grade({ note, enabled, saved }: { note: ResearchNote; enabled: boolean; saved?: number }) {
+  // A grade given here wins; otherwise the one already saved on the server is shown.
+  const [local, setGrade] = useState<number | null>(null);
+  const grade = local ?? saved ?? null;
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   async function send(g: number) {
@@ -65,16 +72,18 @@ function Grade({ note, enabled }: { note: ResearchNote; enabled: boolean }) {
           </button>
         ))}
       </div>
-      {msg && (
+      {msg ? (
         <p role="status" className={cx("mt-1.5 text-xs", msg.ok ? "text-grow" : "text-danger")}>
           {msg.text}
         </p>
+      ) : (
+        saved !== undefined && local === null && <p className="mt-1.5 text-xs text-muted">Saved grade: {saved} of 5.</p>
       )}
     </fieldset>
   );
 }
 
-function NoteCard({ n, enabled }: { n: ResearchNote; enabled: boolean }) {
+function NoteCard({ n, enabled, saved }: { n: ResearchNote; enabled: boolean; saved?: number }) {
   const ok = n.status !== "no-reading";
   return (
     <article className="min-w-0 rounded-[14px] border border-line bg-popover px-4 py-3.5">
@@ -116,7 +125,7 @@ function NoteCard({ n, enabled }: { n: ResearchNote; enabled: boolean }) {
             </div>
           </details>
           <div className="mt-3 border-t border-line-soft pt-3">
-            <Grade note={n} enabled={enabled} />
+            <Grade note={n} enabled={enabled} saved={saved} />
           </div>
         </>
       ) : (
@@ -126,13 +135,146 @@ function NoteCard({ n, enabled }: { n: ResearchNote; enabled: boolean }) {
   );
 }
 
-function WeeklyApproval() {
-  // Set after mount: the current date must not be read while the page is prerendered.
-  const [weekOf, setWeekOf] = useState("");
-  // Reading the date in the initial state would differ between the prerender and the browser.
-  // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => setWeekOf(thisMonday()), []);
-  const w = useLoad(() => getWeekly(weekOf || undefined), `weekly-${weekOf}`);
+const hhmm = (iso: string) => iso.slice(11, 16);
+
+const GRADES_NOTE =
+  "Daily grades do not change the weekly report and do not decide whether it is published. They only count toward the quality bar, which keeps the Beta label on until four good Mondays in a row. The weekly report has its own Approve button, in the Weekly report approval card.";
+
+/** The reviewer endpoint's answer for one wallet and week. A 401 or 403 is kept apart from other errors. */
+type Desk = { status: "off" } | { status: "loading" } | { status: "ready"; data: ReviewBody } | { status: "error"; error: string; refused: boolean };
+
+function useDesk(wallet: string | null, weekOf: string): Desk {
+  const key = wallet && weekOf ? `${wallet}|${weekOf}` : null;
+  const [state, setState] = useState<{ key: string; desk: Desk } | null>(null);
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    getReview(weekOf)
+      .then((data) => live && setState({ key, desk: { status: "ready", data } }))
+      .catch(
+        (e: unknown) =>
+          live &&
+          setState({
+            key,
+            desk: {
+              status: "error",
+              error: e instanceof Error ? e.message : "Could not load the review desk.",
+              refused: e instanceof ApiError && (e.status === 401 || e.status === 403),
+            },
+          }),
+      );
+    return () => {
+      live = false;
+    };
+    // The key holds the wallet and the week.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  if (!key) return { status: "off" };
+  return state?.key === key ? state.desk : { status: "loading" };
+}
+
+function WhoIsSignedIn({ access, desk, reviewing }: { access: ReviewAccess; desk: Desk; reviewing: boolean }) {
+  const session = useSession();
+  if (access.kind === "loading") return <Skeleton className="h-12 w-full rounded-xl" />;
+  if (access.kind === "no-database")
+    return <Notice tone="warn">The account database is not connected, so nobody can sign in. Grading and approving are off.</Notice>;
+  if (access.kind === "connect")
+    return <Notice>Connect a reviewer wallet (listed in RESEARCH_REVIEWERS), then sign in with it to grade notes and approve the weekly report.</Notice>;
+  if (access.kind === "sign-in")
+    return (
+      <Notice tone="warn">
+        <span className="block">
+          The connected wallet {shortAddr(access.connected)} is not signed in.
+          {access.signedInAs && ` This browser is still signed in as ${shortAddr(access.signedInAs)}, a different wallet, so nothing is shown or saved for it here.`}{" "}
+          Sign in with the connected wallet to grade notes and approve the weekly report.
+        </span>
+        <span className="mt-2 flex flex-wrap items-center gap-2">
+          <Button size="sm" disabled={session.busy} onClick={() => void session.signIn()}>
+            {session.busy ? "Check your wallet" : `Sign in with ${shortAddr(access.connected)}`}
+          </Button>
+          {session.error && <span className="text-xs text-danger">{session.error}</span>}
+        </span>
+      </Notice>
+    );
+  return (
+    <div className="grid gap-2">
+      <p className="flex flex-wrap items-center gap-2 text-[13px] text-ink">
+        Signed in as <span className="font-medium tabular-nums">{shortAddr(access.wallet)}</span>
+        {desk.status === "loading" && <span className="text-xs text-muted">Checking the reviewer list…</span>}
+        {reviewing && <Badge tone="grow">Reviewer</Badge>}
+      </p>
+      {desk.status === "error" &&
+        (desk.refused ? (
+          <Notice tone="warn">This wallet is not a reviewer (RESEARCH_REVIEWERS), so live notes, grading and approving are off.</Notice>
+        ) : (
+          <LoadError error={desk.error} />
+        ))}
+      {desk.status === "ready" && !reviewing && (
+        <Notice tone="danger">The server answered for {shortAddr(desk.data.wallet)}, not the connected wallet. Reload the page and sign in again.</Notice>
+      )}
+      {desk.status === "ready" && desk.data.problems.length > 0 && <Notice tone="warn">{desk.data.problems.join(" ")}</Notice>}
+    </div>
+  );
+}
+
+function RunProgress({ p }: { p: WeeklyProgress }) {
+  return (
+    <div className="grid gap-2 text-[13px] text-ink">
+      {p.state === "written" ? (
+        <p>The report for this week has been written. Reload the page to read and approve it.</p>
+      ) : (
+        <p className="font-medium">
+          No report for the week of {fmtDate(p.weekOf)} yet. {p.done} of {p.total} assets done
+          {p.failed.length > 0 && `, ${p.failed.length} failed`}.
+        </p>
+      )}
+      {p.state === "not-started" && p.next && (
+        <p>
+          The Monday run has not started. Its first step runs on {fmtDate(p.weekOf)} between {hhmm(p.next.from)} and {hhmm(p.next.to)} UTC.
+        </p>
+      )}
+      {p.state === "running" && p.next && (
+        <p>
+          Next step between {hhmm(p.next.from)} and {hhmm(p.next.to)} UTC: {p.next.step === "report" ? "it writes the report" : "it researches the next asset"}.
+          {p.runningNow && " A step is running now."}
+        </p>
+      )}
+      {p.state === "running" && !p.next && <p>The last step is running now.</p>}
+      {p.next?.blocked && <Notice tone="warn">{p.next.blocked}</Notice>}
+      {p.state === "missed" && (
+        <Notice tone="warn">No report was written for this week, and the last step has passed. The failures below say why.</Notice>
+      )}
+      {p.waiting.length > 0 && p.state !== "written" && (
+        <p className="text-xs text-muted">Not started yet: {p.waiting.map(assetName).join(", ")}.</p>
+      )}
+      {p.failed.length > 0 && (
+        <ul className="grid gap-1.5">
+          {p.failed.map((f) => (
+            <li key={f.assetId} className="rounded-[10px] border border-line-soft px-3 py-2 text-xs">
+              <span className="font-medium text-ink">{assetName(f.assetId)}</span>: {f.why} Try {f.attempts}, {f.retry ? "it will be tried again." : "it will not be tried again."}
+              {f.notes.length > 0 && <span className="mt-1 block text-muted">{f.notes.join(" ")}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {p.problems.length > 0 && (
+        <div className="text-xs">
+          <p className="text-ink-soft">Runs that failed this week:</p>
+          <ul className="mt-1 grid gap-1">
+            {p.problems.map((r) => (
+              <li key={r.startedAt} className="text-muted">
+                {fmtDate(r.startedAt.slice(0, 10))} {hhmm(r.startedAt)} UTC, {r.status === "aborted-cost" ? "stopped by the cost guard" : "failed"}: {r.detail || "no detail"}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WeeklyReview({ weekOf, progress }: { weekOf: string; progress: WeeklyProgress | null }) {
+  const w = useLoad(() => getWeekly(weekOf), `weekly-${weekOf}`);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -152,62 +294,137 @@ function WeeklyApproval() {
   }
 
   return (
+    <>
+      {w.status === "loading" ? (
+        <Skeleton className="h-12 w-full rounded-xl" />
+      ) : w.status === "error" ? (
+        <LoadError error={w.error} />
+      ) : w.from === "sample" ? (
+        <Notice tone="warn">No live report could be loaded ({w.why ?? "service not live"}). The sample report cannot be approved.</Notice>
+      ) : w.data.report.kind === "sample" || w.data.report.weekOf !== weekOf ? (
+        progress && progress.weekOf === weekOf ? (
+          <RunProgress p={progress} />
+        ) : (
+          <Notice>No report for the week of {fmtDate(weekOf)} yet, and its progress could not be read.</Notice>
+        )
+      ) : (
+        <div className="grid gap-3">
+          <p className="text-[13px]">
+            Week of {fmtDate(w.data.report.weekOf)} · <AsOf at={w.data.report.generatedAt} label="written" /> ·{" "}
+            {w.data.report.review.approved || done === weekOf ? <Badge tone="grow">Published</Badge> : <Badge tone="warn">Waiting for approval</Badge>}
+          </p>
+          <p className="text-xs text-muted">
+            Risk review: {w.data.report.review.removedClaims} claims removed, {w.data.report.review.sentBack} sections sent back.
+            {w.data.report.review.notes.length > 0 && ` Notes: ${w.data.report.review.notes.join(" ")}`}
+          </p>
+          {!w.data.report.assets.some((a) => a.status === "ok") && (
+            <Notice tone="warn">This report has no reading for any asset, so it cannot be approved. The notes above say what failed.</Notice>
+          )}
+          {!w.data.report.review.approved && done !== weekOf && w.data.report.assets.some((a) => a.status === "ok") && (
+            <div>
+              <Button disabled={busy} onClick={() => approve(weekOf, w.data.report.runId)}>
+                {busy ? "Publishing" : "Approve and publish"}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      {msg && (
+        <p role="status" className={cx("mt-2 text-xs", msg.ok ? "text-grow" : "text-danger")}>
+          {msg.text}
+        </p>
+      )}
+    </>
+  );
+}
+
+function WeeklyApproval({
+  wallet,
+  weekOf,
+  setWeekOf,
+  reviewing,
+  progress,
+}: {
+  wallet: string | null;
+  weekOf: string;
+  setWeekOf: (w: string) => void;
+  reviewing: boolean;
+  progress: WeeklyProgress | null;
+}) {
+  return (
     <Card title="Weekly report approval" tip="Nobody else sees a Monday report until a reviewer approves it. The risk reviewer can still block it.">
+      <p className="mb-3 text-xs text-muted">
+        Approving here publishes the week&apos;s report to readers. It is the only approval the weekly report has: the daily grades below do not change it.
+      </p>
       <div className="max-w-xs">
         <Field label="Week of (Monday)" type="date" value={weekOf} onChange={(e) => setWeekOf(e.target.value)} />
       </div>
       <div className="mt-4">
-        {w.status === "loading" || !weekOf ? (
+        {!weekOf ? (
           <Skeleton className="h-12 w-full rounded-xl" />
-        ) : w.status === "error" ? (
-          <LoadError error={w.error} />
-        ) : w.from === "sample" ? (
-          <Notice tone="warn">No live report could be loaded ({w.why ?? "service not live"}). The sample report cannot be approved.</Notice>
-        ) : w.data.report.kind === "sample" ? (
-          <Notice tone="warn">
-            Only the sample report is showing. Connect and sign in with a reviewer wallet (listed in RESEARCH_REVIEWERS) to see reports waiting for
-            approval. If you are already signed in as a reviewer, there is no report for this week yet.
-          </Notice>
-        ) : w.data.report.weekOf !== weekOf ? (
-          <Notice>No report for the week of {fmtDate(weekOf)} yet. The latest one is for the week of {fmtDate(w.data.report.weekOf)}.</Notice>
+        ) : reviewing ? (
+          // Remounted per wallet and week, so nothing read for another wallet is ever shown.
+          <WeeklyReview key={`${wallet}|${weekOf}`} weekOf={weekOf} progress={progress} />
         ) : (
-          <div className="grid gap-3">
-            <p className="text-[13px]">
-              Week of {fmtDate(w.data.report.weekOf)} · <AsOf at={w.data.report.generatedAt} label="written" /> ·{" "}
-              {w.data.report.review.approved || done === weekOf ? <Badge tone="grow">Published</Badge> : <Badge tone="warn">Waiting for approval</Badge>}
-            </p>
-            <p className="text-xs text-muted">
-              Risk review: {w.data.report.review.removedClaims} claims removed, {w.data.report.review.sentBack} sections sent back.
-              {w.data.report.review.notes.length > 0 && ` Notes: ${w.data.report.review.notes.join(" ")}`}
-            </p>
-            {!w.data.report.assets.some((a) => a.status === "ok") && (
-              <Notice tone="warn">This report has no reading for any asset, so it cannot be approved. The notes above say what failed.</Notice>
-            )}
-            {!w.data.report.review.approved && done !== weekOf && w.data.report.assets.some((a) => a.status === "ok") && (
-              <div>
-                <Button disabled={busy} onClick={() => approve(weekOf, w.data.report.runId)}>
-                  {busy ? "Publishing" : "Approve and publish"}
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
-        {msg && (
-          <p role="status" className={cx("mt-2 text-xs", msg.ok ? "text-grow" : "text-danger")}>
-            {msg.text}
-          </p>
+          <Notice>Sign in with a reviewer wallet to see the report waiting for approval, or this week&apos;s run progress until it is written.</Notice>
         )}
       </div>
     </Card>
   );
 }
 
+function DailyNotes({ reviewing, desk }: { reviewing: boolean; desk: Desk }) {
+  const live = reviewing && desk.status === "ready" ? desk.data.snapshot : null;
+  const grades = reviewing && desk.status === "ready" ? desk.data.grades : {};
+  // Anyone who is not a confirmed reviewer for the connected wallet sees the bundled sample, never live notes.
+  const shown: ResearchSnapshot | null = reviewing ? live : SAMPLE_SNAPSHOT;
+  const loading = desk.status === "loading";
+  return (
+    <>
+      {!reviewing && !loading && <SampleBanner show what="set of daily notes" why="Sign in with a reviewer wallet to see live notes." />}
+      <Card
+        title={shown ? `Daily notes, ${fmtDate(shown.date)}` : "Daily notes"}
+        badge={reviewing ? <Badge tone="brand">Internal</Badge> : <Badge tone="warn">Preview, grading off</Badge>}
+        action={shown ? <AsOf at={shown.generatedAt} label="Run" /> : undefined}
+      >
+        <div className="mb-3">
+          <Notice>{GRADES_NOTE}</Notice>
+        </div>
+        {loading ? (
+          <Skeleton className="h-40 w-full rounded-xl" />
+        ) : shown ? (
+          <>
+            {shown.costUsd !== undefined && <p className="mb-3 text-xs text-muted">Model cost for this run: ${shown.costUsd.toFixed(2)}</p>}
+            <ul className="grid gap-3 lg:grid-cols-2">
+              {shown.notes.map((n) => (
+                <li key={n.assetId} className="min-w-0">
+                  <NoteCard n={n} enabled={reviewing} saved={grades[`${n.date}|${n.assetId}`]} />
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p className="text-[13px] text-muted">No live daily notes yet. The daily run writes them on weekdays at around 22:30 UTC.</p>
+        )}
+      </Card>
+    </>
+  );
+}
+
 export function ReviewPage() {
-  const snap = useLoad(getSnapshot, "snapshot");
-  const ready = snap.status === "ready";
-  // The server sends live notes only to a signed-in reviewer (everyone else gets the labelled sample),
-  // so a live snapshot is what turns grading on. Its `internal` flag marks the sample, not the reviewer.
-  const internal = ready && snap.data.snapshot.kind === "live";
+  const { address } = useAccount();
+  const session = useSession();
+  const access = reviewAccess({ address, configured: session.configured, loading: session.loading, sessionAddress: session.sessionAddress });
+  const wallet = access.kind === "signed-in" ? access.wallet : null;
+  // Set after mount: the current date must not be read while the page is prerendered.
+  const [weekOf, setWeekOf] = useState("");
+  // Reading the date in the initial state would differ between the prerender and the browser.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => setWeekOf(thisMonday()), []);
+  const desk = useDesk(wallet, weekOf);
+  // Grading and approving need the connected wallet signed in AND the reviewer endpoint answering for it.
+  const reviewing = canReview(access, desk.status === "ready" ? desk.data.wallet : null);
+  const progress = reviewing && desk.status === "ready" ? desk.data.progress : null;
   return (
     <>
       <PageHeader title="Review" lead="Internal while testing: daily notes, grades and approving the Monday report." />
@@ -217,32 +434,11 @@ export function ReviewPage() {
         report.
       </Notice>
 
-      <WeeklyApproval />
+      <WhoIsSignedIn access={access} desk={desk} reviewing={reviewing} />
 
-      {snap.status === "error" && <LoadError error={snap.error} />}
-      {ready && !internal && (
-        <SampleBanner show what="set of daily notes" why={snap.from === "sample" ? (snap.why ?? "The notes service is not live.") : "Sign in with a reviewer wallet to see live notes."} />
-      )}
-      <Card
-        title={ready ? `Daily notes, ${fmtDate(snap.data.snapshot.date)}` : "Daily notes"}
-        badge={internal ? <Badge tone="brand">Internal</Badge> : <Badge tone="warn">Preview, grading off</Badge>}
-        action={ready ? <AsOf at={snap.data.snapshot.generatedAt} label="Run" /> : undefined}
-      >
-        {snap.status === "loading" ? (
-          <Skeleton className="h-40 w-full rounded-xl" />
-        ) : ready ? (
-          <>
-            {snap.data.snapshot.costUsd !== undefined && <p className="mb-3 text-xs text-muted">Model cost for this run: ${snap.data.snapshot.costUsd.toFixed(2)}</p>}
-            <ul className="grid gap-3 lg:grid-cols-2">
-              {snap.data.snapshot.notes.map((n) => (
-                <li key={n.assetId} className="min-w-0">
-                  <NoteCard n={n} enabled={internal} />
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : null}
-      </Card>
+      <WeeklyApproval wallet={wallet} weekOf={weekOf} setWeekOf={setWeekOf} reviewing={reviewing} progress={progress} />
+
+      <DailyNotes key={wallet ?? "signed-out"} reviewing={reviewing} desk={desk} />
 
       <Disclaimer />
     </>
