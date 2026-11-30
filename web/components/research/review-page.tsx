@@ -151,8 +151,9 @@ type Desk =
   | { status: "ready"; data: ReviewBody; stale?: boolean }
   | { status: "error"; error: string; refused: boolean; expired: boolean };
 
-function useDesk(wallet: string | null, weekOf: string): Desk {
-  const key = wallet && weekOf ? `${wallet}|${weekOf}` : null;
+function useDesk(wallet: string | null, weekOf: string, reload: number): Desk {
+  // `reload` goes up after a fresh sign-in with the same wallet, so the desk is read again.
+  const key = wallet && weekOf ? `${wallet}|${weekOf}|${reload}` : null;
   const [state, setState] = useState<{ key: string; wallet: string; desk: Desk } | null>(null);
   useEffect(() => {
     if (!key || !wallet) return;
@@ -185,8 +186,11 @@ function useDesk(wallet: string | null, weekOf: string): Desk {
   return { status: "loading" };
 }
 
-function WhoIsSignedIn({ access, desk, reviewing }: { access: ReviewAccess; desk: Desk; reviewing: boolean }) {
+function WhoIsSignedIn({ access, desk, reviewing, onSignedIn }: { access: ReviewAccess; desk: Desk; reviewing: boolean; onSignedIn: () => void }) {
   const session = useSession();
+  const signIn = async () => {
+    if (await session.signIn()) onSignedIn();
+  };
   if (access.kind === "loading") return <Skeleton className="h-12 w-full rounded-xl" />;
   if (access.kind === "no-database")
     return <Notice tone="warn">The account database is not connected, so nobody can sign in. Grading and approving are off.</Notice>;
@@ -201,7 +205,7 @@ function WhoIsSignedIn({ access, desk, reviewing }: { access: ReviewAccess; desk
           Sign in with the connected wallet to grade notes and approve the weekly report.
         </span>
         <span className="mt-2 flex flex-wrap items-center gap-2">
-          <Button size="sm" disabled={session.busy} onClick={() => void session.signIn()}>
+          <Button size="sm" disabled={session.busy} onClick={() => void signIn()}>
             {session.busy ? "Check your wallet" : `Sign in with ${shortAddr(access.connected)}`}
           </Button>
           {session.error && <span className="text-xs text-danger">{session.error}</span>}
@@ -222,7 +226,7 @@ function WhoIsSignedIn({ access, desk, reviewing }: { access: ReviewAccess; desk
           <Notice tone="warn">
             <span className="block">Your sign-in has expired. Sign in again with {shortAddr(access.wallet)} to grade and approve.</span>
             <span className="mt-2 flex flex-wrap items-center gap-2">
-              <Button size="sm" disabled={session.busy} onClick={() => void session.signIn()}>
+              <Button size="sm" disabled={session.busy} onClick={() => void signIn()}>
                 {session.busy ? "Check your wallet" : "Sign in again"}
               </Button>
               {session.error && <span className="text-xs text-danger">{session.error}</span>}
@@ -258,13 +262,19 @@ function RunProgress({ p }: { p: WeeklyProgress }) {
       {p.working && <p>Researching {assetName(p.working)} now.</p>}
       {p.state === "running" && p.next && !p.next.blocked && (
         <p>
-          Next step between {hhmm(p.next.from)} and {hhmm(p.next.to)} UTC: {p.next.step === "report" ? "it writes the report" : "it researches the next asset"}.
+          Next step between {hhmm(p.next.from)} and {hhmm(p.next.to)} UTC:{" "}
+          {p.next.step === "asset"
+            ? "it researches the next asset"
+            : p.working
+              ? `it writes the report, unless ${assetName(p.working)} fails its checks now and is tried again first`
+              : "it writes the report"}
+          .
           {p.runningNow && !p.working && " A step is running now."}
         </p>
       )}
       {p.state === "running" && !p.next && <p>The last step is running now.</p>}
       {p.next?.blocked && <Notice tone="warn">{p.next.blocked}</Notice>}
-      {p.budgetOut && p.state !== "written" && p.state !== "missed" && (
+      {p.budgetOut && !p.next?.blocked && p.state !== "written" && p.state !== "missed" && (
         <p className="text-xs text-muted">The research budget ran out for at least one asset, so the next step may write the report straight away.</p>
       )}
       {p.state === "missed" && (
@@ -456,7 +466,8 @@ export function ReviewPage() {
   // Reading the date in the initial state would differ between the prerender and the browser.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => setWeekOf(thisMonday()), []);
-  const desk = useDesk(wallet, weekOf);
+  const [reload, setReload] = useState(0);
+  const desk = useDesk(wallet, weekOf, reload);
   // Grading and approving need the connected wallet signed in AND the reviewer endpoint answering for it.
   const reviewing = canReview(access, desk.status === "ready" ? desk.data.wallet : null);
   // While another week loads, the last answer keeps the notes and grading on, but its progress is for the old week.
@@ -470,7 +481,7 @@ export function ReviewPage() {
         report.
       </Notice>
 
-      <WhoIsSignedIn access={access} desk={desk} reviewing={reviewing} />
+      <WhoIsSignedIn access={access} desk={desk} reviewing={reviewing} onSignedIn={() => setReload((n) => n + 1)} />
 
       <WeeklyApproval wallet={wallet} weekOf={weekOf} setWeekOf={setWeekOf} reviewing={reviewing} progress={progress} />
 
