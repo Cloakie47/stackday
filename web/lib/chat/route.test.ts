@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import * as nodeModule from "node:module";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import path from "node:path";
+import sampleWeekly from "../research/sample-weekly.json" with { type: "json" };
 
 /**
  * The real POST /api/chat, with every network call answered by a FAKE fetch in this file (made-up
@@ -26,6 +27,7 @@ Object.assign(process.env, { SUPABASE_URL: "http://db.test", SUPABASE_SERVICE_RO
 
 const ADDR = "0x582fcE4Eb22Eb3DFA908cA397d16A4C6f511D34C";
 const WALLET = "0x00000000000000000000000000000000000000aa";
+let weekly: (url: string) => object[] = () => [];
 const calls = { limit: 0, model: [] as string[], other: [] as string[] };
 let limiter = () => Response.json(1);
 let model = () => Response.json({ content: [{ type: "text", text: "hello" }], stop_reason: "end_turn", type: "message", role: "assistant" });
@@ -39,6 +41,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     calls.model.push(String(init?.body));
     return model();
   }
+  if (url.startsWith("http://db.test/rest/v1/research_weekly")) return Response.json(weekly(url));
   if (!url.startsWith("http://rpc.test")) calls.other.push(url);
   return new Response("no", { status: 400 });
 }) as typeof fetch;
@@ -135,6 +138,34 @@ test("the response has no intent, whatever the model asks for, and nothing of it
   assert.ok(!/Card ready|mNVDA/.test(JSON.stringify(r.body)));
   assert.equal(calls.model.length, 1);
   assert.deepEqual((JSON.parse(calls.model[0]).tools as { name: string }[]).map((t) => t.name), ["get_portfolio", "get_loan", "get_prices", "get_weekly_view", "explain"]);
+});
+
+test("research reaches the model only from an approved report, and not at all behind the paywall", async () => {
+  const before = { model, weekly };
+  const go = async (rows: (url: string) => object[]) => {
+    let n = 0;
+    weekly = rows;
+    model = () => Response.json(n++ ? { content: [{ type: "text", text: "Here." }], stop_reason: "end_turn", type: "message", role: "assistant" } : { content: [{ type: "tool_use", id: "t", name: "get_weekly_view", input: { asset: "all" } }], stop_reason: "tool_use", type: "message", role: "assistant" });
+    const r = await post(ask("what about gold?"));
+    return { sent: calls.model.join("\n"), research: r.body.research as unknown[] };
+  };
+  const row = (approved: boolean) => [{ body: sampleWeekly, approved }];
+  const good = await go(() => row(true));
+  assert.match(good.sent, /Approved Stackday weekly report/);
+  assert.ok(good.research.length > 0);
+  // Only approved rows are asked for...
+  const asked = await go((url) => (url.includes("approved=eq.true") ? [] : row(true)));
+  assert.match(asked.sent, /There is no approved Stackday weekly report/);
+  // ...and a row that is not approved is not used even if it comes.
+  const draft = await go(() => row(false));
+  assert.match(draft.sent, /There is no approved Stackday weekly report/);
+  assert.equal(draft.research.length, 0);
+  process.env.RESEARCH_PAYWALL_ENABLED = "true";
+  const paid = await go(() => row(true));
+  delete process.env.RESEARCH_PAYWALL_ENABLED;
+  assert.match(paid.sent, /behind the research paywall/);
+  assert.equal(paid.research.length, 0);
+  ({ model, weekly } = before);
 });
 
 test("out of credit: the true message, kind failed, and nothing from the error body", async () => {
