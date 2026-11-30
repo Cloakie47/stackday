@@ -316,8 +316,9 @@ test("40,000 drafts: a card only from an uninterrupted chain of missing pieces",
         const k = pick(missing);
         m = k === "n" ? pick(["0,5", "0", "0$", "5k", "twenty"]) : k === "to" ? pick(["0x582f", "@x", "SD-12", "0x582fcE4Eb22Eb3DFA908cA397d16A4C6f511D34c"]) : pick(["$DOGE", "$XYZ"]);
       } else if (roll === 7) {
-        // Info keeps the order.
-        m = pick(["/balance", "balance", "what's my balance?", "nvda price", "/help", "what do i own", "yes", "zorblat", "my loans"]);
+        // Info keeps the order; any unknown word drops it (SPEC round 4).
+        m = pick(["/balance", "balance", "what's my balance?", "nvda price", "/help", "what do i own", "yes", "zorblat", "chodo", "nicht", "my loans"]);
+        if (["zorblat", "chodo", "nicht"].includes(m)) alive = false;
       } else if (roll === 8) {
         // A piece that is already there, or a correction.
         const filled = NEEDS[action].filter((k) => have[k] !== undefined);
