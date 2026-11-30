@@ -1,3 +1,5 @@
+import { keeperSteps, type KeeperStep, type Order } from "../orders.ts";
+
 /**
  * The trigger bot's decisions, kept pure so they can be unit tested (keeper.test.ts).
  *
@@ -103,4 +105,86 @@ export function cronAuthorized(header: string | null, secret: string | undefined
   let diff = 0;
   for (let i = 0; i < header.length; i++) diff |= header.charCodeAt(i) ^ expected.charCodeAt(i);
   return diff === 0;
+}
+
+/** Order states read per multicall when scanning every order id (stateOf is a small read). */
+export const STATE_READ_CHUNK = 500;
+/** Full orders read per multicall, for live orders only. */
+export const ORDER_READ_CHUNK = 50;
+/** Most order transactions one run sends, inside the run's overall MAX_TX_PER_RUN. */
+export const MAX_ORDER_TX_PER_RUN = 10;
+
+export type AttemptResult = "sent" | "failed" | "not-due" | "stop";
+
+export type OrderStepDeps = {
+  nextId(): Promise<bigint>;
+  /** LimitOrders.stateOf for these ids, in the same order (1 Open, 2 Reached are live). */
+  statesOf(ids: bigint[]): Promise<number[]>;
+  /** The full orders (state, legs, sold legs) for these ids, in the same order. */
+  ordersOf(ids: bigint[]): Promise<Order[]>;
+  /**
+   * Simulates one step and sends it only if the simulation passes: "sent", "failed" (sent but did not succeed),
+   * "not-due" (the simulation failed, nothing sent), or "stop" (out of time or transaction budget).
+   */
+  attempt(step: KeeperStep): Promise<AttemptResult>;
+  skip(why: string): void;
+  /** Where in the list of live orders this run starts (any integer; it wraps). Rotates between runs. */
+  start: number;
+};
+
+/** The live orders in the order this run tries them: the whole list, starting at `start` and wrapping round. */
+export function rotate<T>(list: T[], start: number): T[] {
+  if (list.length === 0) return list;
+  const k = ((start % list.length) + list.length) % list.length;
+  return [...list.slice(k), ...list.slice(0, k)];
+}
+
+/**
+ * The keeper's limit order step (src/LimitOrders.sol, issue #109). It scans EVERY order id (only the small
+ * stateOf read), keeps the live ones (Open, or a take profit whose target was reached), and tries them from a
+ * starting point that moves on every run, so cheap spam orders can delay a real order by a run or two but never
+ * push it out of reach. For each live order it tries what the order allows (fill a limit order; latch a take
+ * profit, then sell each unsold part). Whether an order is really due is decided by the contract in the
+ * simulation (oracle gate, the owner's floor, wallet and approval), never here. A take profit whose latch fails
+ * is not tried further this run. Stops as soon as an attempt says "stop". Returns how many transactions were sent.
+ */
+export async function runDueOrders(deps: OrderStepDeps): Promise<number> {
+  const nextId = await deps.nextId();
+  const all: bigint[] = [];
+  for (let id = 1n; id < nextId; id++) all.push(id);
+  const live: bigint[] = [];
+  for (let i = 0; i < all.length; i += STATE_READ_CHUNK) {
+    const chunk = all.slice(i, i + STATE_READ_CHUNK);
+    const states = await deps.statesOf(chunk);
+    chunk.forEach((id, j) => {
+      if (states[j] === 1 || states[j] === 2) live.push(id);
+      else deps.skip("order-not-live");
+    });
+  }
+  const ordered = rotate(live, deps.start);
+  let sent = 0;
+  for (let i = 0; i < ordered.length; i += ORDER_READ_CHUNK) {
+    const orders = await deps.ordersOf(ordered.slice(i, i + ORDER_READ_CHUNK));
+    for (const o of orders) {
+      const steps = keeperSteps(o);
+      if (steps.length === 0) {
+        deps.skip("order-not-live");
+        continue;
+      }
+      for (const step of steps) {
+        const r = await deps.attempt(step);
+        if (r === "stop") {
+          deps.skip("order-run-limit");
+          return sent;
+        }
+        if (r === "sent") sent++;
+        else if (r === "failed") deps.skip(`order-${step.fn}-failed`);
+        else {
+          deps.skip(`order-${step.fn}-not-due`);
+          if (step.fn === "latch") break; // target not reached: its parts cannot sell yet
+        }
+      }
+    }
+  }
+  return sent;
 }

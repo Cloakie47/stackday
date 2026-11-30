@@ -1,10 +1,11 @@
-import { ASSETS, type Address, type Asset } from "../contracts.ts";
+import { type Address, type Asset } from "../contracts.ts";
 import { assetValue, fmtAsset, fmtPrice, fmtUsdc, WAD } from "../format.ts";
 import type { Portfolio } from "../usePortfolio.ts";
 import { assetBySymbol, healthNumber, maxBorrowAt, usdcText, type BuildContext, type PositionLike } from "./buildCalls.ts";
 import { commandChip, tickerResearchChip, type Chip } from "./chips.ts";
 import type { CommandMeta, InfoView } from "./commands.ts";
 import { CARD_CAP_UNITS } from "./intent.ts";
+import { tickerOf } from "./tickers.ts";
 
 /**
  * Info views for slash commands and $ tickers (/balance, /positions, $NVDA, /borrow $NVDA, /help).
@@ -47,38 +48,13 @@ export function infoContext(p: Portfolio, me: Address): InfoContext {
 export const heldSymbols = (positions: readonly PositionLike[]): string[] =>
   positions.filter((p) => p.idle + p.collateral + p.wallet > 0n).map((p) => p.asset.symbol);
 
-// ---- Tickers --------------------------------------------------------------------------------------
-
-/** Common names for three assets whose ticker people do not type. Only used when the symbol exists. */
-export const TICKER_ALIASES: Record<string, string> = { BTC: "mcbBTC", ETH: "mWETH", GOLD: "mPAXG" };
-
-/** The ticker people type for an app symbol: the symbol without its leading "m" (mcbBTC -> cbBTC). */
-export function tickerOf(symbol: string): string {
-  return /^m[A-Za-z]/.test(symbol) ? symbol.slice(1) : symbol;
-}
-
-/**
- * "$NVDA", "nvda", "BTC" or "mNVDA" to the app symbol, case-insensitive, ASCII letters only (a
- * look-alike character never matches). Null for anything else, USDC included.
- */
-export function symbolOfTicker(t: string): string | null {
-  const s = t.startsWith("$") ? t.slice(1) : t;
-  if (!/^[A-Za-z]{1,12}$/.test(s)) return null;
-  const up = s.toUpperCase();
-  const alias = TICKER_ALIASES[up];
-  if (alias && assetBySymbol(alias)) return alias;
-  const byTicker = ASSETS.find((a) => tickerOf(a.symbol).toUpperCase() === up);
-  if (byTicker) return byTicker.symbol;
-  return ASSETS.find((a) => a.symbol.toUpperCase() === up)?.symbol ?? null;
-}
-
 // ---- Formatting -----------------------------------------------------------------------------------
 
 const usd = (v: bigint) => `${fmtUsdc(v)} USDC`;
 const tok = (v: bigint, a: Asset) => `${fmtAsset(v, a.decimals)} ${tickerOf(a.symbol)}`;
 const RISK_LABEL = { low: "Low", mid: "Mid", high: "High" } as const;
 const position = (info: InfoContext, symbol: string) => info.positions.find((p) => p.asset.symbol === symbol);
-const vaultValue = (p: PositionLike) => (p.price ? assetValue(p.idle + p.collateral, p.price, p.asset.decimals) : 0n);
+const totalValue = (p: PositionLike) => (p.price ? assetValue(p.idle + p.collateral + p.wallet, p.price, p.asset.decimals) : 0n);
 
 /** The BuildContext maxBorrowAt needs (allowances do not change how much a borrow card accepts). */
 export function buildContextOf(info: InfoContext): BuildContext {
@@ -119,13 +95,13 @@ function liquidationPrice(p: PositionLike): bigint | null {
 }
 
 /**
- * /positions: what is in the vault (free and locked, largest value first), every loan (owed includes
- * the Stackday borrow fee built up so far), USDC earning, and the total in the vault (assets at their
+ * /positions: what the person holds (wallet, and free and locked in the vault; largest value first), every loan (owed includes
+ * the Stackday borrow fee built up so far), USDC earning, and the total (assets at their
  * test price, idle USDC and earning USDC; loans are not subtracted).
  */
 export function positionsView(info: InfoContext): Extract<InfoView, { kind: "positions" }> {
-  const held = info.positions.filter((p) => p.idle + p.collateral > 0n).sort((x, y) => (vaultValue(y) > vaultValue(x) ? 1 : vaultValue(y) < vaultValue(x) ? -1 : 0));
-  const holdings = held.map((p) => ({ ticker: tickerOf(p.asset.symbol), name: p.asset.name, free: tok(p.idle, p.asset), locked: tok(p.collateral, p.asset), value: usd(vaultValue(p)) }));
+  const held = info.positions.filter((p) => p.idle + p.collateral + p.wallet > 0n).sort((x, y) => (totalValue(y) > totalValue(x) ? 1 : totalValue(y) < totalValue(x) ? -1 : 0));
+  const holdings = held.map((p) => ({ ticker: tickerOf(p.asset.symbol), name: p.asset.name, wallet: tok(p.wallet, p.asset), free: tok(p.idle, p.asset), locked: tok(p.collateral, p.asset), value: usd(totalValue(p)) }));
   const loans = info.positions
     .filter((p) => p.debt > 0n)
     .map((p) => {
@@ -133,7 +109,7 @@ export function positionsView(info: InfoContext): Extract<InfoView, { kind: "pos
       const h = healthNumber(p, p.collateral, p.debt);
       return { ticker: tickerOf(p.asset.symbol), owed: usd(p.debt + p.fee), health: h === null ? null : Math.round(h * 100) / 100, liquidationPrice: liq === null ? null : `$${fmtPrice(liq)}` };
     });
-  const assets = info.positions.reduce((s, p) => s + vaultValue(p), 0n);
+  const assets = info.positions.reduce((s, p) => s + totalValue(p), 0n);
   return { kind: "positions", holdings, loans, earning: usd(info.earning), total: usd(assets + info.vaultUsdc + info.earning) };
 }
 

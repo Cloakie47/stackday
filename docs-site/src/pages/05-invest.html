@@ -1,4 +1,4 @@
-<article class="page" id="invest" data-title="Invest: one-time, recurring, themes" data-section="Features" data-keywords="buy invest recurring plan sip siprouter weekly schedule themes split risk level steady balanced bold market mood rebalance assets list">
+<article class="page" id="invest" data-title="Invest: one-time, recurring, themes" data-section="Features" data-keywords="buy invest recurring plan sip siprouter weekly schedule themes split risk level steady balanced bold market mood rebalance assets list limit order take profit">
   <p class="crumb">Features</p>
   <h1>Invest: one-time, recurring and themes</h1>
   <p class="lead">Buy an asset once from your own wallet, or set a recurring buy that runs every week. Themes suggest a split across assets from fixed, published rules. No employer needed.</p>
@@ -17,18 +17,18 @@
   <ul>
     <li><strong>Amount</strong>: any amount, with quick picks of $5, $10, $25 and $50.</li>
     <li><strong>How often</strong>: weekly, every 2 weeks or every 4 weeks.</li>
-    <li><strong>How long</strong>: 4, 12 or 26 weeks, a year, or until you stop it. The length is set by an exact wallet approval: SipRouter can never take more than you approved.</li>
+    <li><strong>How long</strong>: 4, 12 or 26 weeks, or a year. There is no open-ended option and never an unlimited approval. All your recurring buys share one USDC approval, and the app <strong>sets</strong> it to what all your active plans need for the chosen weeks: it never adds to the old one. Saving the same plan twice leaves the approval where it was, cancelling a plan lowers it, and cancelling the last plan sets it to 0. SipRouter can never take more than you approved.</li>
     <li><strong>When</strong>: a weekday you pick, at 11:00 New York time while the US market is open. The plan keeps that slot.</li>
-    <li><strong>Fee</strong>: 0.15% of each recurring buy, shown before you sign.</li>
+    <li><strong>Fee</strong>: 0.1% of each recurring buy from the next deployment (0.15% on the live testnet until then), read from the contracts and shown before you sign.</li>
     <li>One plan per asset. Each plan has Run now (when due), Extend (when finished) and Cancel.</li>
   </ul>
 
   <figure class="diagram">
     <div class="diagram-frame">
-      <svg viewBox="0 0 480 470" width="480" role="img" aria-label="Recurring buy flow. Once, you sign an exact USDC approval and save the plan in SipRouter. On each due weekday the trigger bot checks the plan. If it is not due, the approval is used up, or the wallet has no USDC, it skips. Otherwise it calls executePlan. SipRouter takes that buy's USDC from your wallet, checks the price, buys the asset and puts it in your vault as free. The 0.15 percent fee goes to the fee wallet. Then it waits for the next slot.">
+      <svg viewBox="0 0 480 470" width="480" role="img" aria-label="Recurring buy flow. Once, you sign a USDC approval set to what all your plans need, never added to, and save the plan in SipRouter. On each due weekday the trigger bot checks the plan. If it is not due, the approval is used up, or the wallet has no USDC, it skips. Otherwise it calls executePlan. SipRouter takes that buy's USDC from your wallet, checks the price, buys the asset and puts it in your vault as free. The recurring buy fee goes to the fee wallet. Then it waits for the next slot.">
         <text class="d-cap" x="20" y="20">Once, you sign</text>
         <rect class="d-box accent" x="20" y="30" width="440" height="52" rx="10"/>
-        <text class="d-t acc" x="240" y="52" text-anchor="middle">Exact USDC approval + save the plan</text>
+        <text class="d-t acc" x="240" y="52" text-anchor="middle">USDC approval (set, never added) + save the plan</text>
         <text class="d-s" x="240" y="70" text-anchor="middle">asset, amount per buy, how often, first buy slot</text>
         <path class="d-e" d="M240 82V106" marker-end="url(#ah)"/>
         <text class="d-cap" x="20" y="124">Every due weekday</text>
@@ -54,7 +54,7 @@
         <text class="d-t good" x="140" y="408" text-anchor="middle">Asset lands free</text>
         <text class="d-s" x="140" y="426" text-anchor="middle">in your vault</text>
         <rect class="d-box" x="252" y="386" width="108" height="52" rx="10"/>
-        <text class="d-t" x="306" y="408" text-anchor="middle">0.15% fee</text>
+        <text class="d-t" x="306" y="408" text-anchor="middle">recurring fee</text>
         <text class="d-s" x="306" y="426" text-anchor="middle">to fee wallet</text>
         <path class="d-e dash" d="M40 412H24V160H106" marker-end="url(#ah)"/>
         <text class="d-l" x="12" y="300" transform="rotate(-90 12 300)" text-anchor="middle">next slot</text>
@@ -62,6 +62,17 @@
     </div>
     <figcaption><b>The bot presses the button; the rules are yours.</b> Anyone may run a due buy, but it can only do what you set up: that amount, that asset, into your own vault, within your price limit and your approval. The bot's wallet only pays gas. It runs once the founder has set its keys on the hosting side; until then, Run now on the Invest page does the same.</figcaption>
   </figure>
+
+  <h2>Limit orders and take profit</h2>
+  <div class="status-row"><span class="pill plan">Built, not deployed yet</span><span class="pill mock">Mock exchange and sell desk on testnet</span></div>
+  <p>The <strong>Orders</strong> section on Invest offers three kinds of order. It appears once the founder deploys the LimitOrders contract with the next redeploy; until then it is hidden.</p>
+  <ul>
+    <li><strong>Limit buy</strong>: spend a chosen amount of USDC when the price is at or below your limit.</li>
+    <li><strong>Limit sell</strong>: sell a chosen amount of a free (not locked) holding when the price is at or above your limit.</li>
+    <li><strong>Take profit</strong>: pick holdings and a gain (10, 50, 100, 200% or your own); when they are worth that much more than the start value (today's value by default), each is sold on its own.</li>
+  </ul>
+  <p>Nothing is held or pooled: your USDC or holdings stay in your wallet under an exact approval until the order runs, and the result lands in your own vault (holdings for a sell come out of the vault first, and while there they are not collateral). Each order has a floor fixed when you place it (your limit minus your slippage, at most 5%), checked on what is actually received. Orders expire after at most 90 days, and you can cancel any time. The smallest order is 1 USDC. There is no fee.</p>
+  <p><strong>Who runs them:</strong> anyone may trigger a due order, but only exactly as you placed it. Stackday's trigger bot does it on its runs, and Run now sends the trigger from your own wallet. On testnet, buys go through the mock exchange and sells through the mock sell desk, both at the mock feed price, and the sell desk holds only a small test USDC reserve.</p>
 
   <h2>What you can buy</h2>
   <p>On testnet every asset is a mock token that stands in for a real token on Base. Since November 18, 2026 an asset is either <strong>borrowable</strong> (it has a Morpho market) or <strong>invest only</strong> (no lending market: buy, hold and withdraw, never lock). The deployment has <!--@counts-->.</p>

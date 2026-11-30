@@ -6,7 +6,7 @@ import { READ_TOOL_NAMES, type ReadToolName } from "./tools.ts";
 /**
  * Suggestion chips in the chat dock. Every chip comes from the fixed catalogue below, chosen by code
  * from the page, the intent type or the read tools a turn used. Never from model output or research
- * text. A chip only sends a message, the same as typing it; an action still becomes a card the person
+ * text. A chip only sends a message, the same as typing it: the app reads it in code, and a card is still one the person
  * checks and signs. After a turn that included untrusted research text, the catalogue offers only
  * question chips, plus at most two code-built "Buy $20 of <asset>" chips for the researched assets.
  */
@@ -87,7 +87,7 @@ export function starterChips(pathname: string | null | undefined): Chip[] {
 
 /** What code knows about the turn that just ended. Nothing in here is model text. */
 export type TurnFacts = {
-  /** The validated intent's action, when the turn produced a card. */
+  /** The action on the card, when the message made one (always in code, never in an answer of the assistant). */
   action?: ActionName;
   /** Read tools the server ran in the turn (anything else is ignored). */
   tools?: readonly string[];
@@ -104,10 +104,10 @@ export type TurnFacts = {
 const MAX_RESEARCH_CHIPS = 2;
 
 /**
- * After a research turn no action is prepared in that turn (agent.ts refuses it), so the next step is
- * offered as a code-built chip instead: "Buy $20 of NVIDIA" for each researched asset, in the order the
+ * The assistant cannot prepare an action, so after a research turn the next step is offered as a
+ * code-built chip: "Buy $20 of NVIDIA" for each researched asset, in the order the
  * notes came. The amount and wording are fixed here; only an exact symbol match picks the asset. A chip
- * only sends that message, which starts a fresh turn and a card the person checks and signs.
+ * only sends that message, which the app reads in code and turns into a card the person checks and signs.
  */
 export function researchChips(research: readonly { assetId: string }[] | undefined): Chip[] {
   const out: Chip[] = [];
@@ -184,7 +184,7 @@ export function borrowInsteadChip(plan: Pick<Plan, "action" | "borrowInstead"> |
     id: "borrow_instead",
     kind: "action",
     label: `Or borrow ${amount} USDC instead`,
-    text: `Borrow ${amount} USDC against my ${asset.name} at mid risk instead of selling`,
+    text: `/borrow $${asset.symbol.replace(/^m/, "")} ${amount}$ mid`,
   };
 }
 /** Error ladder: the first failure says what went wrong; later ones say it again differently and offer choices. */

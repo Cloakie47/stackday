@@ -135,8 +135,11 @@ export default function StartPage() {
   return (
     <div className="min-h-dvh">
       <header className="mx-auto flex h-[52px] max-w-3xl items-center justify-between gap-3 px-4 sm:h-16 sm:px-7">
-        <Logo />
-        <div className="flex items-center gap-2.5">
+        <span className="shrink-0">
+          <Logo />
+        </span>
+        {/* min-w-0 lets the wallet chip shrink and truncate instead of widening the page at 375 px. */}
+        <div className="flex min-w-0 items-center gap-2.5">
           <ThemeToggle />
           <span className="hidden sm:inline-flex">
             <NetworkChip short />

@@ -1,0 +1,150 @@
+send 1$ mSPCX  to {X} => send mSPCX 1 usdc {X} | /send  1$ mSPCX  to {X} => send mSPCX 1 usdc {X} | /send => N | {X} => N | 1$ SPCX => send mSPCX 1 usdc {X}
+send => N | {X} => N | spacex => N | 1$ => send mSPCX 1 usdc {X}
+send => N | 1$ => N | spcx => N | {X} => send mSPCX 1 usdc {X}
+send => N | 5 usdc => N | @maria => send USDC 5 usdc maria
+/send => N | 5$ nvda to @maria => send mNVDA 5 usdc maria
+/send => N | to @maria => N | 5$ nvda => send mNVDA 5 usdc maria
+/send nvda => N | 5$ => N | SD-7KQ2M9XP => send mNVDA 5 usdc SD-7KQ2M9XP
+send 5$ nvda => N | maria => N | @maria => send mNVDA 5 usdc maria
+send 5$ to @maria => send USDC 5 usdc maria
+send nvda to @maria => N | 5 dollars => send mNVDA 5 usdc maria
+send nvda to @maria => N | 0.01 => send mNVDA 0.01 tokens maria
+send nvda to @maria => N | no, tsla => N | 5$ => N
+send nvda to @maria => N | not @maria, @john => N | 5$ => N
+send nvda to @maria => N | actually 5$ of aapl => N | 5$ => N
+send nvda to @maria => N | @john => N | 5$ => N
+send nvda to @maria => N | to @john instead => N | 5$ => N
+send nvda to @maria => N | cancel => N | 5$ => N
+send nvda to @maria => N | stop => N | 5$ => N
+send nvda to @maria => N | never mind => N | 5$ => N
+send nvda to @maria => N | nevermind => N | 5$ => N
+send nvda to @maria => N | forget it => N | 5$ => N
+send nvda to @maria => N | no => N | 5$ => N
+send nvda to @maria => N | nope => N | 5$ => N
+send nvda to @maria => N | don't => N | 5$ => N
+send nvda to @maria => N | wrong person => N | 5$ => N
+send nvda to @maria => N | wait => N | 5$ => N
+send nvda to @maria => N | hmm => N | 5$ => N
+send nvda to @maria => N | oops => N | 5$ => N
+send nvda to @maria => N | i changed my mind => N | 5$ => N
+send nvda to @maria => N | is maria verified? => N | 5$ => N
+send nvda to @maria => N | /balance => N | 5$ => send mNVDA 5 usdc maria
+send nvda to @maria => N | balance => N | 5$ => send mNVDA 5 usdc maria
+send nvda to @maria => N | /positions => N | 5$ => send mNVDA 5 usdc maria
+send nvda to @maria => N | /help => N | 5$ => send mNVDA 5 usdc maria
+send nvda to @maria => N | nvda price => N | 5$ => send mNVDA 5 usdc maria
+send nvda to @maria => N | whats my balance => N | 5$ => send mNVDA 5 usdc maria
+send nvda to @maria => N | 0 => N | 5$ => send mNVDA 5 usdc maria
+send nvda to @maria => N | $0 => N | 5$ => send mNVDA 5 usdc maria
+send nvda to @maria => N | five dollars => N
+send nvda to @maria => N | $500 => N
+send nvda to @maria => N | 5k => N
+send nvda to @maria => N | 1,5 => N
+send nvda to @maria => N | all => N
+send nvda to @maria => N | {OTHERWALLET} => N | 5$ => N
+send nvda to @maria => N | {WAIT11} => N | 5$ => N
+send nvda to @maria => N | {WAIT9} => N | 5$ => send mNVDA 5 usdc maria
+send nvda to @maria => N | {CLEAR} => N | 5$ => N
+send nvda to @maria => N | buy => N | 5$ => N | tsla => buy mTSLA 5
+send nvda to @maria => N | buy tsla => N | 5$ => buy mTSLA 5
+send nvda to @maria => N | /sell tsla => N | 5$ => sell mTSLA 5 usdc
+send nvda to @maria => N | buy $5 tsla => buy mTSLA 5 | 5$ => N
+send nvda to @maria => N | send tsla => N | 5$ => N | @john => send mTSLA 5 usdc john
+send nvda to @maria => N | /send => N | 5$ => N | tsla => N | @john => send mTSLA 5 usdc john
+send nvda to @maria => N | /buy => N | /cancel => N | 5$ => N | tsla => N
+send 5$ nvda => N | {Y} => send mNVDA 5 usdc {Y}
+send 5$ nvda => N | not {Y} => N | {X} => N
+send 5$ nvda => N | {X} {Y} => N
+send 5$ nvda => N | {X} or {Y} => N | {X} => N
+send 5$ nvda => N | 0x582fcE4Eb22Eb3DFA908cA397d16A4C6f511D3 => N | {X} => send mNVDA 5 usdc {X}
+send 5$ nvda => N | SD-7KQ2M9X => N | SD-7KQ2M9XP => send mNVDA 5 usdc SD-7KQ2M9XP
+send 5$ nvda => N | 10$ => N | @maria => N
+send 5$ nvda => N | 10$ to @maria => N | @maria => N
+send 5$ nvda => N | tsla to @maria => N
+send 5$ nvda => N | same 5$ to @maria => N
+send 5$ nvda => N | to my friend @maria => N
+send 5$ nvda => N | please to @maria => send mNVDA 5 usdc maria
+send 5$ nvda => N | "@maria" => N
+send 5$ nvda => N | who is @maria => N
+send 5$ nvda => N | @maria? => N
+send 5$ nvda => N | @maria if she wants => N
+send 5$ nvda => N | @maria not @john => N
+send 5$ nvda => N | yes => N | @maria => send mNVDA 5 usdc maria
+send 5$ nvda => N | ok => N
+send 5$ nvda => N | me => N
+send 5$ nvda => N | 🙂 => N
+send 5$ nvda => N | hello how are you => N
+@maria => N | 5$ => send USDC 5 usdc maria
+{X} => N | 1$ spcx => send mSPCX 1 usdc {X}
+{X} => N | send 1$ spcx => send mSPCX 1 usdc {X}
+{X} => N | {Y} => N | 1$ spcx => N
+{X} => N | buy 5$ nvda => buy mNVDA 5 | 1$ spcx => N
+{X} => N | cancel => N | 1$ spcx => N
+buy => N | nvda => N | 50$ => buy mNVDA 50
+buy => N | 50$ nvda => buy mNVDA 50
+buy nvda => N | 50 => buy mNVDA 50
+buy 50$ => N | nvda => buy mNVDA 50
+buy 50$ => N | nvda no tsla => N | tsla => N
+buy 50$ => N | doge => N | nvda => buy mNVDA 50
+buy 50$ => N | nvda or tsla => N
+buy 50$ => N | nvda, tsla => N
+buy 50$ => N | not nvda => N | tsla => N
+buy 50$ => N | sell => N | nvda => N
+buy 50$ => N | sell nvda => N | 10$ => sell mNVDA 10 usdc
+buy 50$ => N | $20 nvda => N
+buy nvda => N | 50$ actually 20$ => N | 50$ => N
+buy nvda => N | 50-60 => N
+buy nvda => N | about 50 => N
+buy nvda => N | less than 50$ => N
+buy nvda => N | -50 => N
+buy nvda => N | 50% => N
+buy nvda => N | 50$ weekly => N
+buy nvda => N | 50$ tomorrow => N
+buy nvda => N | 50$ if it dips => N
+buy nvda => N | 50$ of it => N
+buy nvda => N | max => N
+buy nvda => N | $50 nvda => N
+sell nvda => N | all => sell mNVDA 100 percent
+sell nvda => N | half => N
+sell nvda => N | 50% => sell mNVDA 50 percent
+sell nvda => N | all but 0.1 => N | all => N
+sell nvda => N | not all => N | all => N
+sell nvda 250 => N | dollars => sell mNVDA 250 usdc
+sell nvda 0.5 => N | tokens => sell mNVDA 0.5 tokens
+sell nvda 0.5 => N | no => N | tokens => N
+sell all => N | nvda => sell mNVDA 100 percent
+sell => N | all nvda => sell mNVDA 100 percent
+sell => N | everything => N
+borrow => N | 20$ => N | nvda => borrow mNVDA 20
+borrow 20$ => N | against aapl => borrow mAAPL 20
+borrow 20$ => N | against tsla => N
+borrow nvda => N | 20 => borrow mNVDA 20
+repay => N | all => repay every_loan all
+repay nvda => N | 10$ => repay mNVDA 10
+repay 10$ => N | nvda => repay mNVDA 10
+repay 10$ => N | all => N
+gift => N | @maria => N | 25$ => N | nvda => gift maria mNVDA 25
+gift @maria => N | 25$ surprise => gift maria surprise 25
+gift @maria 25$ => N | surprise => gift maria surprise 25
+gift @maria 25$ => N | @john => N | surprise => N
+gift @maria 25$ => N | send 5$ to @john => send USDC 5 usdc john | surprise => N
+lock => N | nvda => N | 0.1 => lock mNVDA 0.1 tokens
+unlock aapl => N | all => unlock mAAPL 100 percent
+unlock aapl => N | lock => N | all => N
+withdraw => N | 5 usdc => withdraw USDC 5 usdc
+withdraw nvda => N | 0.1 => withdraw mNVDA 0.1 tokens
+withdraw nvda => N | to {X} => N | 0.1 => N
+earn => N | 20 => earn 20
+unlend => N | all => unlend all
+weekly => N | nvda => N | 10$ => weekly mNVDA 10
+weekly nvda => N | 10$ for 4 weeks => N
+buy 5$ nvda => buy mNVDA 5 | make it 10$ => N
+buy 5$ nvda => buy mNVDA 5 | 10$ => N
+buy 5$ nvda => buy mNVDA 5 | yes => N
+buy 5$ nvda => buy mNVDA 5 | again => N
+send 5$ to @maria => send USDC 5 usdc maria | same to @john => N
+send 5$ to @maria => send USDC 5 usdc maria | @john => N
+send 5$ to @maria => send USDC 5 usdc maria | no 10$ => N
+send {X} => N | nvda => N | balance => N | 1$ => send mNVDA 1 usdc {X}
+send {X} => N | nvda => N | why => N | 1$ => N
+send nvda to @maria => N | do you support tsla? => N | tsla => N

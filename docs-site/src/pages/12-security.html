@@ -42,10 +42,11 @@
   <h3>What stands in for what</h3>
   <ul>
     <li><strong>Asset tokens</strong>: mock tokens stand in for Coinbase tokenized stocks (AAPLc, NVDAc and others), cbBTC, WETH, PAXG and the deSPXA and wtSGOV fund tokens. The same code is tested with the real AAPLc token, a real Aerodrome pool and the real Morpho market on a private copy of Base mainnet. Bitcoin and Ether have no mainnet test yet.</li>
-    <li><strong>Price feeds</strong>: mock feeds, moved by the demo wallet. Price charts in the app show real market prices, for reference only.</li>
-    <li><strong>The exchange</strong>: a mock that mints the asset at exactly the feed price. On mainnet, buys go through Aerodrome Slipstream pools.</li>
-    <li><strong>The sell desk</strong>: a mock that buys assets back at the feed price minus 0.5%, from a small test USDC reserve. Used only by the chat's sell card.</li>
-    <li><strong>The interest venue</strong>: a plain mock interest vault. A real Morpho vault was tested on a copy of mainnet.</li>
+    <li><strong>Price feeds</strong>: mock feeds (MockPriceFeed), set by the demo wallet, not live. Price charts in the app show real market prices, for reference only.</li>
+    <li><strong>The exchange</strong>: a mock (MockSwapAdapter) that mints the asset at exactly the feed price. On mainnet, buys go through Aerodrome Slipstream pools (SlipstreamSwapAdapter, mainnet only).</li>
+    <li><strong>The sell desk</strong>: a mock (MockSellDesk) that buys assets back at the feed price minus 0.5%, from a small test USDC reserve. Used only by the chat's sell card.</li>
+    <li><strong>The interest venue</strong>: a plain mock interest vault (MockYieldVault). A real Morpho vault was tested on a copy of mainnet.</li>
+    <li><strong>Real on testnet</strong>: Stackday's own contracts (including GiftBox), the Morpho markets (Morpho's own contract on Base Sepolia, with markets Stackday created and funded), Circle test USDC and Fairblock confidential transfers for private pay.</li>
     <li><strong>Market mood</strong> in Themes: a hand-built snapshot, labelled "not live".</li>
   </ul>
 
@@ -57,7 +58,7 @@
     <li>Adapters act only on the caller's own position and hold nothing between calls.</li>
     <li>Employer treasuries are separate. A paused schedule pays nothing.</li>
     <li>A failed purchase never blocks a salary. Over-repaying only takes the debt.</li>
-    <li>Fees are fixed and capped. Reentrancy guards and checks on every external call; tests on every money path (over 100 local contract tests, plus fork tests on a copy of Base mainnet).</li>
+    <li>On-chain fees are fixed at deployment and capped at 0.2%. Reentrancy guards and checks on every external call; tests on every money path (over 100 local contract tests, plus fork tests on a copy of Base mainnet).</li>
   </ul>
 
   <h2>How the app protects you</h2>
@@ -68,13 +69,18 @@
     <li><strong>The database</strong> has row level security on with no public policies: browsers cannot read or write it directly. Only the server can, after checking the signature.</li>
     <li><strong>Consent</strong>: a business only sees a person's attendance after that person accepts the team invite.</li>
     <li><strong>Every transaction is simulated</strong> before your wallet is asked to sign it, with extra gas margin for Morpho.</li>
+    <li><strong>Right network, every time.</strong> The app refuses to ask your wallet to sign anything unless the wallet itself says it is on Base Sepolia. It asks again right before every transaction, and sends each one pinned to Base Sepolia, so the wallet also refuses if it switches mid-way.</li>
+    <li><strong>Payday safety.</strong> Pay all never pays anyone twice, saves each payment the moment it is sent, never pays a private person publicly, waits when a payment or a readiness check is unknown, does not count a cancelled transaction as paid, and runs in one tab at a time. See <a href="#private-pay">Private pay</a>.</li>
+    <li><strong>Approvals are set, never stacked.</strong> Recurring buys share one USDC approval that the app sets to what your plans need (at most 52 weeks), never adds to, and never makes unlimited.</li>
+    <li><strong>A failed read is not zero.</strong> If a balance could not be read, the screen shows a dash with a Retry or Try again button, and the money actions that need it wait.</li>
+    <li><strong>Chat on the test network only.</strong> Elsewhere the dock is hidden and the server refuses. See <a href="#chat">Chat assistant</a>.</li>
   </ul>
 
   <h2>Risks you should know</h2>
   <div class="note danger">
     {{WARN}}
     <div class="note-body">
-      <p><strong>No independent audit.</strong> The review so far is the builders' own. Do not use with real money.</p>
+      <p><strong>No independent audit (audit pending).</strong> The review so far is the builders' own, with their AI assistants. Do not use with real money.</p>
     </div>
   </div>
   <ul>

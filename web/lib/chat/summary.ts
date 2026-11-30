@@ -35,6 +35,8 @@ export type Snapshot = {
   earning?: { balance: bigint; principal: bigint; feeOwed: bigint };
   /** The factory has an interest venue (yield adapter) set. */
   earnAvailable?: boolean;
+  /** Fees read from the contracts (lib/chat/fees.ts). */
+  fees?: import("./fees.ts").FeeBps;
 };
 
 /** The earning line for the model: how much is earning, the interest so far and the fee, all in USDC. */

@@ -27,9 +27,9 @@ export type SimOutcome =
 /** A pre-check that takes longer than this counts as "could not pre-check". */
 export const PRECHECK_TIMEOUT_MS = 12_000;
 
-/** Only cards that would send calls are pre-checked: never a refusal or a hand-off (gift). */
+/** Only cards that would send calls are pre-checked: never a refusal. */
 export function needsPrecheck(r: BuildResult | null | undefined): r is Plan {
-  return !!r && r.ok && !r.handoff && r.calls.length > 0;
+  return !!r && r.ok && r.calls.length > 0;
 }
 
 /** Actions where the amount is what the person can change if the check fails. */
