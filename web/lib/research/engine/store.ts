@@ -29,6 +29,9 @@ export type RunFinish = {
 
 export type StoredWeekly = { report: WeeklyReport; approved: boolean };
 
+/** One research_runs row as the review page reads it (no inputs or outputs). */
+export type RunRow = { runId: string; status: RunStatus; startedAt: string; detail: string | null };
+
 /** Why a weekly section has no reading. Budget and unfinished never count toward MAX_NO_READINGS. */
 export type NoReadingCause = "budget" | "unfinished" | "error";
 
@@ -78,6 +81,8 @@ export interface ResearchStore {
   weeklyRunId(weekOf: IsoDate): Promise<string | null>;
   /** The week's asset sections (never the lease row). */
   weeklySections(weekOf: IsoDate): Promise<StoredSection[]>;
+  /** The week's weekly runs (run_date from `weekOf` to six days later), newest first. Read only. */
+  weeklyRuns(weekOf: IsoDate, limit: number): Promise<RunRow[]>;
   /** Saves a section. A failed section never replaces an ok one (the ok one is kept). */
   saveWeeklySection(weekOf: IsoDate, s: StoredSection): Promise<void>;
   /**
@@ -100,10 +105,10 @@ export interface ResearchStore {
   gradeScore(date: IsoDate, assetId: string, grade: number, reviewer: string): Promise<boolean>;
 }
 
-type MemRun = RunStart & Partial<Omit<RunFinish, "status">> & { status: RunStatus; costUsd: number };
+type MemRun = RunStart & Partial<Omit<RunFinish, "status">> & { status: RunStatus; costUsd: number; startedAt?: string };
 
-/** Keeps everything in memory. For tests. */
-export function memoryStore() {
+/** Keeps everything in memory. For tests. `clock` stamps when each run started. */
+export function memoryStore(clock: () => Date = () => new Date()) {
   const runs = new Map<string, MemRun>();
   const notes = new Map<string, ResearchNote>(); // date|asset
   const market = new Map<IsoDate, { runId: string; overview: MarketOverview }>();
@@ -115,7 +120,7 @@ export function memoryStore() {
   const key = (d: string, a: string) => `${d}|${a}`;
   const store: ResearchStore = {
     async startRun(run) {
-      runs.set(run.runId, { ...run, status: "running", costUsd: 0 });
+      runs.set(run.runId, { ...run, status: "running", costUsd: 0, startedAt: clock().toISOString() });
     },
     async finishRun(runId, f) {
       const r = runs.get(runId);
@@ -170,6 +175,14 @@ export function memoryStore() {
     },
     async weeklySections(weekOf) {
       return [...sections.entries()].filter(([k]) => k.startsWith(`${weekOf}|`)).map(([, s]) => s);
+    },
+    async weeklyRuns(weekOf, limit) {
+      const end = new Date(Date.parse(`${weekOf}T00:00:00Z`) + 6 * 86_400_000).toISOString().slice(0, 10);
+      return [...runs.values()]
+        .filter((r) => r.kind === "weekly" && r.date >= weekOf && r.date <= end)
+        .sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? ""))
+        .slice(0, limit)
+        .map((r) => ({ runId: r.runId, status: r.status, startedAt: r.startedAt ?? "", detail: r.detail ?? null }));
     },
     async saveWeeklySection(weekOf, s) {
       const old = sections.get(key(weekOf, s.assetId));
@@ -335,6 +348,19 @@ export function supabaseStore(db: SupabaseClient): ResearchStore {
       const { data, error } = await db.from("research_weekly_sections").select("asset_id, run_id, failed, attempts, cost_usd, result").eq("week_of", weekOf).neq("asset_id", LEASE_ASSET_ID);
       fail("read weekly sections", error);
       return (data ?? []).map((r) => ({ assetId: r.asset_id, runId: r.run_id, failed: r.failed, attempts: r.attempts, costUsd: Number(r.cost_usd ?? 0), result: r.result as StoredSection["result"] }));
+    },
+    async weeklyRuns(weekOf, limit) {
+      const end = new Date(Date.parse(`${weekOf}T00:00:00Z`) + 6 * 86_400_000).toISOString().slice(0, 10);
+      const { data, error } = await db
+        .from("research_runs")
+        .select("run_id, status, started_at, detail")
+        .eq("kind", "weekly")
+        .gte("run_date", weekOf)
+        .lte("run_date", end)
+        .order("started_at", { ascending: false })
+        .limit(limit);
+      fail("read weekly runs", error);
+      return (data ?? []).map((r) => ({ runId: String(r.run_id), status: r.status as RunStatus, startedAt: String(r.started_at), detail: typeof r.detail === "string" ? r.detail : null }));
     },
     async saveWeeklySection(weekOf, s) {
       if (s.assetId === LEASE_ASSET_ID) throw new Error("write weekly section: reserved asset id");

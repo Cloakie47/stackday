@@ -70,6 +70,7 @@ Reviewers are the wallets in `RESEARCH_REVIEWERS` (comma-separated, lowercase), 
 | `GET /api/research/history?asset=mAAPL` (engine) | reviewers (live), everyone (sample) | `{ assetId, kind: "live" \| "sample", notes: { date, view, conviction, price, summary }[], track: { calls, right } }` |
 | `GET /api/research/scores?asset=mAAPL` (engine) | everyone | `{ scores: DailyScore[], calibration: Scorecard["calibration"] }` |
 | `POST /api/research/scores/grade` `{ date, assetId, grade }` (engine) | reviewers | `{ ok: true }` |
+| `GET /api/research/review?weekOf=YYYY-MM-DD` (engine) | reviewers only (401 without sign-in, 403 for other wallets), never cached | `{ wallet, snapshot: ResearchSnapshot \| null, grades: { "date\|assetId": grade }, progress: WeeklyProgress \| null, problems: string[] }`. The review page: live notes with the grades already saved, and until the week's report exists, how far the Monday run got (assets done, failures, next cron step), read from research_weekly_sections and research_runs |
 | `GET /api/research/run`, `GET /api/research/weekly/run` (engine) | Vercel cron with `CRON_SECRET` | run summary |
 | `POST /api/research/portfolio/preview` `PortfolioInput` (portfolio) | everyone, nothing saved | `{ analysis: PortfolioAnalysis, reportKind: "live" \| "sample" }` |
 | `GET/PUT /api/research/portfolio` (portfolio) | signed in | saved manual holdings |
