@@ -79,10 +79,22 @@ test("a borrow cap above the pilot share is refused, also inside a vault multica
 
 test("kill switch refuses new money and risk, never claim, repay or withdraw", () => {
   const paused = withPilot({ paused: true });
-  for (const name of ["deposit", "depositAndCreateRun", "createRun", "createSchedule", "borrow", "addCollateral", "setSipPlanMany", "setEmergencyRule"])
+  for (const name of ["deposit", "depositAndCreateRun", "createRun", "createSchedule", "borrow", "earn", "invest", "setPlan"])
     assert.match(pilotRefusal([{ functionName: name }], paused) ?? "", /paused/, name);
-  for (const name of ["claim", "claimMany", "claimWithSip", "claimWithSipMany", "repay", "withdraw", "removeCollateral", "withdrawUnallocated", "approve", "runSchedule"])
+  // Claim, repay, withdraw and everything that makes a loan safer always work.
+  for (const name of ["claim", "claimMany", "claimWithSip", "claimWithSipMany", "repay", "withdraw", "removeCollateral", "withdrawUnallocated", "approve", "runSchedule", "addCollateral", "depositStock", "depositStockAsCollateral", "setEmergencyRule"])
     assert.equal(pilotRefusal([{ functionName: name }], paused), null, name);
+  // Lowering the cap is allowed while paused; raising above the pilot share never is.
+  assert.equal(pilotRefusal([{ functionName: "setBorrowCapBps", args: [3000] }], paused), null);
+  assert.match(pilotRefusal([{ functionName: "setBorrowCapBps", args: [] }], paused) ?? "", /liquidation line/);
+  // A payday plan: switching it on is new risk, switching it off is not.
+  assert.match(pilotRefusal([{ functionName: "setSipPlanMany", args: [[AAPLC], [1000]] }], paused) ?? "", /paused/);
+  assert.equal(pilotRefusal([{ functionName: "setSipPlanMany", args: [[], []] }], paused), null);
+  assert.match(pilotRefusal([{ functionName: "setSipPlan", args: [AAPLC, 500] }], paused) ?? "", /paused/);
+  assert.equal(pilotRefusal([{ functionName: "setSipPlan", args: [AAPLC, 0] }], paused), null);
+  // Lock more collateral inside a multicall while paused: allowed.
+  const lock = encodeFunctionData({ abi: vaultAbi, functionName: "addCollateral", args: [AAPLC, 1n] });
+  assert.equal(pilotRefusal([{ functionName: "multicall", args: [[lock]] }], paused), null);
   // A borrow hidden in a multicall is still seen; a repay batch passes.
   const borrow = encodeFunctionData({ abi: vaultAbi, functionName: "borrow", args: [AAPLC, 0n, 10n * U, AAPLC] });
   const repay = encodeFunctionData({ abi: vaultAbi, functionName: "repay", args: [AAPLC, 10n * U] });
@@ -95,4 +107,12 @@ test("kill switch refuses new money and risk, never claim, repay or withdraw", (
   const approve = encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [AAPLC, 1n] });
   assert.ok(approve.length > 0);
   assert.equal(pilotRefusal([{ functionName: "approve" }, { functionName: "borrow" }], mainnet), null);
+});
+
+test("existing debt shrinks the cap room, and an unread market blocks", () => {
+  const big = withPilot({ walletDebtCapUsdc: 10_000n * U });
+  // 50% of 625 is 312.5; 200 already owed leaves 112.5.
+  assert.equal(pilotBorrowRoom([leg({ debt: 200n * U })], 5000n, now, big).room, 112_500_000n);
+  // Two markets, one liquidity unread: nothing is offered.
+  assert.equal(pilotBorrowRoom([leg(), leg({ liquidity: undefined })], 5000n, now, big).room, 0n);
 });
