@@ -125,6 +125,9 @@ Every message goes through `interpret()` (`web/lib/chat/commands.ts`) before any
 - **A read that failed** refuses only the cards that stand on it, and says which one it was.
 - **Recurring buys share one approval,** which is what ends them. With no other plan it is set to exactly the planned buys. With another plan running it is raised by them, never lowered, and the card states the total for all plans (at most 500 test USDC from a card).
 - **Amounts on cards are exact,** to the last of USDC's 6 decimals.
+- **Network and account.** Confirm is off unless the wallet is on Base Sepolia, and the wallet's live network and account are read again right before every step (`web/lib/useTx.ts`).
+- **Where nothing can be sent:** any address in `deployment.json` (the deployer's own wallet included), burn addresses, precompiles, and a typed address that is a Stackday vault. If a typed contract cannot be checked, nothing is prepared.
+- **An @name that changes hands** between the card and "Refresh numbers" refuses the card.
 - **"Cancel" with a card open** closes the card.
 - **While balances load** the message waits and is answered when they are in. If they could not be read, nothing is prepared and Retry is offered.
 - **Typos.** One slip in a verb or an asset name (4 letters or more) makes no card: "Did you mean: send 1$ of NVDA to @maria" with one chip that types it. The amount and the recipient are always the typed ones.

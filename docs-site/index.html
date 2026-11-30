@@ -1060,6 +1060,8 @@
     <li><strong>Small testnet pools.</strong> Each Morpho market holds about 4 test USDC to lend and the sell desk holds about 5 test USDC, so larger borrows and sells are refused until the founder tops them up.</li>
     <li><strong>Selling is testnet only.</strong> On mainnet a sell needs a sell adapter (issue #35), planned after the deadline.</li>
     <li><strong>A lost answer.</strong> If your wallet does not answer, or a transaction takes too long, the order may have gone through. The app remembers it for a day on this device and does not let the same order be confirmed again until the chain says what became of it, or you say it did not go out.</li>
+    <li><strong>Wrong network or account.</strong> Confirm is off unless your wallet is on Base Sepolia, and the wallet is asked again for its network and account right before every step.</li>
+    <li><strong>Where nothing can be sent.</strong> Stackday contracts and accounts, vaults, burn addresses and precompiles are refused. Use the person's @name, Stackday ID or wallet.</li>
     <li><strong>One tab.</strong> Only one transaction at a time is asked of your wallet, but that is checked per browser tab. A page in another tab, another device and private payments are not covered.</li>
     <li><strong>One approval for all recurring buys.</strong> With a second plan running, a card cannot promise how long each one runs, so it states the total that all of them may take. Over 500 test USDC it sends you to the Invest page.</li>
     <li><strong>An order the app cannot read</strong> makes no card. You see one line to type instead, with the amount and asset you gave where they were clear. A small typo in the action or the asset gets a "Did you mean" button that types the corrected order for you.</li>
