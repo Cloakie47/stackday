@@ -8,7 +8,7 @@ import { useAccount, usePublicClient, useWalletClient, useWriteContract } from "
 import { CHAIN_ID, type Address } from "./contracts";
 import { refreshAll } from "./refresh";
 import { explainTxError } from "./txError";
-import { WRONG_NETWORK } from "./walletChain";
+import { assertLiveChain, networkError, pinnedToChain } from "./walletChain";
 
 export type Call = {
   label: string;
@@ -115,8 +115,9 @@ export function useTx() {
       lastHashes.current = [];
       // The pre-checks read Base Sepolia, so a wallet on any other network must not sign: it would
       // send to the wrong chain (with real gas on mainnet) while the receipt wait polls Base Sepolia.
-      if (chainId !== CHAIN_ID) {
-        setState({ busy: false, error: WRONG_NETWORK });
+      const wrong = networkError(chainId);
+      if (wrong) {
+        setState({ busy: false, error: wrong });
         return false;
       }
       const key = address.toLowerCase();
@@ -148,7 +149,7 @@ export function useTx() {
       /** The wallet itself, right before it is asked: still this account, still Base Sepolia. */
       const assertWallet = async () => {
         if (!walletClient) throw new Error("Your wallet is not ready yet. Try again.");
-        if ((await walletClient.getChainId()) !== CHAIN_ID) throw new Error(WRONG_NETWORK);
+        await assertLiveChain(() => walletClient.getChainId());
         const [now] = await walletClient.getAddresses();
         if (now?.toLowerCase() !== key) throw new Error("Your wallet switched to another account, so it was not asked. Switch back, or close this and start again.");
       };
@@ -194,15 +195,18 @@ export function useTx() {
           const gas = await publicClient.estimateContractGas(request);
           await assertWallet();
           // The account is named, so a wallet that switched accounts meanwhile cannot sign with the other one.
-          hash = await ask(() => writeContractAsync({
-            account: address,
-            address: request.address,
-            abi: request.abi,
-            functionName: request.functionName,
-            args: request.args,
-            chainId: CHAIN_ID,
-            gas: (gas * 16n) / 10n,
-          }));
+          hash = await ask(() =>
+            writeContractAsync(
+              pinnedToChain({
+                account: address,
+                address: request.address,
+                abi: request.abi,
+                functionName: request.functionName,
+                args: request.args,
+                gas: (gas * 16n) / 10n,
+              }),
+            ),
+          );
           lost.current = false;
           hashes.push(hash);
           const receipt = await publicClient.waitForTransactionReceipt({ hash });
