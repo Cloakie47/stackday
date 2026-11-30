@@ -28,6 +28,8 @@ export type PaydayItem = {
    * mark this attempt failed.
    */
   asking?: boolean;
+  /** Number of the current attempt (1, 2, 3...), so an answer about one attempt never lands on another. */
+  attempt?: number;
 };
 
 /** The private payroll fee of this payday (lib/payrollFee.ts): one confidential transfer after the salaries. */
@@ -40,6 +42,8 @@ export type PaydayFee = {
   txs: string[];
   /** True while the current fee attempt was handed to the wallet and no hash has come back yet. */
   asking?: boolean;
+  /** Number of the current fee attempt, kept across attempts. */
+  attempt?: number;
 };
 
 export type Payday = { id: number; employer: string; items: Record<string, PaydayItem>; fee?: PaydayFee };
@@ -76,7 +80,7 @@ export function markSent(p: Payday, m: { wallet: string; name?: string }, amount
   const prev = p.items[key(m.wallet)];
   const txs = [...(prev?.txs ?? []), hash];
   // The hash of the current attempt has arrived: it is no longer "asking".
-  return { ...p, items: { ...p.items, [key(m.wallet)]: { wallet: key(m.wallet), name: m.name, amount: amount.toString(), mode, status: "sent", txs } } };
+  return { ...p, items: { ...p.items, [key(m.wallet)]: { wallet: key(m.wallet), name: m.name, amount: amount.toString(), mode, status: "sent", txs, attempt: prev?.attempt } } };
 }
 
 /**
@@ -87,7 +91,8 @@ export function markSent(p: Payday, m: { wallet: string; name?: string }, amount
 export function markAsking(p: Payday, m: { wallet: string; name?: string }, amount: bigint, mode: PayMode): Payday {
   const prev = p.items[key(m.wallet)];
   const txs = prev?.txs ?? [];
-  return { ...p, items: { ...p.items, [key(m.wallet)]: { wallet: key(m.wallet), name: m.name, amount: amount.toString(), mode, status: "sent", txs, asking: true } } };
+  const attempt = (prev?.attempt ?? 0) + 1;
+  return { ...p, items: { ...p.items, [key(m.wallet)]: { wallet: key(m.wallet), name: m.name, amount: amount.toString(), mode, status: "sent", txs, asking: true, attempt } } };
 }
 
 /** Removes a payment the wallet clearly refused (nothing was sent), so it can be paid later. */
@@ -123,32 +128,32 @@ export const hashUnknown = (it: PaydayItem) => it.status === "sent" && (!!it.ask
  */
 export function markOutcome(p: Payday, wallet: string, hash: string, status: PayStatus): Payday {
   const it = p.items[key(wallet)];
-  if (!it || it.asking || (it.txs[it.txs.length - 1] ?? "").toLowerCase() !== hash.toLowerCase()) return p;
+  if (!it || it.status !== "sent" || it.asking || (it.txs[it.txs.length - 1] ?? "").toLowerCase() !== hash.toLowerCase()) return p;
   return { ...p, items: { ...p.items, [key(wallet)]: { ...it, status } } };
 }
 
 /**
  * The employer's answer for an attempt that returned no hash: "not paid" (failed, can be paid again)
- * or "paid" (confirmed: they saw it go through). Applied only while that same attempt is still
- * asking with the same earlier hashes (`txCount`), so a stale click never touches a newer attempt.
+ * or "paid" (confirmed: they saw it go through). Applied only while that same attempt (its number)
+ * is still asking, so a stale click from another tab never touches a newer attempt.
  */
-export function resolveAsked(p: Payday, wallet: string, txCount: number, paid: boolean): Payday {
+export function resolveAsked(p: Payday, wallet: string, attempt: number | undefined, paid: boolean): Payday {
   const it = p.items[key(wallet)];
-  if (!it || it.status !== "sent" || !hashUnknown(it) || it.txs.length !== txCount) return p;
+  if (!it || it.status !== "sent" || !hashUnknown(it) || it.attempt !== attempt) return p;
   return { ...p, items: { ...p.items, [key(wallet)]: { ...it, status: paid ? "confirmed" : "failed", asking: false } } };
 }
 
 /** The fee transfer's outcome for `hash`: ignored if a newer fee attempt is asking or has another hash. */
 export function feeOutcome(p: Payday, hash: string, status: "confirmed" | "failed"): Payday {
   const fee = p.fee;
-  if (!fee || fee.asking || (fee.txs[fee.txs.length - 1] ?? "").toLowerCase() !== hash.toLowerCase()) return p;
+  if (!fee || fee.status !== "sent" || fee.asking || (fee.txs[fee.txs.length - 1] ?? "").toLowerCase() !== hash.toLowerCase()) return p;
   return { ...p, fee: { ...fee, status } };
 }
 
-/** The employer's answer for a fee attempt that returned no hash; only while that attempt is still asking. */
-export function resolveFeeAsked(p: Payday, txCount: number, paid: boolean): Payday {
+/** The employer's answer for a fee attempt that returned no hash; only while that same attempt (its number) is still asking. */
+export function resolveFeeAsked(p: Payday, attempt: number | undefined, paid: boolean): Payday {
   const fee = p.fee;
-  if (!fee || fee.status !== "sent" || !fee.asking || fee.txs.length !== txCount) return p;
+  if (!fee || fee.status !== "sent" || !fee.asking || fee.attempt !== attempt) return p;
   return { ...p, fee: { ...fee, status: paid ? "confirmed" : "failed", asking: false } };
 }
 

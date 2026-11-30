@@ -213,20 +213,42 @@ test("markOutcome settles only the attempt whose hash it looked up", () => {
 test("resolveAsked: the employer's answer applies only to the same hashless attempt", () => {
   let p = markStatus(markSent(newPayday(BOSS, 1), { wallet: A }, 1n, "private", "0x1"), A, "failed");
   p = markAsking(p, { wallet: A }, 1n, "private");
-  assert.equal(resolveAsked(p, A, 1, true).items[A.toLowerCase()]!.status, "confirmed", "it went through: paid");
-  assert.equal(resolveAsked(p, A, 1, false).items[A.toLowerCase()]!.status, "failed", "not paid: can be paid again");
-  assert.equal(resolveAsked(p, A, 0, false), p, "a click from a screen that showed a different attempt is ignored");
+  const n = p.items[A.toLowerCase()]!.attempt;
+  assert.equal(resolveAsked(p, A, n, true).items[A.toLowerCase()]!.status, "confirmed", "it went through: paid");
+  assert.equal(resolveAsked(p, A, n, false).items[A.toLowerCase()]!.status, "failed", "not paid: can be paid again");
+  assert.equal(resolveAsked(p, A, (n ?? 0) + 1, false), p, "a click about a different attempt is ignored");
   const withHash = markSent(p, { wallet: A }, 1n, "private", "0x2");
-  assert.equal(resolveAsked(withHash, A, 1, false), withHash, "once the hash is known, the hashless answer no longer applies");
+  assert.equal(resolveAsked(withHash, A, n, false), withHash, "once the hash is known, the hashless answer no longer applies");
 });
 
 test("fee: a late result for an older fee hash never settles a newer asking fee", () => {
-  const p = setFee(newPayday(BOSS, 1), { amount: "10000", carried: [], status: "sent", txs: ["0xold"], asking: true });
+  const p = setFee(newPayday(BOSS, 1), { amount: "10000", carried: [], status: "sent", txs: ["0xold"], asking: true, attempt: 2 });
   assert.equal(feeOutcome(p, "0xold", "failed"), p);
-  assert.equal(resolveFeeAsked(p, 1, false).fee!.status, "failed");
-  assert.equal(resolveFeeAsked(p, 1, true).fee!.status, "confirmed");
-  assert.equal(resolveFeeAsked(p, 0, false), p);
+  assert.equal(resolveFeeAsked(p, 2, false).fee!.status, "failed");
+  assert.equal(resolveFeeAsked(p, 2, true).fee!.status, "confirmed");
+  assert.equal(resolveFeeAsked(p, 1, false), p, "a click about the previous fee attempt is ignored");
   const known = setFee(newPayday(BOSS, 1), { amount: "10000", carried: [], status: "sent", txs: ["0xf"] });
   assert.equal(feeOutcome(known, "0xf", "confirmed").fee!.status, "confirmed");
   assert.equal(feeOutcome(known, "0xother", "failed"), known);
+});
+
+test("a stale 'not paid' can never overturn a payment the employer recorded as paid", () => {
+  let p = markStatus(markSent(newPayday(BOSS, 1), { wallet: A }, 1n, "private", "0x1"), A, "failed");
+  p = markAsking(p, { wallet: A }, 1n, "private");
+  p = resolveAsked(p, A, p.items[A.toLowerCase()]!.attempt, true); // "It went through"
+  assert.equal(markOutcome(p, A, "0x1", "failed"), p, "confirmed stays confirmed");
+  assert.equal(alreadyPaid(p, A), true);
+  const fee = setFee(newPayday(BOSS, 1), { amount: "1", carried: [], status: "confirmed", txs: ["0xf"] });
+  assert.equal(feeOutcome(fee, "0xf", "failed"), fee, "a confirmed fee stays confirmed");
+});
+
+test("two hashless attempts in a row are told apart by their number", () => {
+  let p = markStatus(markSent(newPayday(BOSS, 1), { wallet: A }, 1n, "normal", "0x1"), A, "failed");
+  p = markAsking(p, { wallet: A }, 1n, "normal"); // attempt 2, no hash
+  const shownAttempt = p.items[A.toLowerCase()]!.attempt; // tab B shows this one
+  p = resolveAsked(p, A, shownAttempt, false); // tab A: nothing was sent
+  p = markAsking(p, { wallet: A }, 1n, "normal"); // attempt 3, again no hash, same txs
+  const stale = resolveAsked(p, A, shownAttempt, false); // tab B's late click
+  assert.equal(stale, p, "lands on nothing");
+  assert.equal(alreadyPaid(stale, A), true);
 });
