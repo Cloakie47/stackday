@@ -233,7 +233,7 @@ function RebalanceCard({ plan, p, share, risk }: { plan: Plan; p: Portfolio; sha
           <Notice tone="warn">
             Above target:{" "}
             {drifted.map((d) => `${d.label} is ${(d.now * 100).toFixed(0)}% of your vault (target ${(d.target * 100).toFixed(0)}%)`).join("; ")}. New
-            buys go elsewhere first, but {BRAND.name} cannot sell for you, so this can last.
+            buys go elsewhere first, but rebalancing never sells for you, so this lasts until you sell some yourself.
           </Notice>
         </div>
       )}

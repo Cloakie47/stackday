@@ -4,10 +4,10 @@ import { useEffect, useState } from "react";
 import { erc20Abi } from "viem";
 import { usePublicClient } from "wagmi";
 import { AssetSelect } from "@/components/asset-select";
-import { AssetIcon, Button, Card, Chip, Field, FieldLabel, Notice, Row, Segmented, TxStatus, cx, INPUT_TEXT } from "@/components/ui";
+import { AssetIcon, Button, Card, Chip, Field, FieldLabel, Notice, Row, Segmented, TxStatus, cx, INPUT_TEXT, NotLoaded } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import { ASSETS, ADDR, GIFT_BOX, type Address } from "@/lib/contracts";
-import { NOT_LOADED, fmtUsdc, parseUsdc, shortAddr } from "@/lib/format";
+import { fmtUsdc, parseUsdc, shortAddr } from "@/lib/format";
 import { buildCreateCalls, createdGiftId } from "@/lib/gifts/calls";
 import {
   BOX_LABEL,
@@ -379,7 +379,7 @@ export function SendGift({
           suffix="test USDC"
           value={amt}
           onChange={(e) => setAmt(e.target.value.replace(/[^0-9.]/g, ""))}
-          hint={amountError ?? (me ? `1 to 500. In your wallet: ${walletUsdc === undefined ? NOT_LOADED : `$${fmtUsdc(walletUsdc)}`}` : "1 to 500 test USDC.")}
+          hint={amountError ?? (me ? `1 to 500. In your wallet: ${walletUsdc === undefined ? <NotLoaded /> : `$${fmtUsdc(walletUsdc)}`}` : "1 to 500 test USDC.")}
         />
 
         <div>

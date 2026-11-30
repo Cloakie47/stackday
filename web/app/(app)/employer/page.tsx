@@ -25,10 +25,11 @@ import {
   Select,
   TxStatus,
   cx,
+  NotLoaded,
 } from "@/components/ui";
 import { payrollAbi } from "@/lib/abis";
 import { ADDR, MIN_SCHEDULE_INTERVAL, type Address } from "@/lib/contracts";
-import { NOT_LOADED, fmtUsdc, intervalLabel, parseUsdc, shortAddr, until } from "@/lib/format";
+import { fmtUsdc, intervalLabel, parseUsdc, shortAddr, until } from "@/lib/format";
 import {
   saveBusiness,
   searchPeople,
@@ -396,7 +397,7 @@ export default function EmployerPage() {
               <LabelTip label="Treasury" tip="Public pay, once or on a schedule, is paid only from here. Withdraw unused funds any time." />
             </div>
             <div className="mt-2 font-display text-[34px] font-normal leading-[1.1] tracking-[-0.02em] sm:text-[40px]">
-              {treasuryKnown ? <Money value={me ? p.employerBalance : 0n} dimCents /> : <span className="text-muted">{NOT_LOADED}</span>}
+              {treasuryKnown ? <Money value={me ? p.employerBalance : 0n} dimCents /> : <NotLoaded />}
             </div>
             {treasuryKnown && committed > 0n && (
               <p className="mt-1.5 text-xs text-muted">
@@ -419,7 +420,7 @@ export default function EmployerPage() {
                         {fmtUsdc(p.walletUsdc)}
                       </FillAmount>
                     ) : (
-                      NOT_LOADED
+                      <NotLoaded />
                     )}{" "}
                     USDC
                   </>
@@ -596,7 +597,7 @@ export default function EmployerPage() {
             <div className="mt-4 rounded-2xl border border-line bg-popover px-4 py-1.5">
               <Row label="People paid">{payable.length}</Row>
               <Row label="Each payday costs">{fmtUsdc(total)} USDC</Row>
-              <Row label="Your treasury covers">{!treasuryKnown ? NOT_LOADED : total > 0n ? `${(Number(p.employerBalance) / Number(total)).toFixed(1)} paydays` : "…"}</Row>
+              <Row label="Your treasury covers">{!treasuryKnown ? <NotLoaded /> : total > 0n ? `${(Number(p.employerBalance) / Number(total)).toFixed(1)} paydays` : "…"}</Row>
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
               <Button size="lg" disabled={!viewer.canAct || payable.length === 0 || tx.state.busy} onClick={startSchedule}>
@@ -629,7 +630,7 @@ export default function EmployerPage() {
       {/* Schedules */}
       <Card title="Your schedules">
         {!treasuryKnown ? (
-          <Empty>{p.loading ? "Loading your schedules…" : `Could not load your schedules (${NOT_LOADED}).`}</Empty>
+          <Empty>{p.loading ? "Loading your schedules…" : `Could not load your schedules.`}</Empty>
         ) : p.schedulesIRun.length === 0 ? (
           <Empty>No recurring payroll yet.</Empty>
         ) : (

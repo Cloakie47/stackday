@@ -5,12 +5,12 @@ import { AssetSelect } from "@/components/asset-select";
 import { useEffect, useState } from "react";
 import { useReadContracts } from "wagmi";
 import { useViewer } from "@/components/providers";
-import { AssetIcon, Badge, Button, Card, Empty, Field, FillAmount, InfoTip, LabelTip, LoadError, MockBadge, Notice, PageHeader, Select, Stat, TxStatus } from "@/components/ui";
+import { AssetIcon, Badge, Button, Card, Empty, Field, FillAmount, InfoTip, LabelTip, LoadError, MockBadge, Notice, PageHeader, Select, Stat, TxStatus, NotLoaded, Known } from "@/components/ui";
 import { factoryAbi, mockSwapAbi, routerAbi, vaultAbi } from "@/lib/abis";
 import { MAX_BUY_SLIPPAGE_BPS, PLAN_SLIPPAGE_BPS, activePlans, buysFor as plannedBuys, cancelPlanCall, investCall, minOutAfterSlippage, routerApproveCall, setPlanCall } from "@/lib/actions";
 import { useRouterApproval } from "@/lib/useRouterApproval";
 import { ADDR, ASSETS, EARN_FEE_BPS, MAX_UINT, SIP_FEE_BPS, feeLabel } from "@/lib/contracts";
-import { NOT_LOADED, assetForUsdc, assetOr, fmtAsset, fmtPct, fmtPrice, fmtUsdc, intervalLabel, parseUsdc, until, usdcInput, usdcOr } from "@/lib/format";
+import { assetForUsdc, fmtAsset, fmtPct, fmtPrice, fmtUsdc, intervalLabel, parseUsdc, until, usdcInput } from "@/lib/format";
 import { buysLeft, isUnlimited, nextRouterAllowance, weeksLeft, type AllowanceChange } from "@/lib/planAllowance";
 import { usePortfolio, type Position } from "@/lib/usePortfolio";
 import { useTx, type Call } from "@/lib/useTx";
@@ -43,6 +43,8 @@ export default function InvestPage() {
   const [weeks, setWeeks] = useState("12");
   const [earnAmt, setEarnAmt] = useState("");
   const [now, setNow] = useState(0);
+  // Which section's status line shows the last transaction, so a buy's result sits under that buy.
+  const [txFor, setTxFor] = useState<"once" | "plan" | "list" | "earn">("once");
 
   useEffect(() => {
     const tick = () => setNow(Math.floor(Date.now() / 1000));
@@ -90,6 +92,7 @@ export default function InvestPage() {
   }
 
   async function buyOnce() {
+    setTxFor("once");
     // With plans running, the approval adds this buy on top of what the plans need and the buy spends it
     // at once. With no plan, the approval is exactly this buy, so nothing is left afterwards.
     if (await withPlanApproval({ kind: "buyOnce", usdc: amount }, [investCall(asset, amount, min(amount))], `Bought. The ${asset.name} is in your vault.`)) setAmt("");
@@ -107,6 +110,7 @@ export default function InvestPage() {
   const approvalAfterSave = recurringAmount > 0n && plansReady ? nextRouterAllowance(p.routerAllowance, chainPlans, setChange) : undefined;
 
   async function savePlan() {
+    setTxFor("plan");
     const calls = [setPlanCall(asset, recurringAmount, Number(interval) * 86400, PLAN_SLIPPAGE_BPS, firstBuyAt())];
     if (await withPlanApproval(setChange, calls, `Recurring plan saved. Buys run ${slotLabel(Number(slotDay), DEFAULT_SLOT.time)} New York time.`)) {
       setPerBuy("");
@@ -120,20 +124,31 @@ export default function InvestPage() {
   }
 
   /** Give every plan `weeks` more weeks (extend finished plans, or put a limit on an old unlimited approval). */
-  const renewPlans = () => withPlanApproval({ kind: "renew", weeks: Number(weeks) }, [], `Your recurring buys now run ${weeks} more weeks.`);
+  function renewPlans() {
+    setTxFor("list");
+    return withPlanApproval({ kind: "renew", weeks: Number(weeks) }, [], `Your recurring buys now run ${weeks} more weeks.`);
+  }
 
   /** No plan is running but the router may still take USDC: remove that leftover approval. */
-  const removeLeftover = () => tx.run([routerApproveCall(0n, "Remove the leftover recurring buy approval")], "Leftover approval removed.");
+  function removeLeftover() {
+    setTxFor("list");
+    return tx.run([routerApproveCall(0n, "Remove the leftover recurring buy approval")], "Leftover approval removed.");
+  }
 
-  const runPlan = (x: Position) =>
-    me &&
-    tx.run(
+  function runPlan(x: Position) {
+    if (!me) return;
+    setTxFor("list");
+    return tx.run(
       [{ label: `Run the ${x.asset.name} buy`, address: ADDR.router, abi: routerAbi, functionName: "executePlan", args: [me, x.asset.token] }],
       "Recurring buy done.",
     );
+  }
 
   // Cancel lowers the shared approval by this plan's part (to 0 for the last plan), before the cancel.
-  const cancelPlan = (x: Position) => withPlanApproval({ kind: "cancel", key: x.asset.symbol }, [cancelPlanCall(x.asset)], "Recurring plan cancelled.");
+  function cancelPlan(x: Position) {
+    setTxFor("list");
+    return withPlanApproval({ kind: "cancel", key: x.asset.symbol }, [cancelPlanCall(x.asset)], "Recurring plan cancelled.");
+  }
 
   // ---- interest on idle USDC
   const earn = parseUsdc(earnAmt);
@@ -143,6 +158,7 @@ export default function InvestPage() {
   const earnKnown = p.known.vault && p.known.wallet;
 
   async function startEarning() {
+    setTxFor("earn");
     if (!vault || !me) return;
     const calls: Call[] = [];
     if (!p.vault) calls.push({ label: "Create your vault", address: ADDR.factory, abi: factoryAbi, functionName: "createVault", args: [me] });
@@ -151,13 +167,14 @@ export default function InvestPage() {
     if (await tx.run(calls, "Your USDC is now earning interest.")) setEarnAmt("");
   }
 
-  const stopEarning = () =>
-    p.vault &&
-    me &&
-    tx.run(
+  function stopEarning() {
+    if (!p.vault || !me) return;
+    setTxFor("earn");
+    return tx.run(
       [{ label: "Take all earning USDC back", address: p.vault, abi: vaultAbi, functionName: "stopEarning", args: [MAX_UINT, me] }],
       "USDC and its interest are back in your wallet.",
     );
+  }
 
   return (
     <>
@@ -174,7 +191,7 @@ export default function InvestPage() {
         <AssetPicker positions={p.positions} value={symbol} onChange={setSymbol} />
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted">
           <span className="tabular-nums">
-            In your vault: {assetOr(pos.known, pos.idle + pos.collateral, asset.decimals)} {asset.symbol}. Wallet: {usdcOr(p.known.wallet, p.walletUsdc)} USDC.
+            In your vault: <Known known={pos.known}>{fmtAsset(pos.idle + pos.collateral, asset.decimals)}</Known> {asset.symbol}. Wallet: <Known known={p.known.wallet}>{fmtUsdc(p.walletUsdc)}</Known> USDC.
           </span>
           {!asset.borrowable && (
             <span className="inline-flex items-center gap-1">
@@ -199,17 +216,22 @@ export default function InvestPage() {
                 hint={
                   <>
                     {amount > 0n && exchangeOut !== undefined && rate !== undefined
-                      ? `≈ ${fmtAsset(exchangeOut, asset.decimals)} ${asset.symbol} at $${fmtPrice(rate)}. `
+                      ? `≈ ${fmtAsset(exchangeOut, asset.decimals)} ${asset.symbol} at $${fmtPrice(rate)} on the testnet mock exchange. `
                       : amount > 0n && pos.price
-                        ? `≈ ${fmtAsset(assetForUsdc(amount, pos.price, asset.decimals), asset.decimals)} ${asset.symbol}. `
+                        ? `≈ ${fmtAsset(assetForUsdc(amount, pos.price, asset.decimals), asset.decimals)} ${asset.symbol} at the testnet mock price. `
                         : ""}
+                    {ADDR.mockSwap && (
+                      <>
+                        <MockBadge>Mock exchange</MockBadge>{" "}
+                      </>
+                    )}
                     Wallet:{" "}
                     {p.known.wallet ? (
                       <FillAmount onFill={() => setAmt(usdcInput(p.walletUsdc))} label="Use all USDC in your wallet">
                         ${fmtUsdc(p.walletUsdc)}
                       </FillAmount>
                     ) : (
-                      NOT_LOADED
+                      <NotLoaded />
                     )}
                   </>
                 }
@@ -224,6 +246,12 @@ export default function InvestPage() {
             </Button>
             {p.known.wallet && amount > p.walletUsdc && <p className="mt-2 text-xs text-danger">Not enough USDC in your wallet.</p>}
             {slippageTooHigh && <p className="mt-2 text-xs text-danger">Price moved more than 1%. Try again.</p>}
+            {txFor === "once" && (
+              <>
+                {prepError && <p className="mt-2 text-xs text-danger">{prepError}</p>}
+                <TxStatus state={tx.state} />
+              </>
+            )}
           </div>
 
           <div className="rounded-2xl border border-line bg-popover p-4">
@@ -290,15 +318,19 @@ export default function InvestPage() {
               {pos.recurring ? "Replace the recurring buy" : "Start a recurring buy"}
             </Button>
             <p className="mt-2 text-xs text-muted">{fmtPct(SIP_FEE_BPS)} fee on each recurring buy.</p>
+            {txFor === "plan" && (
+              <>
+                {prepError && <p className="mt-2 text-xs text-danger">{prepError}</p>}
+                <TxStatus state={tx.state} />
+              </>
+            )}
           </div>
         </div>
-        {prepError && <p className="mt-2 text-xs text-danger">{prepError}</p>}
-        <TxStatus state={tx.state} />
       </Card>
 
       <Card title="Your recurring buys">
         {me && !plansReady ? (
-          <Empty>Could not load your recurring buys yet ({NOT_LOADED}).</Empty>
+          <Empty>Could not load your recurring buys yet.</Empty>
         ) : plans.length === 0 ? (
           <>
             <Empty>No recurring buys yet.</Empty>
@@ -382,6 +414,12 @@ export default function InvestPage() {
             })}
           </div>
         )}
+        {txFor === "list" && (
+          <>
+            {prepError && <p className="mt-2 text-xs text-danger">{prepError}</p>}
+            <TxStatus state={tx.state} />
+          </>
+        )}
       </Card>
 
       <Card
@@ -393,9 +431,9 @@ export default function InvestPage() {
           Variable, not guaranteed.{EARN_FEE_BPS > 0n ? ` ${BRAND.name} fee ${feeLabel(EARN_FEE_BPS)} a year, only from interest.` : ""}
         </p>
         <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
-          <Stat label="Earning now" value={p.known.vault ? `$${fmtUsdc(p.earning, 4)}` : NOT_LOADED} />
-          <Stat label="Idle in your vault" value={p.known.vault ? `$${fmtUsdc(p.vaultUsdc)}` : NOT_LOADED} />
-          <Stat label="In your wallet" value={p.known.wallet ? `$${fmtUsdc(p.walletUsdc)}` : NOT_LOADED} />
+          <Stat label="Earning now" value={p.known.vault ? `$${fmtUsdc(p.earning, 4)}` : <NotLoaded />} />
+          <Stat label="Idle in your vault" value={p.known.vault ? `$${fmtUsdc(p.vaultUsdc)}` : <NotLoaded />} />
+          <Stat label="In your wallet" value={p.known.wallet ? `$${fmtUsdc(p.walletUsdc)}` : <NotLoaded />} />
         </div>
         <div className="mt-5 grid gap-2 sm:grid-cols-[1fr_auto_auto] sm:items-end">
           <Field
@@ -408,7 +446,7 @@ export default function InvestPage() {
             hint={
               <>
                 {!earnKnown
-                  ? `Vault and wallet balances: ${NOT_LOADED}`
+                  ? "Vault and wallet balances: could not load"
                   : (
                     <>
                       {fromWallet > 0n ? `${fmtUsdc(fromWallet)} USDC will come from your wallet.` : "Uses USDC already in your vault first."}{" "}
@@ -432,6 +470,7 @@ export default function InvestPage() {
             Take it all back
           </Button>
         </div>
+        {txFor === "earn" && <TxStatus state={tx.state} />}
       </Card>
     </>
   );

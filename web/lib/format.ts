@@ -15,14 +15,11 @@ export function fmtUsdc(v: bigint | undefined, decimals = 2) {
   return `${group(whole)}${decimals ? "." + padded : ""}`;
 }
 
-/** Shown in place of a number that could not be read or has not loaded yet. Never 0 (issue #108). */
+/**
+ * The dash shown in place of a number that could not be read or has not loaded yet. Never 0 (issue #108).
+ * Render it through <NotLoaded /> (components/ui.tsx), which also says "not loaded" to screen readers.
+ */
 export const NOT_LOADED = "–";
-
-/** A USDC amount, or "–" when the read behind it is not known. */
-export const usdcOr = (known: boolean, v: bigint, decimals = 2) => (known ? fmtUsdc(v, decimals) : NOT_LOADED);
-
-/** A token amount, or "–" when the read behind it is not known. */
-export const assetOr = (known: boolean, v: bigint, tokenDecimals: number, show = 6) => (known ? fmtAsset(v, tokenDecimals, show) : NOT_LOADED);
 
 /** Asset amount with up to 6 decimals shown, whatever the token's own decimals. */
 export function fmtAsset(v: bigint | undefined, tokenDecimals: number, show = 6) {

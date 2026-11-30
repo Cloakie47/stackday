@@ -65,6 +65,13 @@ export function giftsFor(all: ChainGift[], wallet: string | undefined) {
   };
 }
 
+/**
+ * USDC of the gifts this wallet received and opened. Opening buys that amount into the vault, so it counts
+ * as money put in: without it, a received gift would show as a gain on the dashboard.
+ */
+export const openedGiftUsdc = (received: Pick<ChainGift, "status" | "usdc">[]) =>
+  received.reduce((sum, g) => (g.status === STATUS.Opened ? sum + g.usdc : sum), 0n);
+
 /** Boxes the recipient can still open now. */
 export const openable = (received: ChainGift[], nowSeconds: number) => received.filter((g) => giftState(g, nowSeconds) === "pending");
 

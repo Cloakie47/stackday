@@ -24,7 +24,7 @@ import {
 } from "@/components/ui";
 import { payrollAbi } from "@/lib/abis";
 import { ADDR, ASSETS, SIP_FEE_BPS, assetByToken } from "@/lib/contracts";
-import { NOT_LOADED, assetForUsdc, fmtAsset, fmtHealth, fmtPct, fmtUsdc, intervalLabel, until } from "@/lib/format";
+import { assetForUsdc, fmtAsset, fmtHealth, fmtPct, fmtUsdc, intervalLabel, until } from "@/lib/format";
 import { useNames } from "@/lib/useAccount";
 import { usePortfolio } from "@/lib/usePortfolio";
 import { useTx, type Call } from "@/lib/useTx";
@@ -179,7 +179,7 @@ export default function PayPage() {
 
       <Card title="Claim your salary">
         {me && !p.known.claims ? (
-          <Empty>{p.loading ? "Loading your salary…" : `Could not load your salary (${NOT_LOADED}).`}</Empty>
+          <Empty>{p.loading ? "Loading your salary…" : `Could not load your salary.`}</Empty>
         ) : p.claims.length === 0 ? (
           <Empty>
             {me
@@ -290,7 +290,7 @@ export default function PayPage() {
 
       <Card title="Your payday plan">
         {me && !p.known.sipPlan ? (
-          <Empty>{p.loading ? "Loading your payday plan…" : `Could not load your payday plan (${NOT_LOADED}).`}</Empty>
+          <Empty>{p.loading ? "Loading your payday plan…" : `Could not load your payday plan.`}</Empty>
         ) : p.sipPlan.length === 0 ? (
           <Empty>No payday plan yet. Choose &quot;Every payday&quot; when you claim to set one.</Empty>
         ) : (

@@ -6,10 +6,10 @@ import { useState } from "react";
 import { erc20Abi } from "viem";
 import { useReadContracts } from "wagmi";
 import { useViewer } from "@/components/providers";
-import { AddressLink, AssetIcon, Badge, Button, Card, Field, MockBadge, Notice, PageHeader, Row, TxStatus } from "@/components/ui";
+import { AddressLink, AssetIcon, Badge, Button, Card, Field, MockBadge, Notice, PageHeader, Row, TxStatus, Known } from "@/components/ui";
 import { mockFeedAbi, mockStockAbi, mockSwapAbi, payrollAbi } from "@/lib/abis";
 import { ADDR, ASSETS } from "@/lib/contracts";
-import { fmtPrice, fmtUsdc, parseUsdc, usdcOr } from "@/lib/format";
+import { fmtPrice, fmtUsdc, parseUsdc } from "@/lib/format";
 import { usePortfolio } from "@/lib/usePortfolio";
 import { useTx, type Call } from "@/lib/useTx";
 import { BRAND } from "@/lib/brand";
@@ -204,7 +204,7 @@ export default function DemoPage() {
             Create payday
           </Button>
         </div>
-        <p className="mt-1.5 text-xs text-muted">Wallet: {usdcOr(p.known.wallet, p.walletUsdc)} USDC</p>
+        <p className="mt-1.5 text-xs text-muted">Wallet: <Known known={p.known.wallet}>{fmtUsdc(p.walletUsdc)}</Known> USDC</p>
       </Card>
 
       <Card title="Housekeeping" badge={<MockBadge />}>
