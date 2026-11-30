@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
 import { Badge, Button, Card, Field, FillAmount, InfoTip, LabelTip, Notice, Row, Spinner } from "@/components/ui";
-import { addPrivateRecord, fmt6, isCents, readyToReceive, recordsCsv, setRecordStatus, toCents, useLastPrivateStepAt, usePrivatePay, usePrivateRecords, type PrivateRecord, type PrivateStatus } from "@/lib/confidential";
-import { alreadyPaid, decideMode, itemOf, loadOrStartPayday, loadPayday, markSent, markStatus, paydayComplete, savePayday, storageWorks, unknownPayments, type Payday } from "@/lib/payday";
+import { addPrivateRecord, fmt6, isCents, readyToReceive, recordsCsv, replaceRecordTx, setRecordStatus, toCents, useLastPrivateStepAt, usePrivatePay, usePrivateRecords, type PrivateRecord, type PrivateStatus } from "@/lib/confidential";
+import { alreadyPaid, clearAsked, decideMode, hashUnknown, isWalletRejection, itemOf, loadOrStartPayday, loadPayday, markAsking, markSent, markStatus, paydayComplete, savePayday, storageWorks, unknownPayments, type Payday } from "@/lib/payday";
 import { fmtUsdc, parseUsdc, shortAddr } from "@/lib/format";
 
 type Member = { wallet: string; name: string; salary: string };
@@ -150,7 +150,13 @@ export function PayNow({
   /** Unpaid USDC in the employer's Payroll treasury: normal pay comes only from here. */
   treasury: bigint;
   /** Pays these people through the Payroll contract; `onSent` gets the hash before the receipt wait. Returns the hash (or true) on success. */
-  onPayNormally: (members: Member[], onSent: (hash: string) => void, onReplaced: (hash: string) => void) => Promise<boolean | string>;
+  onPayNormally: (
+    members: Member[],
+    onSent: (hash: string) => void,
+    onReplaced: (hash: string) => void,
+    onAsking: () => void,
+    onFailed: (e: unknown) => void,
+  ) => Promise<boolean | string>;
   /** Moves this much from the wallet into the treasury. */
   onFundTreasury: (amount: bigint) => Promise<unknown>;
 }) {
@@ -251,6 +257,7 @@ export function PayNow({
     setChecking(true);
     try {
       for (const it of unknown) {
+        if (hashUnknown(it)) continue; // no hash to look up: only the employer can resolve it
         const hash = it.txs[it.txs.length - 1] as `0x${string}`;
         try {
           const r = await publicClient.getTransactionReceipt({ hash });
@@ -274,12 +281,13 @@ export function PayNow({
 
   /** Only after the employer confirms their wallet shows it cancelled or failed: lets the person be paid again. */
   function markNotPaid(wallet: string, name: string, hash: string) {
+    const which = hash ? `The chain does not know transaction ${hash.slice(0, 10)}… right now.` : "The wallet returned no transaction for it.";
     const ok = window.confirm(
-      `Mark the payment to ${name} as not paid?\n\nOnly do this if your wallet shows it as cancelled or failed. The chain does not know transaction ${hash.slice(0, 10)}… right now. If it went through after all, ${name} would be paid twice.`,
+      `Mark the payment to ${name} as not paid?\n\nOnly do this if your wallet shows it as cancelled, failed or never sent. ${which} If it went through after all, ${name} would be paid twice.`,
     );
     if (!ok) return;
     updatePayday((p) => markStatus(p, wallet, "failed"));
-    setRecordStatus(address, hash, "failed");
+    if (hash) setRecordStatus(address, hash, "failed");
   }
 
   async function payAll() {
@@ -314,21 +322,32 @@ export function PayNow({
       if (normalList.length > 0) {
         setProgress({ done: 0, note: `Paying ${normalList.length} from your treasury` });
         let sentHash: string | undefined;
+        let asked = false;
         const ok = await onPayNormally(
           normalList,
           (hash) => {
-            const again = sentHash !== undefined;
+            const previous = sentHash;
             sentHash = hash;
             for (const m of normalList) {
               updatePayday((p) => markSent(p, m, amountOf(m), "normal", hash));
               // A wallet speed-up reports a new hash for the same payment: one record per person.
-              if (!again) addPrivateRecord(address, { at: Date.now(), kind: "paid", who: m.wallet, name: m.name, amount: fmt6(amountOf(m)), tx: hash, payday: day, private: false, status: "sent" });
+              if (!previous) addPrivateRecord(address, { at: Date.now(), kind: "paid", who: m.wallet, name: m.name, amount: fmt6(amountOf(m)), tx: hash, payday: day, private: false, status: "sent" });
             }
+            if (previous) replaceRecordTx(address, previous, hash);
           },
           (hash) => {
             // The wallet cancelled or replaced it: nobody was paid by it, so they can be paid again.
             for (const m of normalList) updatePayday((p) => markStatus(p, m.wallet, "failed"));
             setRecordStatus(address, hash, "failed");
+          },
+          () => {
+            // Saved before the wallet answers, so a send without a returned hash is never paid twice.
+            asked = true;
+            for (const m of normalList) updatePayday((p) => markAsking(p, m, amountOf(m), "normal"));
+          },
+          (e) => {
+            // Refused in the wallet: nothing was sent. Any other error after asking stays "sent, hash unknown".
+            if (asked && !sentHash && isWalletRejection(e)) for (const m of normalList) updatePayday((p) => clearAsked(p, m.wallet));
           },
         );
         if (ok && sentHash) {
@@ -351,6 +370,10 @@ export function PayNow({
             onConfirmed: (item, hash) => {
               updatePayday((p) => markStatus(p, item.to, "confirmed"));
               setRecordStatus(address, hash, "confirmed");
+            },
+            onAsking: (item) => updatePayday((p) => markAsking(p, { wallet: item.to, name: item.name }, item.amount, "private")),
+            onNoHash: (item, rejected) => {
+              if (rejected) updatePayday((p) => clearAsked(p, item.to));
             },
           },
         );
@@ -405,6 +428,7 @@ export function PayNow({
                   <input
                     type="checkbox"
                     className="h-4 w-4 accent-[var(--color-brand)]"
+                    aria-label={`Pay ${m.name || shortAddr(m.wallet)} privately`}
                     checked={priv}
                     disabled={!canToggle}
                     onChange={(e) => setPublicOverride((o) => ({ ...o, [key]: !e.target.checked }))}
@@ -427,8 +451,16 @@ export function PayNow({
           <Button size="sm" variant="secondary" disabled={busy || !publicClient} onClick={checkUnknown}>
             {checking ? "Checking…" : "Check now"}
           </Button>
+          {unknown.filter(hashUnknown).map((it) => (
+            <div key={`nohash-${it.wallet}`} className="flex w-full flex-wrap items-center justify-between gap-2 text-xs text-muted">
+              <span>Your wallet was asked to pay {it.name || shortAddr(it.wallet)} but returned no transaction. Check your wallet&apos;s activity. If nothing was sent:</span>
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => markNotPaid(it.wallet, it.name || shortAddr(it.wallet), "")}>
+                Mark as not paid
+              </Button>
+            </div>
+          ))}
           {unknown
-            .filter((it) => notFound[(it.txs[it.txs.length - 1] ?? "").toLowerCase()])
+            .filter((it) => !hashUnknown(it) && notFound[(it.txs[it.txs.length - 1] ?? "").toLowerCase()])
             .map((it) => (
               <div key={it.wallet} className="flex w-full flex-wrap items-center justify-between gap-2 text-xs text-muted">
                 <span>The chain does not know the payment to {it.name || shortAddr(it.wallet)}. If your wallet shows it cancelled or failed:</span>

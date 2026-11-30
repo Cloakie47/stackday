@@ -16,7 +16,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWalletClient } from "wagmi";
 import type { ConfidentialTransferClient as Client } from "@fairblock/stabletrust";
 import { ADDR, CHAIN_ID } from "./contracts";
-import { isCall } from "./payday";
+import { isCall, isWalletRejection } from "./payday";
 import { signerForWallet } from "./walletChain";
 
 /** Fairblock state lives on the real Base Sepolia chain, so reads always go there. */
@@ -129,6 +129,18 @@ export function addPrivateRecord(address: string | undefined, r: PrivateRecord) 
     /* private window: not recorded */
   }
 }
+/** A wallet speed-up replaced `oldTx` with `newTx`: the records follow the new hash. */
+export function replaceRecordTx(address: string | undefined, oldTx: string, newTx: string) {
+  if (!address) return;
+  try {
+    const all = loadPrivateRecords(address).map((r) => (r.tx?.toLowerCase() === oldTx.toLowerCase() ? { ...r, tx: newTx } : r));
+    window.localStorage.setItem(RECORDS_KEY(address), JSON.stringify(all));
+    window.dispatchEvent(new Event(RECORDS_EVENT));
+  } catch {
+    /* private window: not recorded */
+  }
+}
+
 /** Updates the status of every record of this payday and transaction (one tx can pay several people). */
 export function setRecordStatus(address: string | undefined, tx: string, status: NonNullable<PrivateRecord["status"]>) {
   if (!address) return;
@@ -380,7 +392,14 @@ export function usePrivatePay(address: string | undefined) {
     payMany: (
       items: { to: string; amount: bigint; name?: string }[],
       onProgress: (done: number, note: string) => void,
-      hooks: { onSent: (item: { to: string; amount: bigint; name?: string }, hash: string) => void; onConfirmed: (item: { to: string; amount: bigint; name?: string }, hash: string) => void },
+      hooks: {
+        onSent: (item: { to: string; amount: bigint; name?: string }, hash: string) => void;
+        onConfirmed: (item: { to: string; amount: bigint; name?: string }, hash: string) => void;
+        /** The wallet is about to be asked for this payment. */
+        onAsking?: (item: { to: string; amount: bigint; name?: string }) => void;
+        /** The wallet was asked but no hash came back; `rejected` when the person clearly refused. */
+        onNoHash?: (item: { to: string; amount: bigint; name?: string }, rejected: boolean) => void;
+      },
     ) =>
       act(
         "Paying your team privately",
@@ -399,13 +418,27 @@ export function usePrivatePay(address: string | undefined) {
             let sent: string | undefined;
             // The SDK may first send other transactions through this signer (for example applying a
             // pending balance, or a fee approval). Only the private payment itself is recorded.
+            let asked = false;
+            s.onAsking = (tx) => {
+              if (!isCall(tx.data, sel)) return;
+              asked = true;
+              hooks.onAsking?.(items[i]);
+            };
             s.onSent = (hash, tx) => {
               if (!isCall(tx.data, sel)) return;
               sent = hash;
               hooks.onSent(items[i], hash);
             };
-            const r = await c.confidentialTransfer(s, items[i].to, ADDR.usdc, items[i].amount, { waitForFinalization: false });
-            s.onSent = undefined;
+            let r: unknown;
+            try {
+              r = await c.confidentialTransfer(s, items[i].to, ADDR.usdc, items[i].amount, { waitForFinalization: false });
+            } catch (e) {
+              if (asked && !sent) hooks.onNoHash?.(items[i], isWalletRejection(e));
+              throw e;
+            } finally {
+              s.onSent = undefined;
+              s.onAsking = undefined;
+            }
             // The SDK returns once the transfer is mined and succeeded. If the filter ever missed the
             // payment's own send, record it now from the receipt, so it can never go unrecorded.
             const hash = sent ?? txHash(r);

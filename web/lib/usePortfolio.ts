@@ -193,6 +193,8 @@ export function usePortfolio(user: Address | undefined) {
   return {
     user,
     loading: base.isLoading || detail.isLoading,
+    /** True when the main reads failed: amounts shown would be wrong, so money actions must wait. */
+    readFailed: base.isError || detail.isError,
     vault: hasVault ? vault! : undefined,
     predictedVault,
     positions,

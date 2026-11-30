@@ -70,6 +70,10 @@ export function useTx() {
         onSent?: (hash: `0x${string}`) => void;
         /** The wallet cancelled or replaced a sent transaction, so it did not run. */
         onReplaced?: (hash: `0x${string}`) => void;
+        /** Right before the wallet is asked to sign a step (after the simulation and gas estimate). */
+        onAsking?: () => void;
+        /** The run failed; `e` says why (for example the person refused in the wallet). */
+        onFailed?: (e: unknown) => void;
       } = {},
     ) => {
       if (!address || !publicClient) {
@@ -117,6 +121,7 @@ export function useTx() {
           };
           await publicClient.simulateContract(request);
           const gas = await publicClient.estimateContractGas(request);
+          opts.onAsking?.();
           hash = await writeContractAsync(
             pinnedToChain({
             address: request.address,
@@ -151,6 +156,7 @@ export function useTx() {
         return hash ?? true;
       } catch (e) {
         setState({ busy: false, error: explainTxError(e), hash, hashes });
+        opts.onFailed?.(e);
         return false;
       }
     },

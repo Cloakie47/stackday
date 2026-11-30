@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { alreadyPaid, decideMode, isCall, loadOrStartPayday, loadPayday, markSent, markStatus, newPayday, paydayComplete, savePayday, storageWorks, unknownPayments, type Member } from "./payday.ts";
+import { alreadyPaid, clearAsked, decideMode, hashUnknown, isCall, isWalletRejection, itemOf, markAsking, loadOrStartPayday, loadPayday, markSent, markStatus, newPayday, paydayComplete, savePayday, storageWorks, unknownPayments, type Member } from "./payday.ts";
 
 const BOSS = "0x00000000000000000000000000000000000B0551";
 const A = "0x000000000000000000000000000000000000000A";
@@ -131,4 +131,36 @@ test("loadOrStartPayday: continues the saved payday, starts one only when none i
   assert.deepEqual(fresh.items, {});
   assert.ok(fresh.id > 42);
   delete (globalThis as { window?: unknown }).window;
+});
+
+test("a wallet that sends but returns no hash can never cause a second payment", () => {
+  let p = newPayday(BOSS, 1);
+  p = markAsking(p, { wallet: A }, 1n, "normal");
+  assert.equal(alreadyPaid(p, A), true, "asked: not paid again");
+  assert.equal(unknownPayments(p).length, 1, "blocks Pay all");
+  assert.equal(hashUnknown(p.items[A.toLowerCase()]!), true);
+  p = markSent(p, { wallet: A }, 1n, "normal", "0x1");
+  assert.equal(hashUnknown(p.items[A.toLowerCase()]!), false, "the hash arrives");
+});
+
+test("a clear refusal in the wallet removes the entry; a retry of a failed payment goes back to failed", () => {
+  let p = markAsking(newPayday(BOSS, 1), { wallet: A }, 1n, "private");
+  p = clearAsked(p, A);
+  assert.equal(itemOf(p, A), undefined, "first attempt refused: nothing recorded");
+  let q = markStatus(markSent(newPayday(BOSS, 1), { wallet: A }, 1n, "private", "0x1"), A, "failed");
+  q = markAsking(q, { wallet: A }, 1n, "private");
+  q = clearAsked(q, A);
+  assert.equal(itemOf(q, A)?.status, "failed");
+  const confirmed = markStatus(markSent(newPayday(BOSS, 1), { wallet: A }, 1n, "normal", "0x1"), A, "confirmed");
+  assert.equal(clearAsked(confirmed, A), confirmed, "never touches a confirmed payment");
+});
+
+test("isWalletRejection: only a clear refusal counts", () => {
+  assert.equal(isWalletRejection({ code: 4001, message: "x" }), true);
+  assert.equal(isWalletRejection({ code: "ACTION_REJECTED" }), true);
+  assert.equal(isWalletRejection(new Error("User rejected the request.")), true);
+  assert.equal(isWalletRejection({ cause: { code: 4001 } }), true);
+  assert.equal(isWalletRejection(new Error("HTTP request failed")), false);
+  assert.equal(isWalletRejection(new Error("transaction underpriced")), false);
+  assert.equal(isWalletRejection(undefined), false);
 });
