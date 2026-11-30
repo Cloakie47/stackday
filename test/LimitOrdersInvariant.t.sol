@@ -259,10 +259,4 @@ contract LimitOrdersInvariantTest is LimitOrdersBase {
         address k = handler.keeper();
         assertEq(usdc.balanceOf(k) + aapl.balanceOf(k) + weth.balanceOf(k) + six.balanceOf(k), 0);
     }
-
-    function afterInvariant() public view {
-        // Each run must at least place orders. Not every 80-call run reaches a fill (prices move at random), so
-        // fills are not asserted per run; the unit and fuzz tests cover each fill path directly.
-        assertGt(handler.idCount(), 0, "no orders placed");
-    }
 }

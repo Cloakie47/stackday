@@ -350,11 +350,17 @@ function Orders({ lo }: { lo: Address }) {
   }
 
   // Cancel (also used to clear an expired order), then set each approval down to what the other open orders need.
-  const cancel = (o: Order) =>
-    act(
+  // A sell or take profit holds nothing: its holdings were moved to the wallet when it was placed and stay there.
+  const cancel = (o: Order) => {
+    const held = o.kind === KIND.LimitBuy ? [] : tokensOf(o).map((t) => assetOf(t)?.symbol ?? "holding");
+    const where = held.length
+      ? ` Your ${held.join(", ")} stays in your wallet, not your vault, so it is not collateral: use "Move into your vault" below to put it back.`
+      : "";
+    return act(
       (f) => [cancelCall(lo, o.id), ...approvals(f, tokensOf(o).map((t) => ({ token: t, amount: 0n })), o.id)],
-      o.state === STATE.Expired ? "Expired order cleared and its approval lowered." : "Order cancelled. Nothing was sold or bought.",
+      (o.state === STATE.Expired ? "Expired order cleared and its approval lowered." : "Order cancelled. Nothing was sold or bought.") + where,
     );
+  };
 
   const cancelAll = () =>
     act(
@@ -605,7 +611,7 @@ function Orders({ lo }: { lo: Address }) {
                       {o.soldMask > 0n && ` · ${o.legs.filter((_, i) => (o.soldMask & (1n << BigInt(i))) !== 0n).length} of ${o.legs.length} sold`}
                     </div>
                   )}
-                  <div className="mt-1 text-xs text-faint">
+                  <div className="mt-1 text-xs text-muted">
                     Order #{String(o.id)}
                     {live ? ` · expires ${until(o.expiresAt, now)}` : ""}
                   </div>
@@ -631,7 +637,9 @@ function Orders({ lo }: { lo: Address }) {
 
       {strays.length > 0 && (
         <div className="mt-4 rounded-2xl border border-line p-3">
-          <p className="text-xs text-muted">In your wallet and not in any open order:</p>
+          <p className="text-xs text-muted">
+            In your wallet, not your vault, and not in any open order (for example after a sell was cancelled or expired). While it is there it is not collateral.
+          </p>
           <div className="mt-2 flex flex-wrap gap-2">
             {strays.map((x) => (
               <Button key={x.asset.symbol} size="sm" variant="secondary" disabled={busy} onClick={() => backToVault(x)}>

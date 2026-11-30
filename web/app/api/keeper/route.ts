@@ -131,6 +131,15 @@ export async function GET(request: Request) {
     try {
       await runDueOrders({
         nextId: async () => (await pub.readContract({ address: limitOrders, abi: limitOrdersAbi, functionName: "nextId" })) as bigint,
+        statesOf: async (ids) =>
+          (
+            (await pub.multicall({
+              allowFailure: false,
+              contracts: ids.map((id) => ({ address: limitOrders, abi: limitOrdersAbi, functionName: "stateOf", args: [id] }) as const),
+            })) as number[]
+          ).map(Number),
+        // Moves on every 15 minutes, so each run starts somewhere else in the list of live orders.
+        start: Math.floor(started / 900_000),
         ordersOf: async (ids) => {
           const r = await pub.multicall({
             allowFailure: false,
