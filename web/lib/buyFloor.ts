@@ -21,5 +21,7 @@ export function buyFloor(
 ): bigint | null {
   if (!priceUsable(updatedAt, nowS, net)) return null;
   if (!price || price <= 0n) return net.maxPriceAgeS === null ? 0n : null;
-  return (assetForUsdc(netUsdc, price, decimals) * (10_000n - slippageBps)) / 10_000n;
+  const floor = (assetForUsdc(netUsdc, price, decimals) * (10_000n - slippageBps)) / 10_000n;
+  // On mainnet a buy too small to have a non-zero floor is refused rather than sent with minOut 0.
+  return floor === 0n && net.maxPriceAgeS !== null ? null : floor;
 }

@@ -161,6 +161,27 @@ contract MainnetRehearsalTest is Test {
         assertEq(usdc.balanceOf(aliceBank), 900 * U);
     }
 
+    /// What the app sends when the price is stale (weekend): an impossible floor. Payroll skips the buy and pays
+    /// that share in USDC, so the salary is never stuck and nothing is bought at a bad price.
+    function test_rehearsal_impossibleFloorSkipsBuy_paysAllInUsdc() public {
+        d = script.deploy(A_REAL_SAFE, deployer);
+        Payroll payroll = Payroll(d.payroll);
+        deal(address(usdc), employer, 1000 * U);
+        vm.prank(employer);
+        usdc.approve(d.payroll, 1000 * U);
+        address[] memory who = new address[](1);
+        uint256[] memory amt = new uint256[](1);
+        who[0] = alice;
+        amt[0] = 1000 * U;
+        vm.prank(employer);
+        uint256 runId = payroll.depositAndCreateRun(1000 * U, who, amt);
+        vm.prank(alice);
+        payroll.claimWithSip(runId, aliceBank, address(aaplc), 2000, type(uint256).max);
+        assertEq(usdc.balanceOf(aliceBank), 1000 * U, "the 20% buy was skipped and paid in USDC");
+        assertEq(aaplc.balanceOf(VaultFactory(d.factory).predictVault(alice)), 0);
+        assertEq(usdc.balanceOf(d.payroll), 0);
+    }
+
     // ------------------------------------------------------------------------------- deploy guards
 
     function test_guard_refusesEveryOtherChain() public {

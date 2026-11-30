@@ -17,7 +17,7 @@ Status: **prepared, not deployed.** Nothing in this document has been sent to Ba
 - **GiftBox and any yield adapter are not deployed.** `VaultFactory.yieldAdapter` is zero, so earn is off.
 - Fees (issue #108 model): recurring 10 bps (`Payroll.sipFeeBps`, charged only on an employee's own "every payday" plan, which the app does not offer on mainnet), borrow 0, earn 0. A one-time buy at claim is free. In practice the pilot earns nothing.
 - Fee wallet: `FEE_WALLET` env variable. Refused when zero, the deployer, USDC, AAPLc, any `0xb2...` native stock token, Morpho, the feed or the pool, an address with no code, anything that answers `totalSupply()`, or anything that is not a Safe with threshold 2 or more.
-- Price age: 26 hours. Stock feeds stop updating when the market closes, so from Friday evening to Monday (and on US holidays) the AAPL price is older than 26 hours. On Sunday November 29, 2026 (block 63,981,722) it was 53 hours old. **No pilot contract checks price age on-chain** (Payroll has no price check; only SipRouter and GiftBox do, and neither is deployed). The 26 hours live in two places: the script refuses to deploy with a stale feed, and the app refuses to prepare a buy with a price older than 26 hours (the salary can still be claimed in USDC).
+- Price age: 26 hours. Stock feeds stop updating when the market closes, so from Friday evening to Monday (and on US holidays) the AAPL price is older than 26 hours. On Sunday November 29, 2026 (block 63,981,722) it was 53 hours old. **No pilot contract checks price age on-chain** (Payroll has no price check; only SipRouter and GiftBox do, and neither is deployed). The 26 hours live in two places: the script refuses to deploy with a stale feed, and when the price is older than 26 hours (or missing) the app sends an impossible minimum for that buy, so Payroll skips it and pays that share in USDC (proven on the fork in `test_rehearsal_impossibleFloorSkipsBuy_paysAllInUsdc`). This is an app rule only: a caller using the contract directly can still pass minOut 0.
 - Shortest payroll rhythm: 1 day (`minScheduleInterval`).
 - Output: a dry run writes `deployments/base-mainnet.DRY-RUN.json` (simulated addresses, `"dryRun": true`, git-ignored). Only a broadcast writes `DEPLOYMENTS_FILE` (default `deployments/base-mainnet.json`). Any path containing "sepolia" is refused, so `deployments/base-sepolia.json` can never be overwritten.
 - The deployer is read from `--sender` / `--account` / `--ledger`. The script never reads a private key. Foundry's placeholder sender is refused.
@@ -30,6 +30,10 @@ Status: **prepared, not deployed.** Nothing in this document has been sent to Ba
 - Every send (`useTx`) is refused when the wallet is on another network, and the batch path checks the wallet's live chain right before signing.
 - Hidden on mainnet (nav link removed and the page answers 404 on the server): Invest, Themes, Gifts, Testnet tools (demo). The chat dock is not rendered and `/api/chat` answers 404. `/api/keeper` and `/api/gifts` answer 404. "Every payday" is not offered at claim. Private pay panels are not rendered.
 - Mock-only reads (`frozen`, `transfersPaused`) are not made on mainnet. "Market closed" comes from the price age.
+- With an emergency rule set, the claim always sends a floor for the rule's asset, even when no share is chosen, because the rule can switch on between the page's read and the block.
+- Borrow and Risk show a "not deployed" notice when the network has no lending market (the placeholder), instead of crashing the build.
+- Private pay (Fairblock) refuses every step off Base Sepolia, and its dashboard panels are hidden. The research paywall is off on mainnet.
+- A Sepolia RPC in `NEXT_PUBLIC_RPC_URL` stops a mainnet build.
 
 ## Commands for Justin (nothing here sends a transaction)
 

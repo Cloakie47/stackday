@@ -107,3 +107,17 @@ test("mainnet buys need a price at most 26 hours old; testnet keeps accepting th
   assert.equal(priceUsable(BigInt(now - 30 * 86400), now, sepolia), true);
   assert.equal(priceUsable(undefined, now, sepolia), true);
 });
+
+test("a Sepolia RPC override in a mainnet build stops it; a mainnet or local override is fine", () => {
+  assert.throws(() => rpcUrlsFor(mainnet, "https://sepolia.base.org"), /Sepolia RPC/);
+  assert.throws(() => rpcUrlsFor(mainnet, "https://base-sepolia.g.alchemy.com/v2/x"), /Sepolia RPC/);
+  assert.deepEqual(rpcUrlsFor(mainnet, "https://base-mainnet.example.org"), ["https://base-mainnet.example.org"]);
+  assert.deepEqual(rpcUrlsFor(sepolia, "https://sepolia.base.org"), ["https://sepolia.base.org"]);
+});
+
+test("a deployment file without USDC is incomplete; a price up to 60 s in the future is clock skew, more is refused", () => {
+  assert.match(deploymentProblem(withDeployment(mainnet, { ...REAL, usdc: undefined })) ?? "", /incomplete/);
+  const now = 1_795_626_375;
+  assert.equal(priceUsable(BigInt(now + 60), now, mainnet), true);
+  assert.equal(priceUsable(BigInt(now + 61), now, mainnet), false);
+});

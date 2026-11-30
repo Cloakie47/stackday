@@ -117,6 +117,10 @@ export function deploymentProblem(net: Network = NETWORK): string | null {
 
 /** RPC addresses to use: an explicit override (a local fork for click-testing) alone, else the network's list. */
 export function rpcUrlsFor(net: Network = NETWORK, override: string | undefined = process.env.NEXT_PUBLIC_RPC_URL): readonly string[] {
+  // A testnet RPC left in the mainnet build would make the app read Sepolia while the wallet signs on Base.
+  if (override && net.isMainnet && /sepolia/i.test(override)) {
+    throw new Error(`NEXT_PUBLIC_RPC_URL points at a Sepolia RPC but NEXT_PUBLIC_NETWORK is ${net.name}.`);
+  }
   return override ? [override] : net.rpcUrls;
 }
 

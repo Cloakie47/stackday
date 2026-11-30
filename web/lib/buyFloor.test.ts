@@ -32,3 +32,8 @@ test("18-decimal assets use their own decimals", () => {
   // 100 USDC of a $1,000 asset with 18 decimals: 0.1 tokens, floor 0.099.
   assert.equal(buyFloor(100_000_000n, 100_000_000_000n, BigInt(now), 18, now, mainnet), 99_000_000_000_000_000n);
 });
+
+test("mainnet never returns a floor of 0: a dust buy is refused; testnet keeps 0", () => {
+  assert.equal(buyFloor(1n, price, BigInt(now), 8, now, mainnet), null);
+  assert.equal(buyFloor(1n, price, BigInt(now), 8, now, sepolia), 0n);
+});

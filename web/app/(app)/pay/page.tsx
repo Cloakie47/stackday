@@ -22,7 +22,7 @@ import {
   splitColor,
 } from "@/components/ui";
 import { payrollAbi } from "@/lib/abis";
-import { ADDR, ASSETS, SIP_FEE_BPS, assetByToken } from "@/lib/contracts";
+import { ADDR, ASSETS, MAX_UINT, SIP_FEE_BPS, assetByToken } from "@/lib/contracts";
 import { assetForUsdc, fmtAsset, fmtHealth, fmtPct, fmtUsdc, intervalLabel, until } from "@/lib/format";
 import { useNames } from "@/lib/useAccount";
 import { usePortfolio, type Position } from "@/lib/usePortfolio";
@@ -91,7 +91,11 @@ export default function PayPage() {
   );
   const sipUsdc = legs.reduce((a, l) => a + l.usdc, 0n);
   /** Legs whose price may not be used for a buy right now (only ever on mainnet: missing or older than 26 hours). */
+  const rulePos = p.emergencyRule ? p.positions.find((x) => x.asset.token.toLowerCase() === p.emergencyRule!.asset.toLowerCase()) : undefined;
   const stale = now > 0 ? legs.filter((l) => l.usdc > 0n && minOut(l.usdc, l.pos, frequency === "always", now) === null) : [];
+  // The emergency rule's buy is skipped the same way when its asset has no usable price.
+  if (now > 0 && p.emergencyActive && rulePos && amount > 0n && !stale.some((l) => l.pos === rulePos) && minOut(amount, rulePos, false, now) === null)
+    stale.push({ pos: rulePos } as (typeof legs)[number]);
   const feeUsdc = legs.reduce((a, l) => a + l.fee, 0n);
 
 
@@ -101,15 +105,18 @@ export default function PayPage() {
     const bps = legs.map((l) => l.bps);
     const nowS = Math.floor(Date.now() / 1000);
     let mins = legs.map((l) => minOut(l.usdc, l.pos, frequency === "always", nowS));
-    if (p.emergencyActive && p.emergencyRule) {
-      // The contract sends the whole SIP share to the loan's asset, so only that minimum applies.
+    if (p.emergencyRule && (p.emergencyActive || mins.length === 0)) {
+      // The contract sends the whole SIP share to the loan's asset, so only that minimum applies. With a rule
+      // set and no share chosen, still send its floor: the rule can switch on between this read and the
+      // block, and the contract would otherwise buy with minOut 0.
       const rule = p.emergencyRule;
       const pos = p.positions.find((x) => x.asset.token.toLowerCase() === rule.asset.toLowerCase());
       const share = BigInt(Math.round(total * 100)) > rule.bps ? BigInt(Math.round(total * 100)) : rule.bps;
       mins = [pos ? minOut((amount * share) / 10_000n, pos, frequency === "always", nowS) : null];
     }
-    // Never send a buy without a usable price floor (mainnet: price missing or older than 26 hours).
-    if (mins.some((m) => m === null)) return;
+    // No usable price (mainnet: missing or older than 26 hours): never send minOut 0. An impossible floor
+    // makes Payroll skip that buy (its try/catch) and pay that share in USDC instead.
+    const floors = mins.map((m) => m ?? MAX_UINT);
     const calls: Call[] = [];
     if (frequency === "always") {
       const same =
@@ -123,14 +130,14 @@ export default function PayPage() {
           functionName: "setSipPlanMany",
           args: [tokens, bps],
         });
-      calls.push({ label: "Claim salary", address: ADDR.payroll, abi: payrollAbi, functionName: "claimMany", args: [claim.runId, to, mins as bigint[]] });
+      calls.push({ label: "Claim salary", address: ADDR.payroll, abi: payrollAbi, functionName: "claimMany", args: [claim.runId, to, floors] });
     } else {
       calls.push({
         label: "Claim salary",
         address: ADDR.payroll,
         abi: payrollAbi,
         functionName: "claimWithSipMany",
-        args: [claim.runId, to, tokens, bps, mins as bigint[]],
+        args: [claim.runId, to, tokens, bps, floors],
       });
     }
     await tx.run(calls, "Salary claimed.");
@@ -285,12 +292,12 @@ export default function PayPage() {
 
             {stale.map((l) => (
               <Notice key={`stale-${l.pos.asset.symbol}`} tone="warn">
-                The {l.pos.asset.name} price is older than 26 hours (the stock market is closed) or missing, so no buy can be sent
-                now. Set the share to 0% to claim everything in USDC, or claim when the market is open.
+                The {l.pos.asset.name} price is older than 26 hours (the stock market is closed) or missing, so that buy is
+                skipped and its share is paid to you in USDC. Claim when the market is open to buy.
               </Notice>
             ))}
 
-            <Button size="lg" className="w-full sm:w-auto" disabled={!viewer.canAct || tx.state.busy || !isAddress(to) || stale.length > 0} onClick={submit}>
+            <Button size="lg" className="w-full sm:w-auto" disabled={!viewer.canAct || tx.state.busy || !isAddress(to)} onClick={submit}>
               Claim {fmtUsdc(amount)} USDC
             </Button>
           </div>

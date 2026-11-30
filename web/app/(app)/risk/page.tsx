@@ -1,5 +1,6 @@
 "use client";
 
+import { NotDeployed } from "@/components/not-deployed";
 import { AssetSelect } from "@/components/asset-select";
 import { LearnMore } from "@/components/learn-more";
 import Link from "next/link";
@@ -41,7 +42,13 @@ function status(health: number) {
 /** Dollars with thousands separators and two decimals, for display only. */
 const usd2 = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export default function RiskPage() {
+/** No lending market on this network (the Base mainnet placeholder): nothing to show, and no crash on build. */
+export default function RiskPageGate() {
+  if (BORROWABLE.length === 0) return <NotDeployed />;
+  return <RiskPage />;
+}
+
+function RiskPage() {
   const personal = useAccountState().mode === "personal";
   const viewer = useViewer();
   const p = usePortfolio(viewer.address);
