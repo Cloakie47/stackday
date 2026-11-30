@@ -129,6 +129,11 @@ export function addPrivateRecord(address: string | undefined, r: PrivateRecord) 
     /* private window: not recorded */
   }
 }
+/** A payment the employer confirmed went through although the wallet returned no hash: kept in the history. */
+export function recordPaidWithoutHash(address: string | undefined, p: { wallet: string; name?: string; amount: bigint; private: boolean; payday: number }) {
+  addPrivateRecord(address, { at: Date.now(), kind: "paid", who: p.wallet, name: p.name, amount: fmt6(p.amount), payday: p.payday, private: p.private, status: "confirmed" });
+}
+
 /** A wallet speed-up replaced `oldTx` with `newTx`: the records follow the new hash. */
 export function replaceRecordTx(address: string | undefined, oldTx: string, newTx: string) {
   if (!address) return;
@@ -457,7 +462,17 @@ export function usePrivatePay(address: string | undefined) {
      * private balance to Stackday's own Fairblock account, so the amount stays encrypted. Never a
      * public transfer. Hooks report the hash when sent and when mined, for the payday record.
      */
-    payFee: (amount: bigint, hooks: { onSent: (hash: string) => void; onConfirmed: (hash: string) => void }) =>
+    payFee: (
+      amount: bigint,
+      hooks: {
+        onSent: (hash: string) => void;
+        onConfirmed: (hash: string) => void;
+        /** The wallet is about to be asked for the fee transfer. */
+        onAsking?: () => void;
+        /** The wallet was asked but no hash came back; `rejected` when the person clearly refused. */
+        onNoHash?: (rejected: boolean) => void;
+      },
+    ) =>
       act(
         "Paying Stackday's 0.1% private payroll fee",
         async (c, s) => {
@@ -471,14 +486,29 @@ export function usePrivatePay(address: string | undefined) {
           if (bal.spendable < amount) throw new Error(`Your private balance holds ${fmt6(bal.spendable)} USDC; the fee is ${fmt6(amount)}. It is kept as unpaid and collected later.`);
           const sel = transferSelector(c);
           let sent: string | undefined;
+          let asked = false;
+          s.onAsking = (tx) => {
+            if (!isCall(tx.data, sel)) return;
+            asked = true;
+            hooks.onAsking?.();
+          };
           s.onSent = (hash, tx) => {
             if (!isCall(tx.data, sel)) return;
             sent = hash;
             hooks.onSent(hash);
           };
-          const r = await c.confidentialTransfer(s, FEE_RECIPIENT, ADDR.usdc, amount, { waitForFinalization: false });
-          s.onSent = undefined;
+          let r: unknown;
+          try {
+            r = await c.confidentialTransfer(s, FEE_RECIPIENT, ADDR.usdc, amount, { waitForFinalization: false });
+          } catch (e) {
+            if (asked && !sent) hooks.onNoHash?.(isWalletRejection(e));
+            throw e;
+          } finally {
+            s.onSent = undefined;
+            s.onAsking = undefined;
+          }
           const hash = sent ?? txHash(r);
+          if (!sent && hash) hooks.onSent(hash);
           if (hash) hooks.onConfirmed(hash);
           await waitForFairblock(me);
           await readBalance(c, s);

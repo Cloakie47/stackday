@@ -49,7 +49,7 @@ A redeploy creates new Payroll, VaultFactory, SipRouter, mock tokens, mock feeds
    First keep the old file: `Copy-Item deployments/base-sepolia.json deployments/base-sepolia-v13-retired.json`. Then
    `forge script script/Deploy.s.sol --rpc-url base_sepolia --broadcast --slow` (writes `deployments/base-sepolia.json`).
 5. `forge script script/DeployGifts.s.sol --rpc-url base_sepolia --broadcast --slow` (adds GiftBox and the sell desk to the same file). Set `SELL_DESK_RESERVE=10000000` first for a 10 test USDC desk.
-5b. Limit orders (#112), only after step 5, because they sell through the new sell desk:
+5b. Limit orders (#112), only after step 5, because they sell through the new sell desk (full steps in `docs/LIMIT-ORDERS-DEPLOY.md`, added by #112):
    - optional dry run: `forge script script/DeployLimitOrders.s.sol --rpc-url base_sepolia` (writes nothing)
    - deploy: `forge script script/DeployLimitOrders.s.sol --rpc-url base_sepolia --broadcast --slow`. It reads `deployments/base-sepolia.json` and writes only `deployments/base-sepolia-limit-orders.json`.
    - step 6's `gen-abis.py` merges that file into `web/lib/deployment.json` while it matches the current deployment; commit both files.

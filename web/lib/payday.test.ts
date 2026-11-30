@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { alreadyPaid, clearAsked, decideMode, hashUnknown, isCall, isWalletRejection, itemOf, markAsking, loadOrStartPayday, loadPayday, markSent, markStatus, newPayday, paydayComplete, savePayday, storageWorks, unknownPayments, type Member } from "./payday.ts";
+import { alreadyPaid, clearAsked, decideMode, feeOutcome, newAttemptId, feeUnknown, hashUnknown, markOutcome, resolveAsked, resolveFeeAsked, setFee, isCall, isWalletRejection, itemOf, markAsking, loadOrStartPayday, loadPayday, markSent, markStatus, newPayday, paydayComplete, savePayday, storageWorks, unknownPayments, type Member } from "./payday.ts";
 
 const BOSS = "0x00000000000000000000000000000000000B0551";
 const A = "0x000000000000000000000000000000000000000A";
@@ -163,4 +163,113 @@ test("isWalletRejection: only a clear refusal counts", () => {
   assert.equal(isWalletRejection(new Error("HTTP request failed")), false);
   assert.equal(isWalletRejection(new Error("transaction underpriced")), false);
   assert.equal(isWalletRejection(undefined), false);
+});
+
+test("Justin's repro: a retry of a failed payment that returns no hash stays unknown, so it is never paid twice", () => {
+  let p = markStatus(markSent(newPayday(BOSS, 1), { wallet: A }, 1n, "normal", "0x1"), A, "failed");
+  p = markAsking(p, { wallet: A }, 1n, "normal");
+  const it = p.items[A.toLowerCase()]!;
+  assert.equal(hashUnknown(it), true, "the old reverted hash 0x1 does not count for this attempt");
+  assert.equal(alreadyPaid(p, A), true);
+  assert.equal(unknownPayments(p).length, 1, "Pay all stays blocked");
+  // "Check now" only looks up attempts that have their own hash, so nothing marks it failed again.
+  const checkable = unknownPayments(p).filter((i) => !hashUnknown(i));
+  assert.equal(checkable.length, 0);
+  // When the new hash arrives, the attempt is known again and can be looked up.
+  p = markSent(p, { wallet: A }, 1n, "normal", "0x2");
+  assert.equal(hashUnknown(p.items[A.toLowerCase()]!), false);
+  assert.deepEqual(p.items[A.toLowerCase()]!.txs, ["0x1", "0x2"]);
+});
+
+test("clearAsked only undoes an attempt that is still asking", () => {
+  const sentWithHash = markSent(newPayday(BOSS, 1), { wallet: A }, 1n, "normal", "0x1");
+  assert.equal(clearAsked(sentWithHash, A), sentWithHash, "a sent payment with its hash is never cleared");
+});
+
+test("a fee transfer asked with no hash blocks a second fee", () => {
+  const p = setFee(newPayday(BOSS, 1), { amount: "10000", carried: [], status: "sent", txs: ["0xold"], asking: true });
+  assert.equal(feeUnknown(p), true);
+});
+
+test("two tabs: a late result for the OLD attempt never fails the new one (no double pay)", () => {
+  // A was sent as 0x1, which reverted; tab A retried and the wallet returned no hash.
+  let p = markStatus(markSent(newPayday(BOSS, 1), { wallet: A }, 1n, "private", "0x1"), A, "failed");
+  p = markAsking(p, { wallet: A }, 1n, "private");
+  // Tab B's slow Check now on 0x1 comes back "reverted":
+  const late = markOutcome(p, A, "0x1", "failed");
+  assert.equal(late, p, "ignored: the stored entry is a newer attempt");
+  assert.equal(alreadyPaid(late, A), true);
+  // A stale "Mark as not paid" for 0x1 is ignored too.
+  assert.equal(markOutcome(p, A, "0x1", "failed"), p);
+});
+
+test("markOutcome settles only the attempt whose hash it looked up", () => {
+  let p = markSent(newPayday(BOSS, 1), { wallet: A }, 1n, "normal", "0x1");
+  p = markSent(p, { wallet: A }, 1n, "normal", "0x2"); // a speed-up
+  assert.equal(markOutcome(p, A, "0x1", "failed"), p, "the replaced hash does not decide");
+  assert.equal(markOutcome(p, A, "0x2", "confirmed").items[A.toLowerCase()]!.status, "confirmed");
+});
+
+test("resolveAsked: the employer's answer applies only to the same hashless attempt", () => {
+  let p = markStatus(markSent(newPayday(BOSS, 1), { wallet: A }, 1n, "private", "0x1"), A, "failed");
+  p = markAsking(p, { wallet: A }, 1n, "private");
+  const n = p.items[A.toLowerCase()]!.attempt;
+  assert.equal(resolveAsked(p, A, n, true).items[A.toLowerCase()]!.status, "confirmed", "it went through: paid");
+  assert.equal(resolveAsked(p, A, n, false).items[A.toLowerCase()]!.status, "failed", "not paid: can be paid again");
+  assert.equal(resolveAsked(p, A, "some-other-attempt", false), p, "a click about a different attempt is ignored");
+  const withHash = markSent(p, { wallet: A }, 1n, "private", "0x2");
+  assert.equal(resolveAsked(withHash, A, n, false), withHash, "once the hash is known, the hashless answer no longer applies");
+});
+
+test("fee: a late result for an older fee hash never settles a newer asking fee", () => {
+  const p = setFee(newPayday(BOSS, 1), { amount: "10000", carried: [], status: "sent", txs: ["0xold"], asking: true, attempt: "fee-2" });
+  assert.equal(feeOutcome(p, "0xold", "failed"), p);
+  assert.equal(resolveFeeAsked(p, "fee-2", false).fee!.status, "failed");
+  assert.equal(resolveFeeAsked(p, "fee-2", true).fee!.status, "confirmed");
+  assert.equal(resolveFeeAsked(p, "fee-1", false), p, "a click about the previous fee attempt is ignored");
+  const hashed = setFee(newPayday(BOSS, 1), { amount: "10000", carried: [], status: "sent", txs: ["0xnew"], asking: false, attempt: "fee-2" });
+  assert.equal(resolveFeeAsked(hashed, "fee-2", false), hashed, "once its hash arrived, the hashless answer no longer applies");
+  const known = setFee(newPayday(BOSS, 1), { amount: "10000", carried: [], status: "sent", txs: ["0xf"] });
+  assert.equal(feeOutcome(known, "0xf", "confirmed").fee!.status, "confirmed");
+  assert.equal(feeOutcome(known, "0xother", "failed"), known);
+});
+
+test("a stale 'not paid' can never overturn a payment the employer recorded as paid", () => {
+  let p = markStatus(markSent(newPayday(BOSS, 1), { wallet: A }, 1n, "private", "0x1"), A, "failed");
+  p = markAsking(p, { wallet: A }, 1n, "private");
+  p = resolveAsked(p, A, p.items[A.toLowerCase()]!.attempt, true); // "It went through"
+  assert.equal(markOutcome(p, A, "0x1", "failed"), p, "confirmed stays confirmed");
+  assert.equal(alreadyPaid(p, A), true);
+  const fee = setFee(newPayday(BOSS, 1), { amount: "1", carried: [], status: "confirmed", txs: ["0xf"] });
+  assert.equal(feeOutcome(fee, "0xf", "failed"), fee, "a confirmed fee stays confirmed");
+});
+
+test("two hashless attempts in a row are told apart by their number", () => {
+  let p = markStatus(markSent(newPayday(BOSS, 1), { wallet: A }, 1n, "normal", "0x1"), A, "failed");
+  p = markAsking(p, { wallet: A }, 1n, "normal"); // attempt 2, no hash
+  const shownAttempt = p.items[A.toLowerCase()]!.attempt; // tab B shows this one
+  p = resolveAsked(p, A, shownAttempt, false); // tab A: nothing was sent
+  p = markAsking(p, { wallet: A }, 1n, "normal"); // attempt 3, again no hash, same txs
+  const stale = resolveAsked(p, A, shownAttempt, false); // tab B's late click
+  assert.equal(stale, p, "lands on nothing");
+  assert.equal(alreadyPaid(stale, A), true);
+});
+
+test("attempt ids never repeat: not after a refused first attempt, not in a new payday", () => {
+  let p = markAsking(newPayday(BOSS, 1), { wallet: A }, 1n, "private");
+  const first = p.items[A.toLowerCase()]!.attempt; // tab B shows this one
+  p = clearAsked(p, A); // refused in the wallet: the entry is removed
+  p = markAsking(p, { wallet: A }, 1n, "private"); // a new attempt, no hash again
+  assert.notEqual(p.items[A.toLowerCase()]!.attempt, first);
+  assert.equal(resolveAsked(p, A, first, false), p, "tab B's late click lands on nothing");
+  const next = markAsking(newPayday(BOSS, 2), { wallet: A }, 1n, "private");
+  assert.equal(resolveAsked(next, A, first, false), next, "an old payday's dialog never touches the next payday");
+  assert.notEqual(newAttemptId(), newAttemptId());
+});
+
+test("a hash arriving keeps the attempt id of that attempt", () => {
+  let p = markAsking(newPayday(BOSS, 1), { wallet: A }, 1n, "normal");
+  const id = p.items[A.toLowerCase()]!.attempt;
+  p = markSent(p, { wallet: A }, 1n, "normal", "0x1");
+  assert.equal(p.items[A.toLowerCase()]!.attempt, id);
 });
