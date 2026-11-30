@@ -15,7 +15,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWalletClient } from "wagmi";
 import type { ConfidentialTransferClient as Client } from "@fairblock/stabletrust";
-import { ADDR, CHAIN_ID } from "./contracts";
+import { ADDR, CHAIN_ID, FEE_RECIPIENT } from "./contracts";
+import { isCall, isWalletRejection } from "./payday";
 import { signerForWallet } from "./walletChain";
 
 /** Fairblock state lives on the real Base Sepolia chain, so reads always go there. */
@@ -104,6 +105,8 @@ export type PrivateRecord = {
   payday?: number;
   /** True for a private (Fairblock) payment, false for a normal Payroll payment. */
   private?: boolean;
+  /** "sent" when the wallet returned the hash, "confirmed" once mined, "failed" if it reverted. Missing on older records (all confirmed). */
+  status?: "sent" | "confirmed" | "failed";
 };
 const RECORDS_KEY = (a: string) => `stackday-private-records-${a.toLowerCase()}`;
 const RECORDS_EVENT = "stackday-private-records";
@@ -120,6 +123,29 @@ export function addPrivateRecord(address: string | undefined, r: PrivateRecord) 
   if (!address) return;
   try {
     const all = [r, ...loadPrivateRecords(address)].slice(0, 500);
+    window.localStorage.setItem(RECORDS_KEY(address), JSON.stringify(all));
+    window.dispatchEvent(new Event(RECORDS_EVENT));
+  } catch {
+    /* private window: not recorded */
+  }
+}
+/** A wallet speed-up replaced `oldTx` with `newTx`: the records follow the new hash. */
+export function replaceRecordTx(address: string | undefined, oldTx: string, newTx: string) {
+  if (!address) return;
+  try {
+    const all = loadPrivateRecords(address).map((r) => (r.tx?.toLowerCase() === oldTx.toLowerCase() ? { ...r, tx: newTx } : r));
+    window.localStorage.setItem(RECORDS_KEY(address), JSON.stringify(all));
+    window.dispatchEvent(new Event(RECORDS_EVENT));
+  } catch {
+    /* private window: not recorded */
+  }
+}
+
+/** Updates the status of every record of this payday and transaction (one tx can pay several people). */
+export function setRecordStatus(address: string | undefined, tx: string, status: NonNullable<PrivateRecord["status"]>) {
+  if (!address) return;
+  try {
+    const all = loadPrivateRecords(address).map((r) => (r.tx?.toLowerCase() === tx.toLowerCase() ? { ...r, status } : r));
     window.localStorage.setItem(RECORDS_KEY(address), JSON.stringify(all));
     window.dispatchEvent(new Event(RECORDS_EVENT));
   } catch {
@@ -173,21 +199,32 @@ export async function withdrawQuote(amount: bigint) {
   return c.getWithdrawalFeeQuote(ADDR.usdc, amount);
 }
 
-/** Can each of these addresses receive private pay right now? */
-export async function readyToReceive(addresses: string[]): Promise<Record<string, boolean>> {
+/**
+ * Can each of these addresses receive private pay right now? true: ready; false: never turned on;
+ * undefined: unknown (the read failed) or still being confirmed. Undefined must never be treated as
+ * "pay them normally": Pay the team blocks instead (lib/payday.ts decideMode).
+ */
+export async function readyToReceive(addresses: string[]): Promise<Record<string, boolean | undefined>> {
   const c = await getClient();
-  const out: Record<string, boolean> = {};
+  const out: Record<string, boolean | undefined> = {};
   await Promise.all(
     addresses.map(async (a) => {
       try {
         const info = await c.getAccountInfo(a);
-        out[a.toLowerCase()] = !!info.exists && !!info.finalized;
+        out[a.toLowerCase()] = !info.exists ? false : info.finalized ? true : undefined;
       } catch {
-        out[a.toLowerCase()] = false;
+        out[a.toLowerCase()] = undefined;
       }
     }),
   );
   return out;
+}
+
+/** The function selector of Fairblock's private payment, so only that transaction is recorded as the payment. */
+function transferSelector(c: Client): string {
+  const sel = (c as unknown as { contract?: { interface?: { getFunction(n: string): { selector: string } | null } } }).contract?.interface?.getFunction("transferConfidential")?.selector;
+  if (!sel) throw new Error("Could not identify Fairblock's payment call, so nothing was sent.");
+  return sel;
 }
 
 /**
@@ -348,7 +385,22 @@ export function usePrivatePay(address: string | undefined) {
      * Private payday, paid only from the private balance (never straight from the wallet): checks the
      * balance covers everyone, then pays each person in turn, waiting for Fairblock between steps.
      */
-    payMany: (items: { to: string; amount: bigint; name?: string }[], onProgress: (done: number, note: string) => void, payday = Date.now()) =>
+    /**
+     * `onSent` runs with each payment's hash the moment the wallet returns it (before any wait), and
+     * `onConfirmed` once that transfer is mined, so the caller's payday record never loses a payment.
+     */
+    payMany: (
+      items: { to: string; amount: bigint; name?: string }[],
+      onProgress: (done: number, note: string) => void,
+      hooks: {
+        onSent: (item: { to: string; amount: bigint; name?: string }, hash: string) => void;
+        onConfirmed: (item: { to: string; amount: bigint; name?: string }, hash: string) => void;
+        /** The wallet is about to be asked for this payment. */
+        onAsking?: (item: { to: string; amount: bigint; name?: string }) => void;
+        /** The wallet was asked but no hash came back; `rejected` when the person clearly refused. */
+        onNoHash?: (item: { to: string; amount: bigint; name?: string }, rejected: boolean) => void;
+      },
+    ) =>
       act(
         "Paying your team privately",
         async (c, s) => {
@@ -360,16 +412,78 @@ export function usePrivatePay(address: string | undefined) {
           if (bal.spendable < total) {
             throw new Error(`Your private balance holds ${fmt6(bal.spendable)} USDC; this payday needs ${fmt6(total)}. Deposit the difference first.`);
           }
+          const sel = transferSelector(c);
           for (let i = 0; i < items.length; i++) {
             onProgress(i, `Paying ${i + 1} of ${items.length}`);
-            const r = await c.confidentialTransfer(s, items[i].to, ADDR.usdc, items[i].amount, { waitForFinalization: false });
+            let sent: string | undefined;
+            // The SDK may first send other transactions through this signer (for example applying a
+            // pending balance, or a fee approval). Only the private payment itself is recorded.
+            let asked = false;
+            s.onAsking = (tx) => {
+              if (!isCall(tx.data, sel)) return;
+              asked = true;
+              hooks.onAsking?.(items[i]);
+            };
+            s.onSent = (hash, tx) => {
+              if (!isCall(tx.data, sel)) return;
+              sent = hash;
+              hooks.onSent(items[i], hash);
+            };
+            let r: unknown;
+            try {
+              r = await c.confidentialTransfer(s, items[i].to, ADDR.usdc, items[i].amount, { waitForFinalization: false });
+            } catch (e) {
+              if (asked && !sent) hooks.onNoHash?.(items[i], isWalletRejection(e));
+              throw e;
+            } finally {
+              s.onSent = undefined;
+              s.onAsking = undefined;
+            }
+            // The SDK returns once the transfer is mined and succeeded. If the filter ever missed the
+            // payment's own send, record it now from the receipt, so it can never go unrecorded.
+            const hash = sent ?? txHash(r);
+            if (!sent && hash) hooks.onSent(items[i], hash);
+            if (hash) hooks.onConfirmed(items[i], hash);
             await waitForFairblock(me);
-            addPrivateRecord(me, { at: Date.now(), kind: "paid", who: items[i].to, name: items[i].name, amount: fmt6(items[i].amount), tx: txHash(r), payday, private: true });
           }
           onProgress(items.length, "Done");
           await readBalance(c, s);
         },
         `Paid ${items.length} ${items.length === 1 ? "person" : "people"} privately. Only each person can read their amount.`,
+      ),
+
+    /**
+     * The private payroll fee (lib/payrollFee.ts): ONE confidential transfer of `amount` from the
+     * private balance to Stackday's own Fairblock account, so the amount stays encrypted. Never a
+     * public transfer. Hooks report the hash when sent and when mined, for the payday record.
+     */
+    payFee: (amount: bigint, hooks: { onSent: (hash: string) => void; onConfirmed: (hash: string) => void }) =>
+      act(
+        "Paying Stackday's 0.1% private payroll fee",
+        async (c, s) => {
+          if (!FEE_RECIPIENT) throw new Error("Stackday's fee wallet is not set correctly in this deployment, so no fee was sent.");
+          if (!isCents(amount)) throw new Error("The fee must be whole cents.");
+          const me = await s.getAddress();
+          const ready = await readyToReceive([FEE_RECIPIENT]);
+          if (ready[FEE_RECIPIENT.toLowerCase()] !== true) throw new Error("Stackday's fee account is not set up at Fairblock yet. The fee is kept as unpaid and collected later.");
+          await waitForFairblock(me);
+          const bal = await readBalance(c, s);
+          if (bal.spendable < amount) throw new Error(`Your private balance holds ${fmt6(bal.spendable)} USDC; the fee is ${fmt6(amount)}. It is kept as unpaid and collected later.`);
+          const sel = transferSelector(c);
+          let sent: string | undefined;
+          s.onSent = (hash, tx) => {
+            if (!isCall(tx.data, sel)) return;
+            sent = hash;
+            hooks.onSent(hash);
+          };
+          const r = await c.confidentialTransfer(s, FEE_RECIPIENT, ADDR.usdc, amount, { waitForFinalization: false });
+          s.onSent = undefined;
+          const hash = sent ?? txHash(r);
+          if (hash) hooks.onConfirmed(hash);
+          await waitForFairblock(me);
+          await readBalance(c, s);
+        },
+        "Fee paid privately. Only you and Stackday can read the amount.",
       ),
 
     /** Withdraw `amount` from the private balance to the wallet and wait until Fairblock has delivered it. */

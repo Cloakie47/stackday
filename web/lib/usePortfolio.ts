@@ -228,6 +228,8 @@ export function usePortfolio(user: Address | undefined) {
     failed,
     /** Names of other reads that failed, such as "routerAllowance" or "fee:mNVDA". */
     unread: unread as ReadonlySet<string>,
+    /** True when the main reads failed: amounts shown would be wrong, so money actions must wait. */
+    readFailed: base.isError || detail.isError,
     vault: hasVault ? vault! : undefined,
     predictedVault,
     positions,

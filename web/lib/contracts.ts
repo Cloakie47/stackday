@@ -1,4 +1,5 @@
 import deployment from "./deployment.json" with { type: "json" };
+import { checkFeeRecipient } from "./feeRecipient.ts";
 
 export type Address = `0x${string}`;
 
@@ -27,6 +28,8 @@ export const SIP_FEE_BPS = BigInt(d.sipFeeBps as number);
 export const BORROW_FEE_BPS = BigInt((d.borrowFeeBps as number | undefined) ?? 0);
 /** Yearly fee on USDC earning interest, taken only out of the interest (0 before issue #45). */
 export const EARN_FEE_BPS = BigInt((d.earnFeeBps as number | undefined) ?? 0);
+/** Wallet that receives Stackday's fees, or null if the deployment file gives a bad one (lib/feeRecipient.ts). */
+export const FEE_RECIPIENT = checkFeeRecipient(d as Record<string, unknown>);
 /** "0.15%" style label for a fee in basis points. */
 export const feeLabel = (bps: bigint) => `${Number(bps) / 100}%`;
 /** Shortest payroll schedule the contract allows on this network, in seconds. */

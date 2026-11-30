@@ -25,6 +25,10 @@ export type RunOptions = {
   onReplaced?: (hash: `0x${string}`) => void;
   /** Every hash known so far, the moment a new one is known (before its receipt). */
   onHashes?: (hashes: `0x${string}`[]) => void;
+  /** Right before the wallet is asked to sign (after the simulation and gas estimate). */
+  onAsking?: () => void;
+  /** The run failed; `e` says why (for example the person refused in the wallet). */
+  onFailed?: (e: unknown) => void;
 };
 
 export type TxState = {
@@ -194,6 +198,7 @@ export function useTx() {
           // viem does not stop sendCalls on another network (it passes the chain id and the wallet
           // must honour it), so read the wallet's live network right before asking it to sign.
           await assertWallet();
+          opts.onAsking?.();
           const { id } = await ask(() => walletClient.sendCalls({
             account: address,
             chain: baseSepolia,
@@ -228,6 +233,7 @@ export function useTx() {
           const gas = await publicClient.estimateContractGas(request);
           await assertWallet();
           // The account is named, so a wallet that switched accounts meanwhile cannot sign with the other one.
+          opts.onAsking?.();
           hash = await ask(() =>
             writeContractAsync(
               pinnedToChain({
@@ -278,6 +284,7 @@ export function useTx() {
       } catch (e) {
         const text = explainTxError(e);
         setState({ busy: false, error: unknown.current ? `${text}${/[.!?]$/.test(text) ? "" : "."} ${CHECK_FIRST}` : text, hash, hashes });
+        opts.onFailed?.(e);
         return false;
       } finally {
         unlock();
