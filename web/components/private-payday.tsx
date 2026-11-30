@@ -273,8 +273,27 @@ export function PayNow({
     return readyOf(d.m) ? "Paid the normal way (you unticked Private)" : "Paid the normal way: they have not turned on private pay in My pay yet";
   }
 
+  /**
+   * Runs `run` while holding the same one-tab lock as Pay all, so no payday action (mark not paid,
+   * it went through, the fee buttons, start the next payday, check now) can interleave with a
+   * payment running in another tab. Refuses with a message if another tab holds it.
+   */
+  async function withPaydayLock(run: () => void | Promise<void>) {
+    if (!address) return;
+    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+    if (!locks) return run();
+    await locks.request(`stackday-payday-${address.toLowerCase()}`, { ifAvailable: true }, async (lock) => {
+      if (!lock) setPayError("A payment is running in another tab of this site. Wait for it to finish, then try again.");
+      else await run();
+    });
+  }
+
   /** Looks up every "sent" payment on chain: confirmed, failed (can be paid again) or still unknown. */
   async function checkUnknown() {
+    await withPaydayLock(checkUnknownLocked);
+  }
+
+  async function checkUnknownLocked() {
     if (!publicClient || (unknown.length === 0 && !feeUnknown(payday))) return;
     setChecking(true);
     try {
@@ -392,21 +411,25 @@ export function PayNow({
       `Mark the payment to ${name} as not paid?\n\nOnly do this if your wallet shows it as cancelled, failed or never sent. ${which} If it went through after all, ${name} would be paid twice.`,
     );
     if (!ok) return;
-    // Applied only if this is still the same attempt (another tab may have retried meanwhile).
-    updatePayday((p) => (hash ? markOutcome(p, wallet, hash, "failed") : resolveAsked(p, wallet, attempt, false)));
-    if (hash) setRecordStatus(address, hash, "failed");
+    // Under the lock, and applied only if this is still the same attempt (another tab may have retried).
+    void withPaydayLock(() => {
+      updatePayday((p) => (hash ? markOutcome(p, wallet, hash, "failed") : resolveAsked(p, wallet, attempt, false)));
+      if (hash) setRecordStatus(address, hash, "failed");
+    });
   }
 
   /** The employer saw a hashless payment go through (in the wallet or the explorer): record it as paid. */
   function markPaidAnyway(wallet: string, name: string, attempt: string | undefined) {
     const ok = window.confirm(`Mark the payment to ${name} as paid?\n\nOnly do this if your wallet or the explorer shows it went through. It will not be paid again in this payday.`);
     if (!ok || !address) return;
-    const before = loadPayday(address);
-    updatePayday((p) => resolveAsked(p, wallet, attempt, true));
-    const it = itemOf(loadPayday(address), wallet);
-    // Keep the history complete: a payment recorded as paid without a transaction hash.
-    if (before && it?.status === "confirmed" && itemOf(before, wallet)?.status !== "confirmed")
-      recordPaidWithoutHash(address, { wallet: it.wallet, name: it.name, amount: BigInt(it.amount), private: it.mode === "private", payday: before.id });
+    void withPaydayLock(() => {
+      const before = loadPayday(address);
+      updatePayday((p) => resolveAsked(p, wallet, attempt, true));
+      const it = itemOf(loadPayday(address), wallet);
+      // Keep the history complete: a payment recorded as paid without a transaction hash.
+      if (before && it?.status === "confirmed" && itemOf(before, wallet)?.status !== "confirmed")
+        recordPaidWithoutHash(address, { wallet: it.wallet, name: it.name, amount: BigInt(it.amount), private: it.mode === "private", payday: before.id });
+    });
   }
 
   async function payAll() {
@@ -510,15 +533,18 @@ export function PayNow({
     }
   }
 
+  /** Closes the payday (carrying an unpaid fee once), under the lock so no fee transfer runs meanwhile. */
   function startNextPayday() {
     if (!address) return;
-    const p = loadPayday(address);
-    if (p && feeUnknown(p)) return;
-    const unpaid = feeToCarry(p);
-    if (p && unpaid > 0n) saveCarried(address, carry(loadCarried(address), p.id, unpaid));
-    savePayday(null, address);
-    queryClient.setQueryData(paydayKey, null);
-    setPublicOverride({});
+    void withPaydayLock(() => {
+      const p = loadPayday(address);
+      if (!p || feeUnknown(p) || !paydayComplete(p, payable)) return;
+      const unpaid = feeToCarry(p);
+      if (unpaid > 0n) saveCarried(address, carry(loadCarried(address), p.id, unpaid));
+      savePayday(null, address);
+      queryClient.setQueryData(paydayKey, null);
+      setPublicOverride({});
+    });
   }
 
   if (payable.length === 0) return <Notice>Add team members with a salary to pay them.</Notice>;
@@ -592,8 +618,10 @@ export function PayNow({
                 onClick={() => {
                   const fee = payday.fee!;
                   if (!window.confirm("Mark Stackday's fee transfer as not paid? Only do this if your wallet shows it cancelled, failed or never sent. If it went through, the fee would be paid twice.")) return;
-                  if (fee.asking) updatePayday((p) => resolveFeeAsked(p, fee.attempt, false));
-                  else feeSettledAs("failed", fee.txs[fee.txs.length - 1] ?? "");
+                  void withPaydayLock(() => {
+                    if (fee.asking) updatePayday((p) => resolveFeeAsked(p, fee.attempt, false));
+                    else feeSettledAs("failed", fee.txs[fee.txs.length - 1] ?? "");
+                  });
                 }}
               >
                 Mark fee as not paid
@@ -606,9 +634,11 @@ export function PayNow({
                   onClick={() => {
                     const fee = payday.fee!;
                     if (!window.confirm("Mark Stackday's fee as paid? Only do this if your wallet or the explorer shows the fee transfer went through.")) return;
-                    updatePayday((p) => resolveFeeAsked(p, fee.attempt, true));
-                    // A paid fee also settled the carried fees it included, so they are never charged again.
-                    if (address && loadPayday(address)?.fee?.status === "confirmed") saveCarried(address, loadCarried(address).filter((f) => !fee.carried.includes(f.paydayId)));
+                    void withPaydayLock(() => {
+                      updatePayday((p) => resolveFeeAsked(p, fee.attempt, true));
+                      // A paid fee also settled the carried fees it included, so they are never charged again.
+                      if (address && loadPayday(address)?.fee?.status === "confirmed") saveCarried(address, loadCarried(address).filter((f) => !fee.carried.includes(f.paydayId)));
+                    });
                   }}
                 >
                   It went through
