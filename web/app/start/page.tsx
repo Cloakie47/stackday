@@ -126,6 +126,8 @@ export default function StartPage() {
       router.push(homeFor(mode, mode === "personal" ? "individual" : businessRole));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save. Try again.");
+    } finally {
+      // Always clear "Saving…": coming back to /start without a reload must let the person choose again.
       setBusy(false);
     }
   }
