@@ -86,7 +86,7 @@ export default function PayPage() {
             est: l.pos.price ? assetForUsdc(usdc - fee, l.pos.price, l.pos.asset.decimals) : 0n,
           };
         }),
-    [p.positions, plan, amount, frequency],
+    [p.positions, plan, amount, frequency, SIP_FEE_BPS],
   );
   const sipUsdc = legs.reduce((a, l) => a + l.usdc, 0n);
   const feeUsdc = legs.reduce((a, l) => a + l.fee, 0n);
