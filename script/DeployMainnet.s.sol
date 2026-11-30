@@ -89,8 +89,10 @@ contract DeployMainnet is Script {
         if (deployer == FOUNDRY_DEFAULT_SENDER) revert NoSender();
         address feeWallet = vm.envAddress("FEE_WALLET");
         bool broadcasting = vm.isContext(VmSafe.ForgeContext.ScriptBroadcast);
-        string memory path = broadcasting ? vm.envOr("DEPLOYMENTS_FILE", DEFAULT_FILE) : DRY_RUN_FILE;
-        checkPath(path);
+        string memory path = outputPath(broadcasting, vm.envOr("DEPLOYMENTS_FILE", DEFAULT_FILE));
+        // Never overwrite an earlier deployment record. Forge runs this before it sends anything, so after a
+        // broadcast check on Basescan that every address in the file has code before using it.
+        if (broadcasting && vm.exists(path)) revert BadPath(path);
 
         vm.startBroadcast(deployer);
         d = deploy(feeWallet, deployer);
@@ -172,6 +174,12 @@ contract DeployMainnet is Script {
         if (updatedAt > block.timestamp || block.timestamp - updatedAt > MAX_PRICE_AGE) {
             revert BadFeed("price older than 26 hours (market closed?)");
         }
+    }
+
+    /// @notice Where run() writes: the dry-run file unless broadcasting, else the requested file. Never a Sepolia file.
+    function outputPath(bool broadcasting, string memory requested) public pure returns (string memory path) {
+        path = broadcasting ? requested : DRY_RUN_FILE;
+        checkPath(path);
     }
 
     /// @notice Never write over the official testnet file or any other Sepolia file.

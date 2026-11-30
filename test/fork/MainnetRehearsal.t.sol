@@ -235,12 +235,32 @@ contract MainnetRehearsalTest is Test {
         _badPath("");
         script.checkPath("deployments/base-mainnet.json");
         script.checkPath("deployments/base-mainnet.DRY-RUN.json");
+        // The path run() really writes: a broadcast asking for a Sepolia file is refused, a dry run always
+        // goes to the DRY-RUN file whatever was asked. (No env variable is set here: DEPLOYMENTS_FILE is also
+        // read by script/Deploy.s.sol in the parallel Sepolia rehearsal.)
+        vm.expectRevert(abi.encodeWithSelector(DeployMainnet.BadPath.selector, "deployments/base-sepolia.json"));
+        script.outputPath(true, "deployments/base-sepolia.json");
+        assertEq(script.outputPath(true, "deployments/base-mainnet.json"), "deployments/base-mainnet.json");
+        assertEq(script.outputPath(false, "deployments/base-sepolia.json"), script.DRY_RUN_FILE());
+    }
+
+    function test_guard_safeThresholdBoundary_andFuturePrice() public {
+        vm.mockCall(A_REAL_SAFE, abi.encodeWithSignature("getThreshold()"), abi.encode(uint256(2)));
+        script.checkFeeWallet(A_REAL_SAFE, deployer); // 2 of n is accepted
+        vm.clearMockedCalls();
+        (uint80 id, int256 answer, uint256 startedAt,, uint80 answeredIn) = _round();
+        vm.mockCall(
+            script.AAPL_FEED(),
+            abi.encodeWithSignature("latestRoundData()"),
+            abi.encode(id, answer, startedAt, block.timestamp + 1, answeredIn)
+        );
+        vm.expectRevert(abi.encodeWithSelector(DeployMainnet.BadFeed.selector, "price older than 26 hours (market closed?)"));
+        script.checkFeed();
     }
 
     /// run() outside a broadcast writes only the clearly named dry-run file, and refuses Foundry's placeholder sender.
     function test_run_dryRunWritesDryRunFileOnly() public {
         vm.setEnv("FEE_WALLET", vm.toString(A_REAL_SAFE));
-        vm.setEnv("DEPLOYMENTS_FILE", "deployments/base-sepolia.json"); // ignored outside a broadcast
         vm.prank(0x1804c8AB1F12E6bbf3894d4083f33e07309d1f38);
         vm.expectRevert(DeployMainnet.NoSender.selector);
         script.run();
