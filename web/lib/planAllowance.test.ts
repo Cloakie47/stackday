@@ -72,6 +72,27 @@ test("plans on different intervals share one end date", () => {
   assert.equal(nextRouterAllowance(allowance, plans, { kind: "cancel", key: "mNVDA" }), usd(20));
 });
 
+test("audit finding 3: 26 weeks with an every-4-weeks plan rounds up per plan, and the screen and cancel agree", () => {
+  // 26 weeks: a weekly plan makes 26 buys, an every-4-weeks plan ceil(182/28) = 7 buys.
+  const plans = [plan("mAAPL", 10, 7), plan("mNVDA", 10, 28)];
+  const allowance = nextRouterAllowance(0n, [plan("mAAPL", 10, 7)], set("mNVDA", 10, 26, 28));
+  assert.equal(allowance, usd(260 + 70));
+  assert.equal(buysLeft(allowance, plans, "mNVDA"), 7n);
+  assert.equal(buysLeft(allowance, plans, "mAAPL"), 26n);
+  assert.equal(nextRouterAllowance(allowance, plans, { kind: "cancel", key: "mAAPL" }), usd(70));
+  assert.equal(nextRouterAllowance(allowance, plans, { kind: "cancel", key: "mNVDA" }), usd(260));
+});
+
+test("a part-spent or odd allowance: the leftover above whole buys is shared, parts never exceed it", () => {
+  const plans = [plan("mAAPL", 5, 7), plan("mNVDA", 10, 14)];
+  for (const a of [usd(44), usd(17.5), 1n, usd(1000.01)]) {
+    const keepA = nextRouterAllowance(a, plans, { kind: "cancel", key: "mNVDA" });
+    const keepN = nextRouterAllowance(a, plans, { kind: "cancel", key: "mAAPL" });
+    assert.ok(keepA + keepN <= a, `${a}: ${keepA} + ${keepN}`);
+    assert.ok(a - (keepA + keepN) < 2n, "rounding loses at most a unit or so");
+  }
+});
+
 test("a cancel never raises the approval and never goes below zero", () => {
   const plans = [plan("a", 3, 7), plan("b", 7, 14), plan("c", 11, 28)];
   for (const a of [0n, 1n, usd(1), usd(17.33), usd(999.99), 10n ** 15n]) {

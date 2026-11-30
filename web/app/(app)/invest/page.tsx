@@ -327,7 +327,7 @@ export default function InvestPage() {
                 </span>
               )}
               <Button size="sm" variant="secondary" disabled={!viewer.canAct || tx.state.busy} onClick={renewPlans}>
-                {legacyUnlimited ? `Limit to ${weeks} weeks` : `Set all to ${weeks} more weeks`}
+                {legacyUnlimited ? `Limit to ${weeks} weeks` : `Set all to ${weeks} more weeks`} (${fmtUsdc(nextRouterAllowance(p.routerAllowance, chainPlans, { kind: "renew", weeks: Number(weeks) }))})
               </Button>
             </div>
             {plans.map((x) => {
@@ -357,14 +357,20 @@ export default function InvestPage() {
                   <div className="flex gap-2">
                     {ended ? (
                       <Button size="sm" variant="secondary" disabled={!viewer.canAct || tx.state.busy} onClick={renewPlans}>
-                        Extend
+                        Extend all {weeks} weeks
                       </Button>
                     ) : (
                       <Button size="sm" variant="secondary" disabled={!viewer.canAct || !due || tx.state.busy} onClick={() => runPlan(x)}>
                         Run now
                       </Button>
                     )}
-                    <Button size="sm" variant="danger" disabled={!viewer.canAct || tx.state.busy} onClick={() => cancelPlan(x)}>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      disabled={!viewer.canAct || tx.state.busy}
+                      onClick={() => cancelPlan(x)}
+                      title={`Cancels this plan and lowers the approval for all recurring buys to $${fmtUsdc(nextRouterAllowance(p.routerAllowance, chainPlans, { kind: "cancel", key: x.asset.symbol }))}`}
+                    >
                       Cancel
                     </Button>
                   </div>

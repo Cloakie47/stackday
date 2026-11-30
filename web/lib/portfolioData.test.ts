@@ -72,6 +72,19 @@ test("no vault: vault reads at address zero failing is still a known empty vault
   assert.equal(p.known.vault, true);
   assert.equal(p.known.positions, true);
   assert.equal(p.vaultUsdc, 0n);
+  // With no vault, the vault-balance reads are not needed at all: even a failed one keeps the zero known.
+  const d = detailReads(false);
+  d[3] = no;
+  d[PER_ASSET + 3] = no;
+  assert.equal(toPortfolio(ME, baseReads({}, ZERO), d, assets).known.positions, true);
+});
+
+test("a failed borrow fee read on a borrowable asset with a vault is unknown, not a zero fee", () => {
+  const d = detailReads();
+  d[14] = no;
+  const p = toPortfolio(ME, baseReads(), d, assets);
+  assert.equal(p.positions[0].known, false);
+  assert.equal(p.known.positions, false);
 });
 
 test("a failed wallet or allowance read is unknown, not zero", () => {

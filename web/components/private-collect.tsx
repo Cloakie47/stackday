@@ -5,7 +5,9 @@ import Link from "next/link";
 import { SplitPicker } from "@/components/split-picker";
 import { Badge, Button, Card, LabelTip, Notice, Row, Segmented, Spinner, Stat, TxStatus } from "@/components/ui";
 import { routerAbi } from "@/lib/abis";
-import { ADDR, ASSETS } from "@/lib/contracts";
+import { ADDR, ASSETS, type Address } from "@/lib/contracts";
+import { activePlans } from "@/lib/actions";
+import { useRouterApproval } from "@/lib/useRouterApproval";
 import {
   addPrivateRecord,
   loadPrivateSplit,
@@ -37,6 +39,7 @@ type Repeat = "once" | "always";
 export function PrivateCollect({ p, address, canAct }: { p: Portfolio; address: string | undefined; canAct: boolean }) {
   const pp = usePrivatePay(address);
   const tx = useTx();
+  const approval = useRouterApproval(address as Address | undefined);
   const [split, setSplit] = useState<Split>({ pct: 10, symbols: [ASSETS[0].symbol] });
   const [rest, setRest] = useState<Rest>("keep");
   const [step, setStep] = useState<Step>("idle");
@@ -95,16 +98,15 @@ export function PrivateCollect({ p, address, canAct }: { p: Portfolio; address: 
     setNote(`Buying ${namesText} into your vault`);
     const amount = investNet < walletBefore + toWithdraw ? investNet : walletBefore + toWithdraw;
     const parts = splitAmount(amount, split);
-    // One approval for the total, then one one-time buy per asset. Wallets that batch sign it all once.
-    const calls: Call[] = [
-      ...(await tx.withApproval(ADDR.usdc, ADDR.router, amount, `Allow ${BRAND.name} to take the USDC`)),
-      ...parts.symbols.map((sym, i) => {
-        const x = posOf(sym);
-        const min = x.price ? (assetForUsdc(parts.amounts[i], x.price, x.asset.decimals) * 99n) / 100n : 0n;
-        return { label: `Buy ${x.asset.name} into your vault`, address: ADDR.router, abi: routerAbi, functionName: "invest", args: [x.asset.token, parts.amounts[i], min] } as Call;
-      }),
-    ];
-    const bought = await tx.run(calls, `Collected and invested $${fmtUsdc(amount)} in ${namesText}.`);
+    // One approval, then one one-time buy per asset. Wallets that batch sign it all once. The approval keeps
+    // what running recurring plans need and adds these buys, which spend it at once (issue #108).
+    const invests: Call[] = parts.symbols.map((sym, i) => {
+      const x = posOf(sym);
+      const min = x.price ? (assetForUsdc(parts.amounts[i], x.price, x.asset.decimals) * 99n) / 100n : 0n;
+      return { label: `Buy ${x.asset.name} into your vault`, address: ADDR.router, abi: routerAbi, functionName: "invest", args: [x.asset.token, parts.amounts[i], min] } as Call;
+    });
+    const calls = await approval.prepare(activePlans(p.positions), { kind: "buyOnce", usdc: amount }, invests, `Allow ${BRAND.name} to take the USDC`);
+    const bought = calls ? await tx.run(calls, `Collected and invested $${fmtUsdc(amount)} in ${namesText}.`) : false;
     if (bought)
       parts.symbols.forEach((sym, i) =>
         addPrivateRecord(address, { at: Date.now(), kind: "invested", name: posOf(sym).asset.name, amount: (Number(parts.amounts[i]) / 1e6).toFixed(2) }),
@@ -219,7 +221,12 @@ export function PrivateCollect({ p, address, canAct }: { p: Portfolio; address: 
                 <p>Fairblock takes a small fee on each withdrawal. Amounts that leave the private balance are visible on chain.</p>
               </div>
 
-              <Button className="w-full sm:w-auto" disabled={busy || toWithdraw === 0n} onClick={collectAndInvest}>
+              <Button
+                className="w-full sm:w-auto"
+                // Investing needs the wallet, the approval, the plans and the prices read (issue #108).
+                disabled={busy || toWithdraw === 0n || (investGross > 0n && !(p.known.wallet && p.known.allowance && p.known.plans && p.known.positions))}
+                onClick={collectAndInvest}
+              >
                 {investGross > 0n
                   ? `Collect and invest $${fmtUsdc(investGross)}${saved && repeat === "always" ? " as usual" : ""}`
                   : `Collect $${fmtUsdc(toWithdraw)} to my wallet`}
@@ -248,6 +255,7 @@ export function PrivateCollect({ p, address, canAct }: { p: Portfolio; address: 
         </p>
       )}
       {pp.error && !pp.busy && <p className="mt-3 text-[13px] text-danger">{pp.error}</p>}
+      {approval.error && step === "idle" && <p className="mt-3 text-[13px] text-danger">Collected to your wallet, but nothing was bought: {approval.error}</p>}
       {step === "done" && !tx.state.busy && <p className="mt-3 text-[13px] text-grow">Done. Your vault and wallet update in a few seconds.</p>}
     </Card>
   );

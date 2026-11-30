@@ -122,6 +122,13 @@ test("chat makes no card while the portfolio reads are missing (issue #108)", ()
     assert.equal(r.ok, false, k);
     assert.equal(r.ok === false && r.reason, NOT_LOADED_REASON);
   }
+  // The card uses the router allowance read for it, not the portfolio's 10-second copy; a failed read refuses.
+  const aaplPlan = { usdcPerBuy: usd(5), interval: 604800, nextBuyAt: 0, slippageBps: 100 };
+  const withPlan = { ...ctx({ routerAllowance: usd(20), positions: positions({ mAAPL: { recurring: aaplPlan } }) }), known };
+  const cancel = { action: "cancel_plan", params: { asset: "mAAPL" } } as const;
+  const fresh = makeCard(cancel, withPlan, c.me, { ...reads, routerAllowance: usd(60) }, c.nowSec);
+  assert.ok(fresh.ok && fresh.calls[0].functionName === "approve" && (fresh.calls[0].args as bigint[])[1] === 0n);
+  assert.equal(makeCard(cancel, withPlan, c.me, { ...reads, routerAllowance: null }, c.nowSec).ok, false);
 });
 
 test("sell half: withdraw to my wallet, approve the desk, swap with the USDC to my wallet; 18-decimal gold", () => {

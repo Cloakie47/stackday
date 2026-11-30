@@ -9,8 +9,8 @@
  * - The approval is always SET to what the active plans need, never added to the old one.
  * - Saving a plan (new, replace or extend) sets the budget so that every active plan runs for the chosen
  *   number of weeks from now. One budget, one end date.
- * - Cancelling a plan lowers the budget by that plan's part. A part is split by spending pace (USDC per
- *   second), which is exact when the plans share one end date, as the rule above makes them.
+ * - Cancelling a plan lowers the budget by that plan's part (partsOf: its whole buys over the longest
+ *   horizon the budget pays for, the same rounding as saving, plus a pace-weighted share of any rest).
  * - Cancelling the last plan sets the approval to 0.
  * - No unlimited approval. An unlimited one left from before this rule is shown as such and replaced
  *   on the next change.
@@ -62,12 +62,30 @@ export function partOf(allowance: bigint, plans: readonly ActivePlan[], pick: (p
   return (allowance * mine) / total;
 }
 
+/** Longest horizon searched when splitting an allowance (100 years): beyond any plan the app sets up. */
+const MAX_SPLIT_WEEKS = 5200;
+
+/**
+ * Each plan's part of a finite shared allowance, the same way saving a plan computes it: the longest
+ * whole-week horizon the allowance fully pays for gives each plan its whole buys (rounded up per plan,
+ * exactly as needFor), and what is left over is split by pace. So right after a save, every plan's part
+ * is exactly what was promised, and the parts never add up to more than the allowance.
+ */
+export function partsOf(allowance: bigint, plans: readonly ActivePlan[]): bigint[] {
+  if (isUnlimited(allowance)) throw new Error("partsOf needs a finite allowance");
+  let weeks = 0;
+  while (weeks < MAX_SPLIT_WEEKS && needFor(plans, weeks + 1) <= allowance) weeks++;
+  const base = plans.map((p) => p.usdcPerBuy * BigInt(buysFor(weeks, intervalDays(p))));
+  const rest = allowance - base.reduce((s, x) => s + x, 0n);
+  return plans.map((p, i) => base[i] + partOf(rest, plans, (q) => q === p));
+}
+
 /** About how many buys the shared allowance still pays for in one plan (rounded down). */
 export function buysLeft(allowance: bigint, plans: readonly ActivePlan[], key: string): bigint | undefined {
   if (isUnlimited(allowance)) return undefined;
-  const plan = plans.find((p) => p.key === key);
-  if (!plan || plan.usdcPerBuy === 0n) return 0n;
-  return partOf(allowance, plans, (p) => p.key === key) / plan.usdcPerBuy;
+  const i = plans.findIndex((p) => p.key === key);
+  if (i < 0 || plans[i].usdcPerBuy === 0n) return 0n;
+  return partsOf(allowance, plans)[i] / plans[i].usdcPerBuy;
 }
 
 /** About how many weeks the shared allowance lasts at the pace of all plans (rounded down). */
@@ -110,7 +128,8 @@ export function nextRouterAllowance(allowance: bigint, plans: readonly ActivePla
       if (rest.length === 0) return 0n;
       if (isUnlimited(allowance)) return needFor(rest, LEGACY_REMAINING_WEEKS);
       // The cancelled plan's part goes; the plans that stay keep theirs (a cancel never raises).
-      return partOf(allowance, plans, (p) => p.key !== change.key);
+      const parts = partsOf(allowance, plans);
+      return plans.reduce((sum, p, i) => (p.key === change.key ? sum : sum + parts[i]), 0n);
     }
     case "buyOnce":
       // No plan running: approve exactly this buy, so nothing is left once it is spent.

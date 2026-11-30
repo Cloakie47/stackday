@@ -28,7 +28,7 @@ import { proposalToSipLegs, proposeNewMoney } from "@/lib/themes/rebalance";
 import { usePortfolio, type Portfolio } from "@/lib/usePortfolio";
 import { useTx, type Call } from "@/lib/useTx";
 import { activePlans } from "@/lib/actions";
-import { MAX_PLAN_WEEKS } from "@/lib/planAllowance";
+import { nextRouterAllowance } from "@/lib/planAllowance";
 import { useRouterApproval } from "@/lib/useRouterApproval";
 
 /** Longer explanations live on the docs page (source text: docs/themes/for-the-docs-page.md). */
@@ -509,8 +509,15 @@ export default function ThemesPage() {
   // Issue #108: buys need the wallet, the approval, the plans and the prices read; a failed read is not 0.
   const readsReady = p.known.wallet && p.known.allowance && p.known.plans && p.known.positions;
   const chainPlans = activePlans(p.positions);
-  // 12 rounds of the split. All plans share one approval, so it is SET for every plan's next 12 rounds.
-  const recurringWeeks = Math.min(MAX_PLAN_WEEKS, Math.ceil((12 * Number(interval)) / 7));
+  // The split runs 12 weeks, like the Invest page default. All plans share one approval, so it is SET
+  // to 12 weeks of every running plan, and the total is shown before signing (audit finding 2).
+  const recurringWeeks = 12;
+  const recurringChange = {
+    kind: "setMany" as const,
+    plans: recurringSplit.buys.map((b) => ({ key: assetFor(b.ticker)!.symbol, usdcPerBuy: b.usdc, interval: Number(interval) * 86400 })),
+    weeks: recurringWeeks,
+  };
+  const approvalAfterStart = readsReady && recurringSplit.buys.length > 0 ? nextRouterAllowance(p.routerAllowance, chainPlans, recurringChange) : undefined;
 
   async function buyOnce() {
     const total = onceSplit.buys.reduce((s, b) => s + b.usdc, 0n);
@@ -532,8 +539,7 @@ export default function ThemesPage() {
       functionName: "setPlan",
       args: [a.token, usdc, Number(interval) * 86400, 100, first],
     }));
-    const change = { kind: "setMany" as const, plans: split.map(({ a, usdc }) => ({ key: a.symbol, usdcPerBuy: usdc, interval: Number(interval) * 86400 })), weeks: recurringWeeks };
-    const calls = await approval.prepare(chainPlans, change, setPlans);
+    const calls = await approval.prepare(chainPlans, recurringChange, setPlans);
     if (calls && (await tx.run(calls, "Recurring plans saved, one per asset. They show on the Invest page."))) setPerBuy("");
   }
 
@@ -650,7 +656,7 @@ export default function ThemesPage() {
                 >
                   Buy the split
                 </Button>
-                {once > p.walletUsdc && <p className="mt-2 text-xs text-danger">Your wallet does not hold that much USDC.</p>}
+                {p.known.wallet && once > p.walletUsdc && <p className="mt-2 text-xs text-danger">Your wallet does not hold that much USDC.</p>}
                 <PriceBlock tickers={blocked} />
               </div>
 
@@ -679,8 +685,9 @@ export default function ThemesPage() {
                 </Button>
                 {recurringSplit.buys.length > 0 && (
                   <p className="mt-2 text-xs text-muted">
-                    Per asset: {recurringSplit.buys.map((b) => `${fmtUsdc(b.usdc)} USDC ${b.ticker}`).join(", ")}. Runs 12 rounds, then stops. All your recurring buys share one
-                    approval, so it is set to cover 12 rounds of every plan.
+                    Per asset: {recurringSplit.buys.map((b) => `${fmtUsdc(b.usdc)} USDC ${b.ticker}`).join(", ")}. Runs {recurringWeeks} weeks, then stops. All your recurring buys share
+                    one approval, so it is set to {recurringWeeks} weeks of every plan
+                    {approvalAfterStart !== undefined ? `: $${fmtUsdc(approvalAfterStart)} in total` : ""}.
                   </p>
                 )}
                 {(approval.error || !readsReady) && viewer.address && (

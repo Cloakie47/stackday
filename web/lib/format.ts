@@ -15,7 +15,6 @@ export function fmtUsdc(v: bigint | undefined, decimals = 2) {
   return `${group(whole)}${decimals ? "." + padded : ""}`;
 }
 
-/** Asset amount with up to 6 decimals shown, whatever the token's own decimals. */
 /** Shown in place of a number that could not be read or has not loaded yet. Never 0 (issue #108). */
 export const NOT_LOADED = "–";
 
@@ -25,6 +24,7 @@ export const usdcOr = (known: boolean, v: bigint, decimals = 2) => (known ? fmtU
 /** A token amount, or "–" when the read behind it is not known. */
 export const assetOr = (known: boolean, v: bigint, tokenDecimals: number, show = 6) => (known ? fmtAsset(v, tokenDecimals, show) : NOT_LOADED);
 
+/** Asset amount with up to 6 decimals shown, whatever the token's own decimals. */
 export function fmtAsset(v: bigint | undefined, tokenDecimals: number, show = 6) {
   if (v === undefined) return "…";
   const [whole, frac = ""] = formatUnits(v, tokenDecimals).split(".");

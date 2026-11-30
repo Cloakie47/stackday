@@ -28,6 +28,8 @@ export type CardReads = {
   toVault: bigint;
   toDesk: bigint;
   vaultUsdcAllowance: bigint;
+  /** USDC allowance to SipRouter read for this card: null when that read failed, undefined when not read. */
+  routerAllowance?: bigint | null;
   earning?: BuildContext["earning"];
   yieldAdapter?: Address;
   recipient?: BuildContext["recipient"];
@@ -35,7 +37,7 @@ export type CardReads = {
 };
 
 export function makeCard(intent: Intent, p: PortfolioForCard, me: Address, reads: CardReads, nowSec: number): BuildResult {
-  if (!ready(p)) return { ok: false, reason: NOT_LOADED_REASON };
+  if (!ready(p) || reads.routerAllowance === null) return { ok: false, reason: NOT_LOADED_REASON };
   return buildPlan(intent, {
     me,
     vault: p.vault,
@@ -43,7 +45,7 @@ export function makeCard(intent: Intent, p: PortfolioForCard, me: Address, reads
     positions: p.positions,
     borrowCapBps: p.borrowCapBps,
     walletUsdc: p.walletUsdc,
-    routerAllowance: p.routerAllowance,
+    routerAllowance: reads.routerAllowance ?? p.routerAllowance,
     vaultUsdc: p.vaultUsdc,
     vaultUsdcAllowance: reads.vaultUsdcAllowance,
     assetAllowance: { toVault: reads.toVault, toDesk: reads.toDesk },
