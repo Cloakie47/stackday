@@ -1,0 +1,166 @@
+import { fallback, http, type Transport } from "viem";
+import { base, baseSepolia, type Chain } from "viem/chains";
+import sepoliaDeployment from "./deployment.json" with { type: "json" };
+import mainnetDeployment from "./deployment.base.json" with { type: "json" };
+
+/**
+ * The ONE place that says which network the site runs on (issue #105). Chain id, chain object, RPC
+ * addresses, explorer links, deployment file and the features a network allows all come from here.
+ *
+ * Chosen at build time by NEXT_PUBLIC_NETWORK: unset (the default) means Base Sepolia, so nothing changes
+ * for the testnet release. "base" means Base mainnet. Any other value stops the build.
+ *
+ * Base mainnet is a PILOT: USDC and Apple (AAPLc) only, payroll, claim with a buy, borrow, repay, withdraw.
+ * Mock pages, wallet buys (SipRouter is not deployed there), recurring buys, gifts, private pay, the
+ * keeper and the chat assistant are off. Until a real deployment file is in deployment.base.json the site
+ * refuses every transaction on mainnet (`deploymentProblem`).
+ */
+
+export type NetworkKey = "base-sepolia" | "base";
+
+export type Features = {
+  /** Testnet-only mock contracts: demo price page, mock exchange quote, mock sell desk, mock feed/token reads. */
+  mocks: boolean;
+  /** The chat assistant (dock and /api/chat). Off on mainnet (issue #108, decision 3). */
+  chat: boolean;
+  /** Buys from the person's own wallet through SipRouter (Invest page, Themes buys). */
+  walletBuys: boolean;
+  /** Recurring buys: SipRouter plans and Payroll's "every payday" plan. Out of the mainnet pilot. */
+  recurringBuys: boolean;
+  /** Stock gift boxes (GiftBox). */
+  gifts: boolean;
+  /** Private payroll through Fairblock (testnet only). */
+  privatePay: boolean;
+  /** The server wallet that triggers recurring buys (/api/keeper). */
+  keeper: boolean;
+};
+
+export type Network = {
+  key: NetworkKey;
+  name: string;
+  chain: Chain;
+  chainId: number;
+  isMainnet: boolean;
+  /** Public RPC addresses, tried in order. */
+  rpcUrls: readonly string[];
+  explorer: string;
+  /** Blockscout API for read-only lookups. */
+  explorerApi: string;
+  deployment: Record<string, unknown>;
+  /** Oldest oracle price (seconds) a buy may be prepared with. null: no check (the testnet mock feed is moved by hand). */
+  maxPriceAgeS: number | null;
+  features: Features;
+};
+
+const ALL_ON: Features = { mocks: true, chat: true, walletBuys: true, recurringBuys: true, gifts: true, privatePay: true, keeper: true };
+const PILOT: Features = { mocks: false, chat: false, walletBuys: false, recurringBuys: false, gifts: false, privatePay: false, keeper: false };
+
+export const NETWORKS: Record<NetworkKey, Network> = {
+  "base-sepolia": {
+    key: "base-sepolia",
+    name: "Base Sepolia",
+    chain: baseSepolia,
+    chainId: baseSepolia.id,
+    isMainnet: false,
+    rpcUrls: ["https://sepolia.base.org", "https://base-sepolia-rpc.publicnode.com", "https://base-sepolia.drpc.org"],
+    explorer: "https://sepolia.basescan.org",
+    explorerApi: "https://base-sepolia.blockscout.com",
+    deployment: sepoliaDeployment as Record<string, unknown>,
+    maxPriceAgeS: null,
+    features: ALL_ON,
+  },
+  base: {
+    key: "base",
+    name: "Base",
+    chain: base,
+    chainId: base.id,
+    isMainnet: true,
+    rpcUrls: ["https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://base.drpc.org"],
+    explorer: "https://basescan.org",
+    explorerApi: "https://base.blockscout.com",
+    deployment: mainnetDeployment as Record<string, unknown>,
+    // 26 hours, the same limit as script/DeployMainnet.s.sol. Stock feeds stop when the market closes, so
+    // from Friday evening to Monday (and on US holidays) buys are refused and the salary is paid in USDC.
+    maxPriceAgeS: 26 * 3600,
+    features: PILOT,
+  },
+};
+
+/** Reads NEXT_PUBLIC_NETWORK. Unset or empty: Base Sepolia. Unknown values throw, so a typo never ships. */
+export function networkKey(raw: string | undefined): NetworkKey {
+  const v = (raw ?? "").trim().toLowerCase();
+  if (v === "" || v === "base-sepolia" || v === "sepolia" || v === "84532") return "base-sepolia";
+  if (v === "base" || v === "base-mainnet" || v === "mainnet" || v === "8453") return "base";
+  throw new Error(`NEXT_PUBLIC_NETWORK="${raw}" is not a known network. Use "base-sepolia" (default) or "base".`);
+}
+
+export const NETWORK: Network = NETWORKS[networkKey(process.env.NEXT_PUBLIC_NETWORK)];
+export const CHAIN_ID = NETWORK.chainId;
+export const CHAIN = NETWORK.chain;
+export const EXPLORER = NETWORK.explorer;
+export const FEATURES = NETWORK.features;
+
+const isZero = (a: unknown) => typeof a !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(a) || /^0x0{40}$/.test(a);
+
+/**
+ * Why the site must not send any transaction on this network, or null when it may.
+ * A missing, placeholder, dry-run or wrong-chain deployment file always blocks.
+ */
+export function deploymentProblem(net: Network = NETWORK): string | null {
+  const d = net.deployment;
+  if (d.placeholder === true) return `Stackday is not deployed on ${net.name} yet.`;
+  if (d.dryRun === true) return `The ${net.name} deployment file is a dry run (simulated addresses), not a deployment.`;
+  if (Number(d.chainId) !== net.chainId) return `The deployment file is for chain ${String(d.chainId)}, not ${net.name}.`;
+  if (isZero(d.payroll) || isZero(d.vaultFactory) || isZero(d.usdc)) return `The ${net.name} deployment file is incomplete.`;
+  return null;
+}
+
+/** RPC addresses to use: an explicit override (a local fork for click-testing) alone, else the network's list. */
+export function rpcUrlsFor(net: Network = NETWORK, override: string | undefined = process.env.NEXT_PUBLIC_RPC_URL): readonly string[] {
+  return override ? [override] : net.rpcUrls;
+}
+
+/**
+ * True when an oracle price may be used to prepare a buy. On mainnet the price must exist, be at most
+ * `maxPriceAgeS` old and not be from the future. On testnet (no limit) any known price is accepted.
+ */
+export function priceUsable(updatedAt: bigint | number | undefined, nowS: number, net: Network = NETWORK): boolean {
+  if (updatedAt === undefined || updatedAt === null) return net.maxPriceAgeS === null;
+  if (net.maxPriceAgeS === null) return true;
+  const t = Number(updatedAt);
+  if (!Number.isFinite(t) || t <= 0 || t > nowS + 60) return false;
+  return nowS - t <= net.maxPriceAgeS;
+}
+
+/** "Your wallet is on another network..." with this network's name. Used by every send path. */
+export const wrongNetworkMessage = (net: Network = NETWORK) =>
+  `Your wallet is on another network. Switch it to ${net.name}, then try again.`;
+
+/**
+ * Why a send must be refused right now, or null. Every send path asks this first: no real deployment on
+ * this network, or a wallet on another network (it would sign on the wrong chain while the app reads this one).
+ */
+export function sendBlocked(walletChainId: number | undefined, net: Network = NETWORK): string | null {
+  const problem = deploymentProblem(net);
+  if (problem) return problem;
+  if (walletChainId !== net.chainId) return wrongNetworkMessage(net);
+  return null;
+}
+
+/** Pages that do not exist on this network: their nav links are dropped and the page itself returns 404. */
+export function hiddenRoutes(net: Network = NETWORK): readonly string[] {
+  const f = net.features;
+  return [
+    ...(f.walletBuys ? [] : ["/invest", "/themes"]),
+    ...(f.gifts ? [] : ["/gifts"]),
+    ...(f.mocks ? [] : ["/demo"]),
+  ];
+}
+
+export const isHiddenRoute = (pathname: string, net: Network = NETWORK) =>
+  hiddenRoutes(net).some((r) => pathname === r || pathname.startsWith(r + "/"));
+
+/** A viem transport over this network's RPC list (or one override, such as KEEPER_RPC_URL), for server clients. */
+export function transportFor(override?: string, options?: { timeout?: number }, net: Network = NETWORK): Transport {
+  return fallback(rpcUrlsFor(net, override).map((u) => http(u, options)));
+}

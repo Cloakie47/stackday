@@ -1,6 +1,6 @@
-import { createPublicClient, createWalletClient, erc20Abi, http, type Address } from "viem";
+import { createPublicClient, createWalletClient, erc20Abi, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { baseSepolia } from "viem/chains";
+import { CHAIN, FEATURES, transportFor } from "@/lib/network";
 import { giftBoxAbi, payrollAbi, routerAbi } from "@/lib/abis";
 import { ADDR, GIFT_BOX } from "@/lib/contracts";
 import { configured, db, json } from "@/lib/server/backend";
@@ -22,14 +22,16 @@ export const maxDuration = 60;
 type Tx = { kind: "payday" | "buy" | "gift-refund"; id: string; hash?: string; error?: string };
 
 export async function GET(request: Request) {
+  // The keeper triggers recurring buys with a server wallet: never on Base mainnet (lib/network.ts).
+  if (!FEATURES.keeper) return json({ error: "Not available on this network." }, 404);
   if (!cronAuthorized(request.headers.get("authorization"), process.env.CRON_SECRET)) return json({ error: "Not allowed." }, 401);
   const key = process.env.KEEPER_PRIVATE_KEY;
   if (!key || !/^0x[0-9a-fA-F]{64}$/.test(key)) return json({ error: "The trigger bot is not set up." }, 503);
 
-  const transport = http(process.env.KEEPER_RPC_URL || "https://sepolia.base.org");
-  const pub = createPublicClient({ chain: baseSepolia, transport });
+  const transport = transportFor(process.env.KEEPER_RPC_URL || process.env.NEXT_PUBLIC_RPC_URL);
+  const pub = createPublicClient({ chain: CHAIN, transport });
   const account = privateKeyToAccount(key as `0x${string}`);
-  const wallet = createWalletClient({ chain: baseSepolia, transport, account });
+  const wallet = createWalletClient({ chain: CHAIN, transport, account });
   const now = Math.floor(Date.now() / 1000);
   const sent: Tx[] = [];
   const skipped: Record<string, number> = {};

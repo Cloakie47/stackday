@@ -25,7 +25,9 @@ import { payrollAbi } from "@/lib/abis";
 import { ADDR, ASSETS, SIP_FEE_BPS, assetByToken } from "@/lib/contracts";
 import { assetForUsdc, fmtAsset, fmtHealth, fmtPct, fmtUsdc, intervalLabel, until } from "@/lib/format";
 import { useNames } from "@/lib/useAccount";
-import { usePortfolio } from "@/lib/usePortfolio";
+import { usePortfolio, type Position } from "@/lib/usePortfolio";
+import { buyFloor } from "@/lib/buyFloor";
+import { FEATURES } from "@/lib/network";
 import { useTx, type Call } from "@/lib/useTx";
 import { BRAND } from "@/lib/brand";
 import { guideHref } from "@/lib/guide";
@@ -36,11 +38,12 @@ import { splitToBps, type Split } from "@/lib/split";
 /** The fee only applies to the "every payday" plan; a one-time choice is free (Payroll.sol). */
 const feeOn = (usdc: bigint, recurring: boolean) => (recurring ? (usdc * SIP_FEE_BPS) / 10_000n : 0n);
 
-/** Least amount to accept for a SIP line: the reference price minus any fee, with 1% room. */
-function minOut(usdc: bigint, price: bigint | undefined, decimals: number, recurring: boolean) {
-  if (!price) return 0n;
-  const net = usdc - feeOn(usdc, recurring);
-  return (assetForUsdc(net, price, decimals) * 99n) / 100n;
+/**
+ * Least amount to accept for a SIP line: the reference price minus any fee, with 1% room (lib/buyFloor.ts).
+ * null on mainnet when the price is missing or older than 26 hours: that buy must not be sent.
+ */
+function minOut(usdc: bigint, pos: Position, recurring: boolean, nowS: number) {
+  return buyFloor(usdc - feeOn(usdc, recurring), pos.price, pos.priceUpdatedAt, pos.asset.decimals, nowS);
 }
 
 export default function PayPage() {
@@ -87,6 +90,8 @@ export default function PayPage() {
     [p.positions, plan, amount, frequency],
   );
   const sipUsdc = legs.reduce((a, l) => a + l.usdc, 0n);
+  /** Legs whose price may not be used for a buy right now (only ever on mainnet: missing or older than 26 hours). */
+  const stale = now > 0 ? legs.filter((l) => l.usdc > 0n && minOut(l.usdc, l.pos, frequency === "always", now) === null) : [];
   const feeUsdc = legs.reduce((a, l) => a + l.fee, 0n);
 
 
@@ -94,14 +99,17 @@ export default function PayPage() {
     if (!claim) return;
     const tokens = legs.map((l) => l.pos.asset.token);
     const bps = legs.map((l) => l.bps);
-    let mins = legs.map((l) => minOut(l.usdc, l.pos.price, l.pos.asset.decimals, frequency === "always"));
+    const nowS = Math.floor(Date.now() / 1000);
+    let mins = legs.map((l) => minOut(l.usdc, l.pos, frequency === "always", nowS));
     if (p.emergencyActive && p.emergencyRule) {
       // The contract sends the whole SIP share to the loan's asset, so only that minimum applies.
       const rule = p.emergencyRule;
       const pos = p.positions.find((x) => x.asset.token.toLowerCase() === rule.asset.toLowerCase());
       const share = BigInt(Math.round(total * 100)) > rule.bps ? BigInt(Math.round(total * 100)) : rule.bps;
-      mins = [pos ? minOut((amount * share) / 10_000n, pos.price, pos.asset.decimals, frequency === "always") : 0n];
+      mins = [pos ? minOut((amount * share) / 10_000n, pos, frequency === "always", nowS) : null];
     }
+    // Never send a buy without a usable price floor (mainnet: price missing or older than 26 hours).
+    if (mins.some((m) => m === null)) return;
     const calls: Call[] = [];
     if (frequency === "always") {
       const same =
@@ -115,14 +123,14 @@ export default function PayPage() {
           functionName: "setSipPlanMany",
           args: [tokens, bps],
         });
-      calls.push({ label: "Claim salary", address: ADDR.payroll, abi: payrollAbi, functionName: "claimMany", args: [claim.runId, to, mins] });
+      calls.push({ label: "Claim salary", address: ADDR.payroll, abi: payrollAbi, functionName: "claimMany", args: [claim.runId, to, mins as bigint[]] });
     } else {
       calls.push({
         label: "Claim salary",
         address: ADDR.payroll,
         abi: payrollAbi,
         functionName: "claimWithSipMany",
-        args: [claim.runId, to, tokens, bps, mins],
+        args: [claim.runId, to, tokens, bps, mins as bigint[]],
       });
     }
     await tx.run(calls, "Salary claimed.");
@@ -203,6 +211,7 @@ export default function PayPage() {
             <SplitPicker value={split} onChange={setSplit} assets={ASSETS} label="How much of this salary should go to work?" />
 
             <div className="grid gap-5 sm:grid-cols-2">
+              {FEATURES.recurringBuys && (
               <Segmented
                 label="How often"
                 value={frequency}
@@ -212,6 +221,7 @@ export default function PayPage() {
                   { value: "always", label: "Every payday" },
                 ]}
               />
+              )}
               <Field
                 label="Send the cash part to"
                 placeholder={me ?? "0x…"}
@@ -273,7 +283,14 @@ export default function PayPage() {
                 </Notice>
               ))}
 
-            <Button size="lg" className="w-full sm:w-auto" disabled={!viewer.canAct || tx.state.busy || !isAddress(to)} onClick={submit}>
+            {stale.map((l) => (
+              <Notice key={`stale-${l.pos.asset.symbol}`} tone="warn">
+                The {l.pos.asset.name} price is older than 26 hours (the stock market is closed) or missing, so no buy can be sent
+                now. Set the share to 0% to claim everything in USDC, or claim when the market is open.
+              </Notice>
+            ))}
+
+            <Button size="lg" className="w-full sm:w-auto" disabled={!viewer.canAct || tx.state.busy || !isAddress(to) || stale.length > 0} onClick={submit}>
               Claim {fmtUsdc(amount)} USDC
             </Button>
           </div>
@@ -322,8 +339,8 @@ export default function PayPage() {
           </div>
         </Card>
       )}
-      <PrivateCollect p={p} address={me} canAct={viewer.canAct} />
-      <PrivateRecords address={me} role="member" />
+      {FEATURES.privatePay && <PrivateCollect p={p} address={me} canAct={viewer.canAct} />}
+      {FEATURES.privatePay && <PrivateRecords address={me} role="member" />}
     </>
   );
 }

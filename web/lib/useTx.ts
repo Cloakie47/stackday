@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { erc20Abi, type Abi, type WalletClient } from "viem";
 import { useAccount, usePublicClient, useWalletClient, useWriteContract } from "wagmi";
 import { CHAIN_ID, type Address } from "./contracts";
+import { CHAIN, sendBlocked, wrongNetworkMessage } from "./network";
 import { explainTxError } from "./txError";
 
 export type Call = {
@@ -49,7 +50,7 @@ export async function canBatchAtomically(
 }
 
 export function useTx() {
-  const { address } = useAccount();
+  const { address, chainId } = useAccount();
   const publicClient = usePublicClient();
   const { writeContractAsync } = useWriteContract();
   const { data: walletClient } = useWalletClient();
@@ -64,14 +65,24 @@ export function useTx() {
         setState({ busy: false, error: "Connect your wallet first." });
         return false;
       }
+      // No real deployment on this network, or a wallet on another network: refuse before any prompt.
+      // The pre-checks read this network, so a wallet elsewhere would sign on the wrong chain (real gas on mainnet).
+      const blocked = sendBlocked(chainId);
+      if (blocked) {
+        setState({ busy: false, error: blocked });
+        return false;
+      }
       let hash: `0x${string}` | undefined;
       const hashes: `0x${string}`[] = [];
       lastHashes.current = hashes;
       try {
         if (calls.length > 1 && walletClient && (await canBatchAtomically(walletClient, address))) {
           setState({ busy: true, step: `${calls.length} steps in one signature` });
+          // viem does not stop sendCalls on another network, so read the wallet's live network first.
+          if ((await walletClient.getChainId()) !== CHAIN_ID) throw new Error(wrongNetworkMessage());
           const { id } = await walletClient.sendCalls({
             account: address,
+            chain: CHAIN,
             forceAtomic: true,
             calls: calls.map((c) => ({ to: c.address, abi: c.abi as Abi, functionName: c.functionName, args: c.args ?? [] })),
           });
@@ -99,6 +110,7 @@ export function useTx() {
             abi: request.abi,
             functionName: request.functionName,
             args: request.args,
+            chainId: CHAIN_ID,
             gas: (gas * 16n) / 10n,
           });
           hashes.push(hash);
@@ -113,7 +125,7 @@ export function useTx() {
         return false;
       }
     },
-    [address, publicClient, writeContractAsync, walletClient, queryClient],
+    [address, chainId, publicClient, writeContractAsync, walletClient, queryClient],
   );
 
   /** Adds a USDC or token approval step only when the current allowance is too small. */

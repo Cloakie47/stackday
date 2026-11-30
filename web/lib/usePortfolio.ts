@@ -5,6 +5,7 @@ import { useReadContracts } from "wagmi";
 import { factoryAbi, lendingAdapterAbi, mockFeedAbi, mockStockAbi, payrollAbi, routerAbi, vaultAbi } from "./abis";
 import { ADDR, ASSETS, ZERO, type Address, type Asset } from "./contracts";
 import { assetValue } from "./format";
+import { FEATURES, priceUsable } from "./network";
 
 type Calls = readonly ContractFunctionParameters[];
 const REFRESH = 10_000;
@@ -84,8 +85,14 @@ export function usePortfolio(user: Address | undefined) {
   const PER = 15;
   const assetCalls = ASSETS.flatMap((a) => [
     { address: a.feed, abi: mockFeedAbi, functionName: "latestRoundData" },
-    { address: a.feed, abi: mockFeedAbi, functionName: "frozen" },
-    { address: a.token, abi: mockStockAbi, functionName: "transfersPaused" },
+    // Mock-only reads (testnet). On mainnet the real feed and token have no such functions: the slots are
+    // kept (same offsets) with a harmless read, and "market closed" comes from the price age instead.
+    FEATURES.mocks
+      ? { address: a.feed, abi: mockFeedAbi, functionName: "frozen" }
+      : { address: a.feed, abi: mockFeedAbi, functionName: "decimals" },
+    FEATURES.mocks
+      ? { address: a.token, abi: mockStockAbi, functionName: "transfersPaused" }
+      : { address: a.token, abi: erc20Abi, functionName: "decimals" },
     { address: a.token, abi: erc20Abi, functionName: "balanceOf", args: [v] },
     { address: a.token, abi: erc20Abi, functionName: "balanceOf", args: [who] },
     { address: a.adapter, abi: lendingAdapterAbi, functionName: "collateralOf", args: [v] },
@@ -135,8 +142,13 @@ export function usePortfolio(user: Address | undefined) {
       asset,
       price,
       priceUpdatedAt: round?.[3],
-      feedFrozen: r<boolean>(detail.data, o + 1),
-      transfersPaused: r<boolean>(detail.data, o + 2),
+      feedFrozen: FEATURES.mocks
+        ? r<boolean>(detail.data, o + 1)
+        : round
+          ? !priceUsable(round[3], Math.floor(Date.now() / 1000))
+          : undefined,
+      // Not readable on the real token (see the AAPLc restriction notes in the pilot PR); never assumed paused.
+      transfersPaused: FEATURES.mocks ? r<boolean>(detail.data, o + 2) : false,
       idle,
       wallet: user ? (r<bigint>(detail.data, o + 4) ?? 0n) : 0n,
       collateral,

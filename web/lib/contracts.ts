@@ -1,18 +1,24 @@
-import deployment from "./deployment.json" with { type: "json" };
+import { CHAIN_ID, EXPLORER, FEATURES, NETWORK, deploymentProblem } from "./network.ts";
 
 export type Address = `0x${string}`;
 
-export const CHAIN_ID = 84532; // Base Sepolia
-export const EXPLORER = "https://sepolia.basescan.org";
+/** Chain id, explorer and deployment come from lib/network.ts (NEXT_PUBLIC_NETWORK, default Base Sepolia). */
+export { CHAIN_ID, EXPLORER };
+/** Why no transaction may be sent on this network (no real deployment yet), or null. Checked in useTx. */
+export const NOT_DEPLOYED = deploymentProblem(NETWORK);
 
-const d = deployment as unknown as Record<string, string | number | string[]>;
+const d = NETWORK.deployment as unknown as Record<string, string | number | string[]>;
+const ZERO_ADDR = "0x0000000000000000000000000000000000000000" as Address;
+const addr = (k: string) => ((d[k] as Address | undefined) || ZERO_ADDR);
 
 export const ADDR = {
-  usdc: d.usdc as Address,
-  morpho: d.morpho as Address,
-  payroll: d.payroll as Address,
-  router: d.sipRouter as Address,
-  factory: d.vaultFactory as Address,
+  usdc: addr("usdc"),
+  morpho: addr("morpho"),
+  payroll: addr("payroll"),
+  /** SipRouter. Zero on the Base mainnet pilot (not deployed: no wallet buys, no recurring buys). */
+  router: addr("sipRouter"),
+  factory: addr("vaultFactory"),
+  /** MOCK, testnet only (undefined on mainnet). */
   mockSwap: d.mockSwapAdapter as Address,
   mockYieldVault: d.mockYieldVault as Address,
   /** MOCK sell desk (testnet only): buys mock assets for test USDC at the feed price minus a spread. */
@@ -20,7 +26,7 @@ export const ADDR = {
 };
 
 /** GiftBox (issue #77), deployed after the main contracts; undefined on a deployment without it. */
-export const GIFT_BOX = (d.giftBox as Address | undefined) || undefined;
+export const GIFT_BOX = FEATURES.gifts ? (d.giftBox as Address | undefined) || undefined : undefined;
 
 export const SIP_FEE_BPS = BigInt(d.sipFeeBps as number);
 /** One-time fee on borrowed USDC (0 on deployments before issue #45). */
@@ -56,6 +62,8 @@ export type Asset = {
 };
 
 const META: Record<string, Pick<Asset, "name" | "realTicker" | "kind" | "decimals" | "startPrice" | "color" | "icon">> = {
+  // Base mainnet pilot: the real Coinbase Apple token (8 decimals, checked on a pinned fork).
+  AAPLc: { name: "Apple", realTicker: "AAPLc", kind: "stock", decimals: 8, startPrice: 0n, color: "#111111", icon: "AAPL" },
   mAAPL: { name: "Apple", realTicker: "AAPLc", kind: "stock", decimals: 8, startPrice: 357n * 10n ** 8n, color: "#111111", icon: "AAPL" },
   mNVDA: { name: "NVIDIA", realTicker: "NVDAc", kind: "stock", decimals: 8, startPrice: 190n * 10n ** 8n, color: "#76b900", icon: "NVDA" },
   mcbBTC: { name: "cbBTC", realTicker: "cbBTC", kind: "crypto", decimals: 8, startPrice: 100_000n * 10n ** 8n, color: "#f7931a", icon: "BTC" },
@@ -74,7 +82,7 @@ const META: Record<string, Pick<Asset, "name" | "realTicker" | "kind" | "decimal
   mSGOV: { name: "US Treasuries 0-3M", realTicker: "wtSGOV", kind: "fund", decimals: 18, startPrice: 102n * 10n ** 8n, color: "#0f766e", icon: "T" },
 };
 
-/** Mock asset tokens on Base Sepolia. On Base mainnet these would be the real tokens named in `realTicker`. */
+/** Assets of this network's deployment: mock tokens on Base Sepolia, the real AAPLc on the Base mainnet pilot. */
 // An asset the site has no details for yet is left out, so a newer deployment cannot break every page.
 export const ASSETS: Asset[] = (d.assetSymbols as string[]).filter((symbol) => symbol in META).map((symbol) => ({
   symbol,
