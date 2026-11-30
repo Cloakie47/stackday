@@ -8,7 +8,7 @@ import { useAccount, usePublicClient, useWalletClient, useWriteContract } from "
 import { CHAIN_ID, type Address } from "./contracts";
 import { refreshAll } from "./refresh";
 import { explainTxError } from "./txError";
-import { WRONG_NETWORK } from "./walletChain";
+import { assertLiveChain, networkError, pinnedToChain } from "./walletChain";
 
 export type Call = {
   label: string;
@@ -69,8 +69,9 @@ export function useTx() {
       }
       // The pre-checks read Base Sepolia, so a wallet on any other network must not sign: it would
       // send to the wrong chain (with real gas on mainnet) while the receipt wait polls Base Sepolia.
-      if (chainId !== CHAIN_ID) {
-        setState({ busy: false, error: WRONG_NETWORK });
+      const wrong = networkError(chainId);
+      if (wrong) {
+        setState({ busy: false, error: wrong });
         return false;
       }
       let hash: `0x${string}` | undefined;
@@ -81,7 +82,7 @@ export function useTx() {
           setState({ busy: true, step: `${calls.length} steps in one signature` });
           // viem does not stop sendCalls on another network (it passes the chain id and the wallet
           // must honour it), so read the wallet's live network right before asking it to sign.
-          if ((await walletClient.getChainId()) !== CHAIN_ID) throw new Error(WRONG_NETWORK);
+          await assertLiveChain(() => walletClient.getChainId());
           const { id } = await walletClient.sendCalls({
             account: address,
             chain: baseSepolia,
@@ -107,14 +108,15 @@ export function useTx() {
           };
           await publicClient.simulateContract(request);
           const gas = await publicClient.estimateContractGas(request);
-          hash = await writeContractAsync({
+          hash = await writeContractAsync(
+            pinnedToChain({
             address: request.address,
             abi: request.abi,
             functionName: request.functionName,
             args: request.args,
-            chainId: CHAIN_ID,
             gas: (gas * 16n) / 10n,
-          });
+          }),
+          );
           hashes.push(hash);
           // Saved by the caller before the receipt wait, so a sent payment is never lost.
           opts.onSent?.(hash);
