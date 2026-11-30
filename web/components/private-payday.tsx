@@ -325,7 +325,10 @@ export function PayNow({
     if (!address) return;
     const current = loadPayday(address);
     const hasPrivate = !!current && Object.values(current.items).some((i) => i.mode === "private");
-    if (hasPrivate && !privatePartDone(current, expected)) return;
+    if (hasPrivate && !privatePartDone(current, expected)) {
+      setPayError("The fee waits until every private payment in this payday is confirmed or the payday is closed. Start the next payday to carry it.");
+      return;
+    }
     if (feeUnknown(current)) return;
     const list = loadCarried(address).filter((f) => f.paydayId !== current?.id);
     const amount = feeDue(current, expected) + carriedTotal(list);

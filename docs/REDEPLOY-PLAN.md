@@ -44,7 +44,7 @@ A redeploy creates new Payroll, VaultFactory, SipRouter, mock tokens, mock feeds
    - `forge script script/E2E.s.sol --rpc-url http://127.0.0.1:8545 --broadcast --slow --gas-estimate-multiplier 250`
    - Do NOT run `script/judge-sequence.sh` against the fork: it loads `.env` (your real key and `BASE_SEPOLIA_RPC_URL`) and always reads `deployments/base-sepolia.json`, so it would send real Base Sepolia transactions against the live contracts. Run it only in step 9, after the real redeploy.
    - The fork test `test/fork/SepoliaDeploy.t.sol` already checks the new fees (10 / 0 / 0) on a deploy rehearsal: `$env:FOUNDRY_PROFILE="fork"; forge test --match-path test/fork/SepoliaDeploy.t.sol` (it passed on November 30, 2026).
-3. Close the rehearsal window, or clear what it set: `Remove-Item Env:PRIVATE_KEY, Env:DEPLOYMENTS_FILE -ErrorAction SilentlyContinue`. Then, before the real redeploy, repay the demo account's loan and note anything else open on the old contracts.
+3. Close the rehearsal window, or clear what it set: `Remove-Item Env:PRIVATE_KEY, Env:DEPLOYMENTS_FILE, Env:FOUNDRY_PROFILE -ErrorAction SilentlyContinue`. Then, before the real redeploy, repay the demo account's loan and note anything else open on the old contracts.
 4. Redeploy on Base Sepolia with the real deployer key in your own environment:
    First keep the old file: `Copy-Item deployments/base-sepolia.json deployments/base-sepolia-v13-retired.json`. Then
    `forge script script/Deploy.s.sol --rpc-url base_sepolia --broadcast --slow` (writes `deployments/base-sepolia.json`).
