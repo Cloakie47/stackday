@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { alreadyPaid, decideMode, isCall, loadPayday, markSent, markStatus, newPayday, paydayComplete, savePayday, storageWorks, unknownPayments, type Member } from "./payday.ts";
+import { alreadyPaid, decideMode, isCall, loadOrStartPayday, loadPayday, markSent, markStatus, newPayday, paydayComplete, savePayday, storageWorks, unknownPayments, type Member } from "./payday.ts";
 
 const BOSS = "0x00000000000000000000000000000000000B0551";
 const A = "0x000000000000000000000000000000000000000A";
@@ -108,5 +108,27 @@ test("storage: a payday survives a reload; a broken or malformed copy is refused
   fakeStorage({ broken: true });
   assert.equal(storageWorks(), false);
   assert.equal(savePayday(p, BOSS), false, "the caller learns the save failed and stops paying");
+  delete (globalThis as { window?: unknown }).window;
+});
+
+test("paydayComplete: a team member with no payment in the payday means it is not finished", () => {
+  let p = newPayday(BOSS, 1);
+  p = markStatus(markSent(p, { wallet: A }, 1n, "normal", "0x1"), A, "confirmed");
+  assert.equal(paydayComplete(p, team), false, "B and C have no payment yet");
+});
+
+test("isCall: the selector must be at the start of the data", () => {
+  assert.equal(isCall("0x00000000abcdef12", "0xabcdef12"), false);
+});
+
+test("loadOrStartPayday: continues the saved payday, starts one only when none is saved", () => {
+  fakeStorage();
+  const p = markSent(newPayday(BOSS, 42), { wallet: A }, 1n, "normal", "0x1");
+  savePayday(p, BOSS);
+  assert.equal(loadOrStartPayday(BOSS).id, 42, "a saved payday continues");
+  savePayday(null, BOSS);
+  const fresh = loadOrStartPayday(BOSS);
+  assert.deepEqual(fresh.items, {});
+  assert.ok(fresh.id > 42);
   delete (globalThis as { window?: unknown }).window;
 });

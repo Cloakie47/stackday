@@ -406,8 +406,10 @@ export function usePrivatePay(address: string | undefined) {
             };
             const r = await c.confidentialTransfer(s, items[i].to, ADDR.usdc, items[i].amount, { waitForFinalization: false });
             s.onSent = undefined;
-            // The SDK returns once the transfer is mined and succeeded.
+            // The SDK returns once the transfer is mined and succeeded. If the filter ever missed the
+            // payment's own send, record it now from the receipt, so it can never go unrecorded.
             const hash = sent ?? txHash(r);
+            if (!sent && hash) hooks.onSent(items[i], hash);
             if (hash) hooks.onConfirmed(items[i], hash);
             await waitForFairblock(me);
           }
