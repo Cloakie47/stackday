@@ -52,8 +52,9 @@ contract LimitOrdersHandler is Test {
     }
 
     function _give(address who, address token, uint256 amount) internal {
-        if (token == address(usdc)) usdc.mint(who, amount);
-        else {
+        if (token == address(usdc)) {
+            usdc.mint(who, amount);
+        } else {
             vm.prank(admin);
             MockStockToken(token).mint(who, amount);
         }
@@ -75,7 +76,11 @@ contract LimitOrdersHandler is Test {
         usdc.approve(address(lo), usdc.allowance(owner, address(lo)) + usdcIn);
         ids.push(
             lo.placeLimitBuy(
-                asset, uint128(usdcIn), limit, uint16(bound(slip, 0, 500)), uint40(block.timestamp + bound(days_, 1, 90) * 1 days)
+                asset,
+                uint128(usdcIn),
+                limit,
+                uint16(bound(slip, 0, 500)),
+                uint40(block.timestamp + bound(days_, 1, 90) * 1 days)
             )
         );
         vm.stopPrank();
@@ -91,7 +96,11 @@ contract LimitOrdersHandler is Test {
         IERC20(asset).approve(address(lo), IERC20(asset).allowance(owner, address(lo)) + amount);
         ids.push(
             lo.placeLimitSell(
-                asset, uint128(amount), limit, uint16(bound(slip, 0, 500)), uint40(block.timestamp + bound(days_, 1, 90) * 1 days)
+                asset,
+                uint128(amount),
+                limit,
+                uint16(bound(slip, 0, 500)),
+                uint40(block.timestamp + bound(days_, 1, 90) * 1 days)
             )
         );
         vm.stopPrank();
@@ -109,7 +118,11 @@ contract LimitOrdersHandler is Test {
             IERC20(a[i]).approve(address(lo), IERC20(a[i]).allowance(owner, address(lo)) + m[i]);
         }
         vm.prank(owner);
-        ids.push(lo.placeTakeProfit(a, m, uint32(bound(gain, 100, 3000)), 0, 100, uint40(block.timestamp + bound(days_, 1, 90) * 1 days)));
+        ids.push(
+            lo.placeTakeProfit(
+                a, m, uint32(bound(gain, 100, 3000)), 0, 100, uint40(block.timestamp + bound(days_, 1, 90) * 1 days)
+            )
+        );
     }
 
     function fill(uint256 seed) external {
@@ -248,7 +261,8 @@ contract LimitOrdersInvariantTest is LimitOrdersBase {
     }
 
     function afterInvariant() public view {
-        // the campaign must have exercised real fills, not only reverts
+        // Each run must at least place orders. Not every 80-call run reaches a fill (prices move at random), so
+        // fills are not asserted per run; the unit and fuzz tests cover each fill path directly.
         assertGt(handler.idCount(), 0, "no orders placed");
     }
 }

@@ -120,8 +120,9 @@ abstract contract LimitOrdersBase is Test {
     }
 
     function _give(address who, address token, uint256 amount) internal {
-        if (token == address(usdc)) usdc.mint(who, amount);
-        else {
+        if (token == address(usdc)) {
+            usdc.mint(who, amount);
+        } else {
             vm.prank(admin);
             MockStockToken(token).mint(who, amount);
         }

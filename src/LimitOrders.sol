@@ -30,11 +30,13 @@ import {EmployeeVault} from "./EmployeeVault.sol";
 /// an amount or calldata. Full fills only. Cancelled, filled and expired orders never fill. A failed
 /// trigger reverts and leaves the order open. No owner, no admin, no pause, no upgrade, no fee, no rescue.
 ///
-/// Known gap, blocks mainnet (not testnet): once a take profit is reached, or when a limit sell is triggered
-/// long after the price ran past the limit, the fixed floor can sit well below the market. On a real pool
-/// whoever triggers could take up to that gap with a sandwich. On testnet the routes are mocks that trade at
-/// the feed price, so nothing can be extracted. Proposed for mainnet (founder to decide): floor = the higher
-/// of the fixed floor and the oracle value at fill minus the owner's slippage, which can only raise it.
+/// Known gap, blocks mainnet (not testnet): the floor is fixed at creation, so it can sit well below the market
+/// when a limit order is triggered long after the price moved past the limit (a sell after it rose, a buy after
+/// it fell). For take profit the gap is built in: when the target is reached, each part's floor is its value at
+/// creation minus slippage, so together the floors sit at least the chosen gain below the market. On a real pool whoever triggers could take
+/// up to that gap with a sandwich. On testnet the routes are mocks that trade at the feed price, so nothing can
+/// be extracted. Proposed for mainnet (founder to decide): floor = the higher of the fixed floor and the oracle
+/// value at fill minus the owner's slippage, which can only raise it.
 contract LimitOrders is ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
@@ -139,7 +141,9 @@ contract LimitOrders is ReentrancyGuardTransient {
         uint256 indexed id, address indexed owner, address indexed asset, Kind kind, uint256 amountIn, uint256 amountOut
     );
     event TakeProfitReached(uint256 indexed id, address indexed owner, uint256 value, uint256 target);
-    event LegFilled(uint256 indexed id, address indexed owner, uint256 leg, address asset, uint256 amount, uint256 usdcOut);
+    event LegFilled(
+        uint256 indexed id, address indexed owner, uint256 leg, address asset, uint256 amount, uint256 usdcOut
+    );
     event OrderCancelled(uint256 indexed id, address indexed owner);
     event AllCancelled(address indexed owner, uint32 nonce);
 
@@ -465,6 +469,8 @@ contract LimitOrders is ReentrancyGuardTransient {
         if (maxPriceAge != 0 && (updatedAt > block.timestamp || block.timestamp - updatedAt > maxPriceAge)) {
             revert StalePrice(asset, updatedAt);
         }
-        return decimals <= 18 ? price * 10 ** (18 - decimals) : price / 10 ** (decimals - 18);
+        uint256 wad = decimals <= 18 ? price * 10 ** (18 - decimals) : price / 10 ** (decimals - 18);
+        if (wad == 0) revert BadPrice(); // a feed with more than 18 decimals can round to zero
+        return wad;
     }
 }

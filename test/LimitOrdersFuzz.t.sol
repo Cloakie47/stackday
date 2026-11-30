@@ -40,7 +40,8 @@ contract LimitOrdersFuzzTest is LimitOrdersBase {
         _approve(alice, asset, amount);
         uint256 id = _sell(alice, asset, amount, limitWad, slip);
         uint256 floor = lo.getOrder(id).minOut;
-        uint256 expected = Math.mulDiv(amount, limitWad * 1e6 * (10_000 - slip), unit * 1e18 * 10_000, Math.Rounding.Ceil);
+        uint256 expected =
+            Math.mulDiv(amount, limitWad * 1e6 * (10_000 - slip), unit * 1e18 * 10_000, Math.Rounding.Ceil);
         assertEq(floor, expected, "floor rounds up, never down");
 
         _price(_feedOf(asset), int256(priceCents * 1e6));
@@ -73,7 +74,8 @@ contract LimitOrdersFuzzTest is LimitOrdersBase {
         slip = uint16(bound(slip, 0, 500));
         uint256 unit = _unit(asset);
         uint256 limitWad = limitCents * 1e16;
-        uint256 expected = Math.mulDiv(usdcIn * (10_000 - slip), unit * 1e18, limitWad * 1e6 * 10_000, Math.Rounding.Ceil);
+        uint256 expected =
+            Math.mulDiv(usdcIn * (10_000 - slip), unit * 1e18, limitWad * 1e6 * 10_000, Math.Rounding.Ceil);
         vm.assume(expected > 0 && expected < type(uint128).max);
 
         _give(alice, address(usdc), usdcIn);

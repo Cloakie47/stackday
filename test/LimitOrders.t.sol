@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {LimitOrders} from "../src/LimitOrders.sol";
 import {EmployeeVault} from "../src/EmployeeVault.sol";
@@ -9,11 +10,12 @@ import {ISwapAdapter, ISellAdapter} from "../src/interfaces/IAdapters.sol";
 import {MockStockToken} from "../src/mocks/Mocks.sol";
 import {LimitOrdersBase, RiggedRoute} from "./LimitOrdersBase.sol";
 
-/// @dev A sell route that tries to re-enter LimitOrders in the middle of a fill.
+/// @dev A sell route that tries to re-enter LimitOrders in the middle of a fill, through every entry point.
+/// Each re-entry would otherwise succeed or fail with a different error, so only the guard explains the revert.
 contract ReentrantRoute is ISellAdapter {
     LimitOrders public lo;
     uint256 public targetId;
-    uint8 public mode; // 1 = fill again, 2 = cancel, 3 = fillLeg
+    uint8 public mode; // 1 fill, 2 cancel (an order this route owns), 3 fillLeg, 4 latch, 5 cancelAll, 6 place
 
     function arm(LimitOrders lo_, uint256 id, uint8 m) external {
         lo = lo_;
@@ -21,10 +23,17 @@ contract ReentrantRoute is ISellAdapter {
         mode = m;
     }
 
-    function swapExactStockForUsdc(address, uint256, uint256, address) external returns (uint256) {
+    function placeOwn(LimitOrders lo_, address asset) external returns (uint256) {
+        return lo_.placeLimitBuy(asset, 1e6, 1e30, 0, uint40(block.timestamp + 1 days));
+    }
+
+    function swapExactStockForUsdc(address asset, uint256, uint256, address) external returns (uint256) {
         if (mode == 1) lo.fill(targetId);
         else if (mode == 2) lo.cancel(targetId);
-        else lo.fillLeg(targetId, 0);
+        else if (mode == 3) lo.fillLeg(targetId, 0);
+        else if (mode == 4) lo.latch(targetId);
+        else if (mode == 5) lo.cancelAll();
+        else lo.placeLimitBuy(asset, 1e6, 1e30, 0, uint40(block.timestamp + 1 days));
         return 0;
     }
 }
@@ -161,7 +170,7 @@ contract LimitOrdersTest is LimitOrdersBase {
         _price(aaplFeed, 403e8);
 
         vm.prank(keeper);
-        vm.expectRevert(); // insufficient balance: this leg stays open
+        vm.expectPartialRevert(IERC20Errors.ERC20InsufficientBalance.selector); // weth not in the wallet: this leg stays open
         lo.fillLeg(id, 1);
         assertEq(uint256(lo.stateOf(id)), uint256(LimitOrders.State.Open), "a failed leg does not latch");
 
@@ -189,7 +198,7 @@ contract LimitOrdersTest is LimitOrdersBase {
         _price(wethFeed, 6000e8); // weth leg 600: total 1300, reached
         lo.latch(id);
         _price(aaplFeed, 300e8); // aapl leg now 600, below its floor of 693
-        vm.expectRevert();
+        vm.expectPartialRevert(MockSellDeskSlippage); // the desk pays less than the floor fixed at creation
         lo.fillLeg(id, 0);
         lo.fillLeg(id, 1); // weth still sells
         assertEq(lo.soldMask(id), 2);
@@ -411,7 +420,7 @@ contract LimitOrdersTest is LimitOrdersBase {
         _approve(alice, address(aapl), 2e8);
         uint256 id = _sell(alice, address(aapl), 2e8, 350e18, 100);
         _approve(alice, address(aapl), 0);
-        vm.expectRevert();
+        vm.expectPartialRevert(IERC20Errors.ERC20InsufficientAllowance.selector);
         lo.fill(id);
         assertEq(uint256(lo.stateOf(id)), uint256(LimitOrders.State.Open));
         _approve(alice, address(aapl), 2e8);
@@ -426,7 +435,7 @@ contract LimitOrdersTest is LimitOrdersBase {
         uint256 b = _buy(alice, address(weth), 200 * U, 4000e18, 100);
         lo.fill(a);
         assertEq(usdc.allowance(alice, address(lo)), 100 * U);
-        vm.expectRevert();
+        vm.expectPartialRevert(IERC20Errors.ERC20InsufficientAllowance.selector);
         lo.fill(b);
         assertEq(uint256(lo.stateOf(b)), uint256(LimitOrders.State.Open));
         _approve(alice, address(usdc), 200 * U);
@@ -439,7 +448,7 @@ contract LimitOrdersTest is LimitOrdersBase {
         _give(alice, address(usdc), 50 * U);
         _approve(alice, address(usdc), 100 * U);
         uint256 id = _buy(alice, address(aapl), 100 * U, 400e18, 100);
-        vm.expectRevert();
+        vm.expectPartialRevert(IERC20Errors.ERC20InsufficientBalance.selector);
         lo.fill(id);
         assertEq(uint256(lo.stateOf(id)), uint256(LimitOrders.State.Open));
     }
@@ -534,7 +543,7 @@ contract LimitOrdersTest is LimitOrdersBase {
         uint256 id = _sell(alice, address(aapl), 2e8, 350e18, 100); // floor 693
         for (uint256 r = 9_000; r < 9_900; r += 50) {
             pool.set(r, 10_000);
-            vm.expectRevert();
+            vm.expectPartialRevert(LimitOrders.ReceivedTooLittle.selector);
             lo.fill(id);
         }
         pool.set(9_900, 10_000); // exactly the floor
@@ -548,13 +557,41 @@ contract LimitOrdersTest is LimitOrdersBase {
         _approve(alice, address(aapl), 10e8);
         uint256 a = _sell(alice, address(aapl), 1e8, 350e18, 100);
         uint256 b = _sell(alice, address(aapl), 1e8, 350e18, 100);
-        for (uint8 m = 1; m <= 3; m++) {
-            evil.arm(lo, b, m);
+        uint256 own = evil.placeOwn(lo, address(aapl)); // the route may cancel this one itself
+        uint256 tp = _tp(alice, 1000, 0); // target not reached: latch or fillLeg would fail with NotReached
+        uint256[6] memory targets = [b, own, tp, tp, 0, 0];
+        for (uint8 m = 1; m <= 6; m++) {
+            evil.arm(lo, targets[m - 1], m);
             vm.expectRevert(ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector);
             lo.fill(a);
         }
         assertEq(uint256(lo.stateOf(a)), uint256(LimitOrders.State.Open));
+        assertEq(uint256(lo.stateOf(own)), uint256(LimitOrders.State.Open));
+        assertEq(lo.nonceOf(address(evil)), 0);
         assertEq(aapl.balanceOf(alice), 10e8);
+    }
+
+    /// A take profit part sold through a broken or pushed route: the owner gets at least the part's floor or
+    /// nothing happens, and the latch stays.
+    function test_takeProfitLeg_riggedRoute_floorOrNothing() public {
+        RiggedRoute route = new RiggedRoute(IERC20(address(usdc)), prices);
+        usdc.mint(address(route), 1_000_000 * U);
+        lo = _deploy(ISwapAdapter(address(swap)), ISellAdapter(address(route)), 0);
+        _give(alice, address(aapl), 2e8);
+        _give(alice, address(weth), 1e17);
+        _approve(alice, address(aapl), 2e8);
+        _approve(alice, address(weth), 1e17);
+        uint256 id = _tp(alice, 1000, 0); // floors: 693 and 346.5
+        _price(aaplFeed, 403e8); // aapl leg worth 806
+        lo.latch(id);
+        route.set(8_500, 10_000); // pays 685.1 for the aapl leg: below its 693 floor
+        vm.expectRevert(abi.encodeWithSelector(LimitOrders.ReceivedTooLittle.selector, 685_100_000, 693 * U));
+        lo.fillLeg(id, 0);
+        assertEq(uint256(lo.stateOf(id)), uint256(LimitOrders.State.Reached));
+        route.set(9_900, 10_000); // pays 346.5 for weth: exactly its floor
+        assertEq(lo.fillLeg(id, 1), 346_500_000);
+        assertEq(usdc.balanceOf(_vault(alice)), 346_500_000);
+        _assertHoldsNothing();
     }
 
     function test_pausedAsset_doesNotBlockCancel() public {
@@ -574,7 +611,7 @@ contract LimitOrdersTest is LimitOrdersBase {
         _give(alice, address(aapl), 2e8);
         _approve(alice, address(aapl), 2e8);
         uint256 id = _sell(alice, address(aapl), 2e8, 350e18, 100);
-        vm.expectRevert();
+        vm.expectPartialRevert(bytes4(keccak256("ReserveTooLow(uint256,uint256)")));
         lo.fill(id);
         assertEq(uint256(lo.stateOf(id)), uint256(LimitOrders.State.Open));
     }

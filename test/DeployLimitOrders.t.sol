@@ -16,6 +16,7 @@ contract DeployLimitOrdersTest is LimitOrdersBase {
         vm.serializeAddress(o, "vaultFactory", address(factory));
         vm.serializeAddress(o, "mockSwapAdapter", address(swap));
         vm.serializeAddress(o, "mockSellDesk", address(desk));
+        vm.serializeAddress(o, "payroll", address(0xBEEF)); // like the official file
         vm.writeJson(vm.serializeAddress(o, "priceAdapter", address(prices)), SRC);
         string memory before = vm.readFile(SRC);
 
@@ -36,10 +37,12 @@ contract DeployLimitOrdersTest is LimitOrdersBase {
         assertEq(vm.parseJsonAddress(out, ".mockSellDesk"), address(desk));
         assertEq(vm.readFile(SRC), before, "source file untouched");
 
-        vm.setEnv("DEPLOYMENTS_FILE", SRC);
+        // The same file under another spelling (audit finding): refused because it is a full deployment file.
+        vm.setEnv("DEPLOYMENTS_FILE", string.concat("./", SRC));
         DeployLimitOrders s = new DeployLimitOrders();
-        vm.expectRevert(bytes("DEPLOYMENTS_FILE must differ from the source"));
+        vm.expectRevert(bytes("DEPLOYMENTS_FILE must not be a full deployment file"));
         s.run();
+        assertEq(vm.readFile(SRC), before, "source still untouched");
 
         vm.removeFile(SRC);
         vm.removeFile(OUT);

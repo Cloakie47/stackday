@@ -26,6 +26,13 @@ contract DeployLimitOrders is Script {
     function run() external returns (LimitOrders orders) {
         string memory source = vm.envOr("DEPLOYMENT_SOURCE", string("deployments/base-sepolia.json"));
         string memory out = vm.envOr("DEPLOYMENTS_FILE", string("deployments/base-sepolia-limit-orders.json"));
+        // Never overwrite a full deployment file, however its path is spelled ("./x", "x", an absolute path):
+        // the official file is the only one with a Payroll address in it.
+        if (vm.exists(out)) {
+            require(
+                !vm.keyExistsJson(vm.readFile(out), ".payroll"), "DEPLOYMENTS_FILE must not be a full deployment file"
+            );
+        }
         require(keccak256(bytes(out)) != keccak256(bytes(source)), "DEPLOYMENTS_FILE must differ from the source");
         string memory json = vm.readFile(source);
         IERC20 usdc = IERC20(vm.parseJsonAddress(json, ".usdc"));
