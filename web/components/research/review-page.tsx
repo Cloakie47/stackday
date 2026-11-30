@@ -138,28 +138,38 @@ function NoteCard({ n, enabled, saved }: { n: ResearchNote; enabled: boolean; sa
 const hhmm = (iso: string) => iso.slice(11, 16);
 
 const GRADES_NOTE =
-  "Daily grades do not change the weekly report and do not decide whether it is published. They only count toward the quality bar, which keeps the Beta label on until four good Mondays in a row. The weekly report has its own Approve button, in the Weekly report approval card.";
+  "Daily grades do not change a weekly report that is already written, and they never decide whether one is published. They only count toward the quality bar, which decides whether future Monday reports carry the Beta label (it comes off after four good Mondays in a row). The weekly report has its own Approve button, in the Weekly report approval card.";
 
-/** The reviewer endpoint's answer for one wallet and week. A 401 or 403 is kept apart from other errors. */
-type Desk = { status: "off" } | { status: "loading" } | { status: "ready"; data: ReviewBody } | { status: "error"; error: string; refused: boolean };
+/**
+ * The reviewer endpoint's answer for one wallet and week. `refused` is 403 (not a reviewer),
+ * `expired` is 401 (the sign-in ran out). `stale` marks the last answer for the same wallet, kept
+ * while another week loads, so the daily notes and grading do not flicker off.
+ */
+type Desk =
+  | { status: "off" }
+  | { status: "loading" }
+  | { status: "ready"; data: ReviewBody; stale?: boolean }
+  | { status: "error"; error: string; refused: boolean; expired: boolean };
 
 function useDesk(wallet: string | null, weekOf: string): Desk {
   const key = wallet && weekOf ? `${wallet}|${weekOf}` : null;
-  const [state, setState] = useState<{ key: string; desk: Desk } | null>(null);
+  const [state, setState] = useState<{ key: string; wallet: string; desk: Desk } | null>(null);
   useEffect(() => {
-    if (!key) return;
+    if (!key || !wallet) return;
     let live = true;
     getReview(weekOf)
-      .then((data) => live && setState({ key, desk: { status: "ready", data } }))
+      .then((data) => live && setState({ key, wallet, desk: { status: "ready", data } }))
       .catch(
         (e: unknown) =>
           live &&
           setState({
             key,
+            wallet,
             desk: {
               status: "error",
               error: e instanceof Error ? e.message : "Could not load the review desk.",
-              refused: e instanceof ApiError && (e.status === 401 || e.status === 403),
+              refused: e instanceof ApiError && e.status === 403,
+              expired: e instanceof ApiError && e.status === 401,
             },
           }),
       );
@@ -170,7 +180,9 @@ function useDesk(wallet: string | null, weekOf: string): Desk {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   if (!key) return { status: "off" };
-  return state?.key === key ? state.desk : { status: "loading" };
+  if (state?.key === key) return state.desk;
+  if (state && state.wallet === wallet && state.desk.status === "ready") return { ...state.desk, stale: true };
+  return { status: "loading" };
 }
 
 function WhoIsSignedIn({ access, desk, reviewing }: { access: ReviewAccess; desk: Desk; reviewing: boolean }) {
@@ -206,6 +218,16 @@ function WhoIsSignedIn({ access, desk, reviewing }: { access: ReviewAccess; desk
       {desk.status === "error" &&
         (desk.refused ? (
           <Notice tone="warn">This wallet is not a reviewer (RESEARCH_REVIEWERS), so live notes, grading and approving are off.</Notice>
+        ) : desk.expired ? (
+          <Notice tone="warn">
+            <span className="block">Your sign-in has expired. Sign in again with {shortAddr(access.wallet)} to grade and approve.</span>
+            <span className="mt-2 flex flex-wrap items-center gap-2">
+              <Button size="sm" disabled={session.busy} onClick={() => void session.signIn()}>
+                {session.busy ? "Check your wallet" : "Sign in again"}
+              </Button>
+              {session.error && <span className="text-xs text-danger">{session.error}</span>}
+            </span>
+          </Notice>
         ) : (
           <LoadError error={desk.error} />
         ))}
@@ -233,14 +255,18 @@ function RunProgress({ p }: { p: WeeklyProgress }) {
           The Monday run has not started. Its first step runs on {fmtDate(p.weekOf)} between {hhmm(p.next.from)} and {hhmm(p.next.to)} UTC.
         </p>
       )}
-      {p.state === "running" && p.next && (
+      {p.working && <p>Researching {assetName(p.working)} now.</p>}
+      {p.state === "running" && p.next && !p.next.blocked && (
         <p>
           Next step between {hhmm(p.next.from)} and {hhmm(p.next.to)} UTC: {p.next.step === "report" ? "it writes the report" : "it researches the next asset"}.
-          {p.runningNow && " A step is running now."}
+          {p.runningNow && !p.working && " A step is running now."}
         </p>
       )}
       {p.state === "running" && !p.next && <p>The last step is running now.</p>}
       {p.next?.blocked && <Notice tone="warn">{p.next.blocked}</Notice>}
+      {p.budgetOut && p.state !== "written" && p.state !== "missed" && (
+        <p className="text-xs text-muted">The research budget ran out for at least one asset, so the next step may write the report straight away.</p>
+      )}
       {p.state === "missed" && (
         <Notice tone="warn">No report was written for this week, and the last step has passed. The failures below say why.</Notice>
       )}
@@ -273,7 +299,7 @@ function RunProgress({ p }: { p: WeeklyProgress }) {
   );
 }
 
-function WeeklyReview({ weekOf, progress }: { weekOf: string; progress: WeeklyProgress | null }) {
+function WeeklyReview({ weekOf, progress }: { weekOf: string; progress: WeeklyProgress | null | undefined }) {
   const w = useLoad(() => getWeekly(weekOf), `weekly-${weekOf}`);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -302,7 +328,9 @@ function WeeklyReview({ weekOf, progress }: { weekOf: string; progress: WeeklyPr
       ) : w.from === "sample" ? (
         <Notice tone="warn">No live report could be loaded ({w.why ?? "service not live"}). The sample report cannot be approved.</Notice>
       ) : w.data.report.kind === "sample" || w.data.report.weekOf !== weekOf ? (
-        progress && progress.weekOf === weekOf ? (
+        progress === undefined ? (
+          <Skeleton className="h-12 w-full rounded-xl" />
+        ) : progress && progress.weekOf === weekOf ? (
           <RunProgress p={progress} />
         ) : (
           <Notice>No report for the week of {fmtDate(weekOf)} yet, and its progress could not be read.</Notice>
@@ -349,7 +377,8 @@ function WeeklyApproval({
   weekOf: string;
   setWeekOf: (w: string) => void;
   reviewing: boolean;
-  progress: WeeklyProgress | null;
+  /** undefined while this week's progress is loading. */
+  progress: WeeklyProgress | null | undefined;
 }) {
   return (
     <Card title="Weekly report approval" tip="Nobody else sees a Monday report until a reviewer approves it. The risk reviewer can still block it.">
@@ -357,7 +386,13 @@ function WeeklyApproval({
         Approving here publishes the week&apos;s report to readers. It is the only approval the weekly report has: the daily grades below do not change it.
       </p>
       <div className="max-w-xs">
-        <Field label="Week of (Monday)" type="date" value={weekOf} onChange={(e) => setWeekOf(e.target.value)} />
+        <Field
+          label="Week of (Monday)"
+          type="date"
+          value={weekOf}
+          // Any day picked means the week that contains it; a cleared field keeps the current week.
+          onChange={(e) => e.target.value && setWeekOf(thisMonday(new Date(`${e.target.value}T12:00:00Z`)))}
+        />
       </div>
       <div className="mt-4">
         {!weekOf ? (
@@ -424,7 +459,8 @@ export function ReviewPage() {
   const desk = useDesk(wallet, weekOf);
   // Grading and approving need the connected wallet signed in AND the reviewer endpoint answering for it.
   const reviewing = canReview(access, desk.status === "ready" ? desk.data.wallet : null);
-  const progress = reviewing && desk.status === "ready" ? desk.data.progress : null;
+  // While another week loads, the last answer keeps the notes and grading on, but its progress is for the old week.
+  const progress = reviewing && desk.status === "ready" ? (desk.stale ? undefined : desk.data.progress) : null;
   return (
     <>
       <PageHeader title="Review" lead="Internal while testing: daily notes, grades and approving the Monday report." />

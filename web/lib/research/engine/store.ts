@@ -107,8 +107,8 @@ export interface ResearchStore {
 
 type MemRun = RunStart & Partial<Omit<RunFinish, "status">> & { status: RunStatus; costUsd: number; startedAt?: string };
 
-/** Keeps everything in memory. For tests. */
-export function memoryStore() {
+/** Keeps everything in memory. For tests. `clock` stamps when each run started. */
+export function memoryStore(clock: () => Date = () => new Date()) {
   const runs = new Map<string, MemRun>();
   const notes = new Map<string, ResearchNote>(); // date|asset
   const market = new Map<IsoDate, { runId: string; overview: MarketOverview }>();
@@ -120,7 +120,7 @@ export function memoryStore() {
   const key = (d: string, a: string) => `${d}|${a}`;
   const store: ResearchStore = {
     async startRun(run) {
-      runs.set(run.runId, { ...run, status: "running", costUsd: 0, startedAt: new Date().toISOString() });
+      runs.set(run.runId, { ...run, status: "running", costUsd: 0, startedAt: clock().toISOString() });
     },
     async finishRun(runId, f) {
       const r = runs.get(runId);

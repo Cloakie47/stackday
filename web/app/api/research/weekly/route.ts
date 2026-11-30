@@ -1,8 +1,8 @@
 import { connection } from "next/server";
-import { configured, db, json, sessionWallet } from "@/lib/server/backend";
+import { configured, db, json } from "@/lib/server/backend";
 import { checkReportAccess, consumeReportCredit } from "@/lib/research/access/gate";
 import { researchFlags } from "@/lib/research/flags";
-import { isReviewer } from "@/lib/research/engine/reviewers";
+import { reviewerSession } from "@/lib/server/reviewer-session";
 import { weeklyReply } from "@/lib/research/engine/snapshot";
 import { supabaseStore } from "@/lib/research/engine/store";
 
@@ -15,8 +15,7 @@ import { supabaseStore } from "@/lib/research/engine/store";
  */
 export async function GET(request: Request) {
   await connection();
-  const wallet = sessionWallet(request);
-  const reviewer = isReviewer(wallet);
+  const { wallet, reviewer } = reviewerSession(request);
   const weekOf = new URL(request.url).searchParams.get("weekOf");
   const reply = await weeklyReply(configured() ? supabaseStore(db()) : null, {
     weekOf,
