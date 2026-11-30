@@ -15,6 +15,7 @@ import type {
   Scorecard,
   WeeklyReport,
 } from "@/lib/research/types";
+import type { ReviewBody, WeeklyProgress } from "@/lib/research/engine/reviewer-view";
 import { SAMPLE_WEEKLY } from "./fixtures/sample-weekly";
 import { SAMPLE_SNAPSHOT, sampleScores } from "./fixtures/sample-snapshot";
 import { SAMPLE_ACCESS } from "./fixtures/sample-other";
@@ -94,6 +95,18 @@ export const getSnapshot = () =>
     },
     () => ({ snapshot: SAMPLE_SNAPSHOT, internal: false }),
   );
+
+/* Review desk (reviewers only) ------------------------------------------------------------- */
+
+export type { ReviewBody, WeeklyProgress };
+
+/**
+ * The reviewer's own data: the signed-in wallet, live notes, saved grades and this week's run
+ * progress. Never falls back to a sample: a refusal (401, 403) or an outage is an error.
+ */
+export async function getReview(weekOf: string): Promise<ReviewBody> {
+  return (await call(`/api/research/review?weekOf=${encodeURIComponent(weekOf)}`)) as ReviewBody;
+}
 
 /* Scores and track record ------------------------------------------------------------------ */
 

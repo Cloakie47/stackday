@@ -60,7 +60,16 @@ export function useSession() {
     }
   }, [address, signMessageAsync, queryClient]);
 
-  return { configured: session.data?.configured ?? false, loading: session.isLoading, signedIn, signIn, busy, error };
+  return {
+    configured: session.data?.configured ?? false,
+    loading: session.isLoading,
+    signedIn,
+    // The wallet this browser's session belongs to (lowercase), which may differ from the connected one.
+    sessionAddress: session.data?.address ?? null,
+    signIn,
+    busy,
+    error,
+  };
 }
 
 /**
