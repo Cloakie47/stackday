@@ -406,3 +406,123 @@ test("every starter and follow-up action chip is understood in code", () => {
     assert.ok(r && (r.kind === "intent" || r.kind === "ask"), `${c.text} gives ${JSON.stringify(r)}`);
   }
 });
+
+// ---- round 3 -----------------------------------------------------------------------------------------
+
+const cards = (list: string[], action: string, part: object) => {
+  for (const m of list) chat([m, (r, d) => card(action, part)(r, d)]);
+};
+
+test("words every object has are ordinary words", () => {
+  for (const w of [...Object.getOwnPropertyNames(Object.prototype), "prototype", "length", "name"])
+    for (const f of [w, `/${w}`, `$${w}`, `@${w}`, `/buy $5 ${w}`, `buy 5$ $${w}`, `send 5$ ${w}`, `send ${w} to @maria`, `${w} 5$ nvda`, `${w} price`, `price of ${w}`, `cancel my ${w} plan`, `to ${w} send 5$ nvda`]) {
+      assert.notEqual(parse(f, FULL)?.kind, "intent", f);
+      for (const d of ["send 5 usdc", "buy nvda", "repay 5$", "weekly nvda 5$"]) interpret(f, interpret(d, null, FULL).draft, FULL);
+      tickerOf(w);
+      assert.equal(symbolOfTicker(w), null, w);
+      suggestAssets(w, { positions: positions() });
+      assetFilterFor(`/${w} $`);
+    }
+});
+
+test("a message over the limit is refused whole, whatever its start says", () => {
+  for (const m of ["send 5$ nvda to @maria" + " ".repeat(1990) + "do NOT send", "buy nvda 5$ " + "x".repeat(2000)]) errorOf(parse(m, FULL), /too long/);
+  const open = interpret("buy nvda", null, FULL).draft;
+  assert.deepEqual(interpret("5$" + " ".repeat(2000) + "0", open, FULL).draft, null);
+  // An order is at most 300 characters.
+  assert.equal(intentOf(parse("buy 5$" + " ".repeat(280) + "nvda", FULL)).action, "buy");
+  errorOf(parse("buy 5$" + " ".repeat(300) + "nvda", FULL), /too long/);
+  assert.equal(interpret("5" + " ".repeat(300) + "$", open, FULL).draft, null);
+});
+
+test("did you mean @name: one word after to, at the end, and never a word that is no name", () => {
+  errorOf(parse("send 5 usdc to maria", FULL), /^Did you mean @maria\?.*type it like this: send 5 USDC to @maria$/);
+  errorOf(parse("send 5 usdc to SD7KQ2M9XP", FULL), /^Did you mean SD-7KQ2M9XP\?/);
+  for (const t of ["user maria", "username maria", "id maria", "address", "wallet", "user", "not", "and", "maria tomorrow", "not maria", "maria and bob", "my friend"]) assert.doesNotMatch(errorOf(parse(`send 5 usdc to ${t}`, FULL)), /Did you mean/, t);
+  assert.doesNotMatch(errorOf(parse("send maria 5 usdc", FULL)), /Did you mean/);
+});
+
+test("labels stand only before an exact recipient of their own kind", () => {
+  cards([`send 1$ nvda to address ${ADDR_A}`, `send 1$ nvda to this address ${ADDR_A}`, `send 1$ nvda to wallet ${ADDR_A}`, `send 1$ nvda to wallet address ${ADDR_A}`, `send 1$ nvda to id sd-7kq2m9xa`, "send 1$ nvda to Stackday ID SD-7KQ2M9XA", "send 1$ nvda to user @maria", "send 1$ nvda to username @maria"], "send", { asset: "mNVDA", amount: "1" });
+  for (const t of [`id ${ADDR_A}`, `user ${ADDR_A}`, "address @maria", "wallet SD-7KQ2M9XA", "id @maria", "user SD-7KQ2M9XA", "my friend @maria", "the user @maria", "user user @maria", `address ${ADDR_A} ${ADDR_B}`]) errorOf(parse(`send 1$ nvda to ${t}`, FULL));
+  // "from wallet 0x..." could mean either: no card.
+  assert.notEqual(parse(`send 5$ nvda from wallet ${ADDR_A}`, FULL)?.kind, "intent");
+});
+
+test("the other ways to say it", () => {
+  cards(["buy me 5$ of nvda", "buy nvda with 5 usdc", "buy nvda using 5$", "buy 5$ in nvda", "buy 5$ nvda shares", "buy nvda worth 5$", "buy 5$nvda", "buy: 5$ nvda", "can you buy 5$ nvda for me?", "hey, let's buy 5$ of nvda now"], "buy", { asset: "mNVDA", usdc: "5" });
+  cards(["borrow 5$ on my apple", "borrow 5$ with apple as collateral", "borrow 5 using aapl as collateral"], "borrow", { asset: "mAAPL", usdc: "5" });
+  cards(["lock 50% of my nvda as collateral", "lock 50 percent nvda"], "lock", { amount: "50", unit: "percent" });
+  cards(["repay everything", "pay back everything", "pay back all"], "repay", { asset: "every_loan", all: true });
+  cards(["earn interest on 5$", "earn on 5 usdc", "lend 5$"], "earn", { usdc: "5" });
+  cards(["sell 2 nvda shares", "sell 2 shares of nvda", "sell nvda 2 tokens", "sell 2 nvda coins"], "sell", { amount: "2", unit: "tokens" });
+  cards(["sell $2 nvda shares"], "sell", { amount: "2", unit: "usdc" });
+  const maria = { to: { kind: "id", id: "maria" }, asset: "mNVDA", amount: "5", unit: "usdc" };
+  cards(["send 5$ to @maria nvda", "send nvda to @maria 5$", "send @maria 5$ nvda", "send 5$ @maria nvda", "to @maria send 5$ nvda", "to user @maria send 5$ in nvda", "pay 5$ to @maria nvda", "$5 nvda".replace(/^/, "send ") + " to @maria"], "send", maria);
+  cards(["send from my vault 5 usdc to @maria"], "send", { from: "vault", asset: "USDC", amount: "5" });
+  for (const m of ["sell a share of nvda", "sell a whole share of nvda", "sell shares of nvda", "pay back @maria 5$", "to @maria send 5$ nvda to @bob", "to @maria send @bob 5$ nvda", "to maria send 5$ nvda", "buy 5$ nvda today", "buy 5 in nvda", "sell 5$ in nvda", "would you buy 5$ nvda?", "should i buy 5$ nvda?", "can you buy 5$ nvda??", "buy 5$ nvda?", "hey please can you buy 5$ nvda", "send 5$ nvda to @maria for me", "buy buy 5$ nvda every week for 4 weeks", "send 5 usdc to @maria nvda"]) assert.notEqual(parse(m, FULL)?.kind, "intent", m);
+  for (const m of ["pay 5 usdc", "pay", "pay @maria", "pay 5$ nvda"]) assert.deepEqual([parse(m, FULL)?.kind === "intent", interpret(m, null, FULL).draft], [false, null], m);
+  for (const m of ["/borrow aapl 20", "/buy aapl 20", "borrow 20 aapl"]) assert.deepEqual(askOf(parse(m, FULL), "amount").chips.map((x) => x.label), ["20$"], m);
+  assert.deepEqual(askOf(parse("send 5$ to @maria", FULL), "asset").chips[0].text, "/send USDC 5$ to @maria");
+  assert.deepEqual(askOf(parse("withdraw 5$", FULL), "asset").chips[0].text, "/withdraw USDC 5$");
+  chat([`send 1$ of any token to ${ADDR_A}`, says(/^Send 1\$ of \? to 0x582f\.\.\.D34C/, "ask")], ["spcx", card("send", { asset: "mSPCX", amount: "1", unit: "usdc" })]);
+  chat(["send 1 of any token to @maria", ask("asset")], ["tsla", ask("amount")]);
+  assert.equal(askOf(parse("earn all", FULL), "amount").chips[0].text, "/earn 5.00$");
+  for (const m of ["my loans", "loans", "how much nvda do i have"]) assert.equal(parse(m, FULL)?.kind, "info", m);
+  errorOf(parse("deposit 5 usdc", FULL), /no deposit here.*earn 5\$/);
+});
+
+test("a slip in the verb or the asset: one chip with the same amount and recipient, never a card", () => {
+  for (const m of ["sned 1$ nvda to @maria", "sent 1$ nvda to @maria", "send 1$ nvdia to @maria", "send 1$ nvidea to @maria", "/sned 1$ nvda to @maria", "send 1$ $nvdia to @maria"]) {
+    const { result, draft } = interpret(m, null, FULL);
+    assert.equal(draft, null);
+    assert.equal(errorOf(result, /^Did you mean: /), "Did you mean: send 1$ of NVDA to @maria", m);
+    assert.deepEqual((result as { chips: { text: string }[] }).chips.map((x) => x.text), ["/send $NVDA 1$ to @maria"], m);
+  }
+  // Two slips, an unclear one, another word too many, or a slip in what may not change: no chip.
+  for (const m of ["sned 1$ nvdia to @maria", "sent 1$ nvda to @maria yesterday", "send 1$ nvda to @mria @maria", "bend 1$ nvda to @maria", "buy 5$ xvda", "don't sned 1$ nvda to @maria", "sned 1,5$ nvda to @maria", "sned 1$ nvda to maria"]) assert.doesNotMatch((parse(m, FULL) as { message?: string })?.message ?? "", /^Did you mean:/, m);
+  for (const [m, like] of [["bu 5$ nvda", "buy 5$ of NVDA"], ["bye 5$ nvda", "buy 5$ of NVDA"], ["sel 5$ nvda", "sell 5$ of NVDA"], ["send 1$ SPCX -> @maria", "send 1$ of SPCX to @maria"], ["send 1$ SPCX => @maria", "send 1$ of SPCX to @maria"], ["send 1$ SPCX to - @maria", "send 1$ of SPCX to @maria"], ["invest 5$ in tesla", "buy 5$ of TSLA"], ["buy 5$ nvda today", "buy 5$ of NVDA"]]) assert.ok(errorOf(parse(m, FULL)).endsWith(`Type it like this: ${like}`), m);
+  for (const m of ["buy 50 cents of nvda", "sell all but one nvda", "buy half of nvda"]) assert.ok(/ 5\$ of NVDA$/.test(errorOf(parse(m, FULL))), m);
+});
+
+test("errors give one plain example and no usage line; what starts with an action verb never goes to the AI", () => {
+  for (const v of ["buy", "sell", "send", "transfer", "gift", "borrow", "repay", "lock", "unlock", "withdraw", "lend", "earn", "unlend", "weekly", "pay", "pay back", "cancel plan", "stop earning"])
+    for (const rest of ["blah blah", "5$ of nvda if it drops", "the thing?", '"5$ nvda"', "5$ nvdа", "5$ nvda 10$ tsla", "x".repeat(400)]) {
+      const r = parse(`${v} ${rest}`, FULL);
+      assert.ok(r && r.kind !== "intent", `${v} ${rest}`);
+      if (r.kind === "error") assert.doesNotMatch(r.message, /Use:|\||\[|\]|—/, r.message);
+    }
+});
+
+test("a lone word that could be a name keeps the order, whatever was meant is repeated", () => {
+  chat(["send 5$ nvda", ask("recipient")], ["maria", says(/type @maria\. Send 5\$ of NVDA to \?/)], ["yes", says(/Nothing is ready to confirm.*Send 5\$ of NVDA to \?/)], ["@maria", card("send", { amount: "5" })]);
+  chat(["buy 50$", ask("asset")], ["doge", says(/Buy 50\$ of \?/)], ["nvda", card("buy", { usdc: "50" })]);
+  for (const w of ["no", "noo", "cancel", "cancle", "cancelled", "stop", "wait", "waait", "actually", "wrong", "sorry", "oops", "undo", "never", "dont", "hmm", "why", "not", "invest", "tokens", "my", "usdc", "nvda", "5$", "sell"]) assert.notEqual(interpret("@maria", interpret(w, interpret("send 5$ nvda", null, FULL).draft, FULL).draft, FULL).result?.kind, "intent", w);
+  // "/yes" is no answer.
+  chat(["buy nvda", ask("amount")], ["/yes", dropped]);
+});
+
+test("a draft from the future is expired, and a look-up never swallows the next question", () => {
+  const d = interpret("send 5$ nvda", null, FULL).draft!;
+  assert.equal(interpret("@maria", { ...d, at: NOW + 1 }, FULL).result?.kind, "ask");
+  for (const ctx of [FULL, { ...FULL, info: undefined, loading: true }]) {
+    const open = interpret("/borrow $NVDA", null, ctx).draft;
+    for (const q of ["What are the fees?", "hello", "is NVDA safe?"]) assert.deepEqual(interpret(q, open, ctx), { result: null, draft: null }, q);
+    assert.equal(interpret("20", open, ctx).result?.kind, "intent");
+  }
+  // A real order is still dropped with a word about it.
+  assert.equal(interpret("What are the fees?", interpret("/borrow $NVDA low", null, FULL).draft, FULL).result?.kind, "note");
+});
+
+test("three decimals are read in two ways, so dollars refuse them everywhere", () => {
+  for (const m of ["send 1.250$ nvda to @maria", "send 1.250 usdc to @maria", "send USDC 1.250 to @maria", "withdraw usdc 1.250", "earn 1.250", "lend 1.250$", "borrow 1.250 against nvda", "unlend 1.250", "repay 1.250", "withdraw usdc 1.250$", "send 1.250 tokens of usdc to @maria", "sell 1.500 nvda", "sell 12.300 nvda", "buy s&p 500$", "buy sp 500$", "buy nvda 0.1234567$", "earn 0.1234567", "send usdc 0.1234567 to @maria"]) {
+    const { result, draft } = interpret(m, null, FULL);
+    assert.deepEqual([result?.kind, draft], ["error", null], m);
+  }
+  chat(["buy nvda", ask("amount")], ["1.250", says(/two ways.*Buy \? of NVDA/)], ["0.1234567", says(/6 decimals/)], ["1.25", card("buy", { usdc: "1.25" })]);
+  chat(["sell nvda 1.250", ask("amount")], ["dollars", says(/two ways/)]);
+  cards(["earn 0.125"], "earn", { usdc: "0.125" });
+  cards(["earn 1.2500"], "earn", { usdc: "1.2500" });
+  cards(["sell 1.125 nvda"], "sell", { amount: "1.125", unit: "tokens" });
+  cards(["buy s&p 500 5$"], "buy", { asset: "mSPX", usdc: "5" });
+});

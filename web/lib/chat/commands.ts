@@ -555,7 +555,11 @@ function parse(text: string, open: boolean): Parsed | null {
   if (!v || (open && /^(?:cancel|stop)\b/i.test(body))) return null;
   let { cmd } = v;
   const rest = cmd === "buy" ? v.rest.replace(/\sfor me$/i, "") : v.rest;
-  if (cmd === "buy" && tokenize(cmd, rest).some((x) => x.code === "E")) cmd = "weekly";
+  if (cmd === "buy" && tokenize(cmd, rest).some((x) => x.code === "E")) {
+    cmd = "weekly";
+    // "weekly buy of ..." is fine, "buy buy ..." and "buy of ..." are not.
+    if (/^(?:buy|of)\s/i.test(rest)) return null;
+  }
   const r = readShape(cmd, tokenize(cmd, rest));
   if (!r) return null;
   // "pay" needs to say who, so "pay 10$" and "pay" are nothing.
@@ -812,7 +816,7 @@ function run(s: string, d: Draft | null, st: State): Interpreted {
   if (t !== undefined) return { result: t, draft: null };
 
   // "can you send 5$ nvda to @maria?" asks for it. Any other question is a question.
-  const body = stripTail(lead.asked && /[^?!]\?$/.test(led) ? stripTail(led.slice(0, -1)) : led);
+  const body = stripTail(lead.asked && /[^?!.,\s]\?$/.test(led) ? stripTail(led.slice(0, -1)) : led);
   const fresh = wholeOrder(body, st, !!d);
   if (fresh) return replace(fresh, d);
   if (d) {

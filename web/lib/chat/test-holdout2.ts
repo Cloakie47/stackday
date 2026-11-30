@@ -92,7 +92,7 @@ add("NEG ", [
   ["please don't buy 5$ nvda", "none"],
   ["i want to not send 5 usdc to @lena", "none"],
   ["can you not sell 5$ tsla", "none"],
-  ["could you buy 5$ nvda?", "none"],
+  ["could you buy 5$ nvda?", "card buy mNVDA 5$"],
   ["buy 5$ nvda ❌", "none"],
 ]);
 chat("", ["send", "ask asset"], ["2$ gold", "ask recipient"], [B, `card send mPAXG 2$ >${B}`]);
