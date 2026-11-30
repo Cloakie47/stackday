@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {Script, console2} from "forge-std/Script.sol";
+import {VmSafe} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ISwapAdapter, ISellAdapter, IPriceAdapter} from "../src/interfaces/IAdapters.sol";
 import {VaultFactory} from "../src/VaultFactory.sol";
@@ -25,7 +26,7 @@ contract DeployLimitOrders is Script {
     uint32 internal constant MAX_PRICE_AGE = 0;
 
     function run() external returns (LimitOrders) {
-        return run(
+        return deploy(
             vm.envOr("DEPLOYMENT_SOURCE", string("deployments/base-sepolia.json")),
             vm.envOr("DEPLOYMENTS_FILE", string("deployments/base-sepolia-limit-orders.json")),
             vm.envUint("PRIVATE_KEY"),
@@ -35,7 +36,7 @@ contract DeployLimitOrders is Script {
 
     /// @param replace an existing output file is only replaced when this is true (REPLACE_LIMIT_ORDERS=true), so a
     /// second run cannot silently swap the address the app uses while people have open orders on the first one.
-    function run(string memory source, string memory out, uint256 key, bool replace)
+    function deploy(string memory source, string memory out, uint256 key, bool replace)
         public
         returns (LimitOrders orders)
     {
@@ -61,6 +62,12 @@ contract DeployLimitOrders is Script {
         orders = new LimitOrders(usdc, factory, swap, desk, prices, MAX_PRICE_AGE);
         vm.stopBroadcast();
 
+        // A dry run (forge script without --broadcast) deploys nothing real, so it must not write an address the
+        // app would then try to use.
+        if (vm.isContext(VmSafe.ForgeContext.ScriptDryRun)) {
+            console2.log("Dry run: nothing deployed, no file written. Add --broadcast to deploy.");
+            return orders;
+        }
         string memory obj = "limitOrders";
         vm.serializeUint(obj, "chainId", block.chainid);
         vm.serializeUint(obj, "limitOrdersMaxPriceAge", MAX_PRICE_AGE);

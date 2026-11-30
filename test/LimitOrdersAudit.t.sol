@@ -42,7 +42,7 @@ contract LimitOrdersAuditTest is LimitOrdersBase {
         // same file, different spelling; called directly so no environment variables are shared with other tests
         DeployLimitOrders s = new DeployLimitOrders();
         vm.expectRevert(bytes("DEPLOYMENTS_FILE must be this script's own file"));
-        s.run(
+        s.deploy(
             src,
             "./deployments/audit-src.json",
             0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80,
