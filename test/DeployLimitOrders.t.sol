@@ -15,6 +15,10 @@ contract DeployLimitOrdersTest is LimitOrdersBase {
     /// Calls the script's run(source, out, key, replace) directly: no process-wide environment variables, so this
     /// test cannot race other tests that run in parallel.
     function test_script_deploysAgainstExistingContracts_andWritesOwnFile() public {
+        // A run that stopped half way must not leave this test failing forever.
+        string memory fresh = "deployments/test-limit-orders-out2.json";
+        if (vm.exists(OUT)) vm.removeFile(OUT);
+        if (vm.exists(fresh)) vm.removeFile(fresh);
         string memory o = "src";
         vm.serializeAddress(o, "usdc", address(usdc));
         vm.serializeAddress(o, "vaultFactory", address(factory));
@@ -54,7 +58,6 @@ contract DeployLimitOrdersTest is LimitOrdersBase {
         assertEq(vm.parseJsonAddress(vm.readFile(OUT), ".limitOrders"), address(second));
 
         // A fresh output path that is not the source still works (the same-string guard is for a new file).
-        string memory fresh = "deployments/test-limit-orders-out2.json";
         s.run(SRC, fresh, KEY, false);
 
         vm.removeFile(SRC);

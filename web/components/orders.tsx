@@ -367,8 +367,8 @@ function Orders({ lo }: { lo: Address }) {
 
   /**
    * Run now, from the person's own wallet. Each step is simulated right before it is sent and sent on its own, so
-   * one take profit part that cannot sell (or two that together exceed the desk) never blocks the others, even on
-   * wallets that would otherwise sign everything as one all-or-nothing batch.
+   * a take profit part that cannot sell is skipped and never blocks the others, even on wallets that would
+   * otherwise sign everything as one all-or-nothing batch. It stops if a send fails (for example, it was rejected).
    */
   const runNow = (o: Order) =>
     once(async () => {
