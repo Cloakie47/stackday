@@ -1,3 +1,5 @@
+import { keeperSteps, type KeeperStep, type Order } from "../orders.ts";
+
 /**
  * The trigger bot's decisions, kept pure so they can be unit tested (keeper.test.ts).
  *
@@ -103,4 +105,50 @@ export function cronAuthorized(header: string | null, secret: string | undefined
   let diff = 0;
   for (let i = 0; i < header.length; i++) diff |= header.charCodeAt(i) ^ expected.charCodeAt(i);
   return diff === 0;
+}
+
+/** Most limit orders one run reads, newest first (ids run 1 to nextId - 1). */
+export const MAX_ORDERS_PER_RUN = 1000;
+/** Orders read per multicall. */
+export const ORDER_READ_CHUNK = 50;
+
+export type OrderStepDeps = {
+  nextId(): Promise<bigint>;
+  /** The full orders (state, legs, sold legs) for these ids, in the same order. */
+  ordersOf(ids: bigint[]): Promise<Order[]>;
+  /** Simulates one step; sends it only if the simulation passes. Returns true when sent. */
+  attempt(step: KeeperStep): Promise<boolean>;
+  skip(why: string): void;
+};
+
+/**
+ * The keeper's limit order step (src/LimitOrders.sol, issue #109): for every live order, try what it allows
+ * (fill a limit order; latch a take profit, then sell each unsold part). Whether an order is really due is
+ * decided by the contract in the simulation (oracle gate, the owner's floor, wallet and approval), never here,
+ * so a "not due" order simply does not send. A take profit whose latch fails is not tried further this run.
+ */
+export async function runDueOrders(deps: OrderStepDeps): Promise<number> {
+  const nextId = await deps.nextId();
+  const ids: bigint[] = [];
+  for (let id = nextId - 1n; id >= 1n && ids.length < MAX_ORDERS_PER_RUN; id--) ids.push(id);
+  let sent = 0;
+  for (let i = 0; i < ids.length; i += ORDER_READ_CHUNK) {
+    const orders = await deps.ordersOf(ids.slice(i, i + ORDER_READ_CHUNK));
+    for (const o of orders) {
+      const steps = keeperSteps(o);
+      if (steps.length === 0) {
+        deps.skip("order-not-live");
+        continue;
+      }
+      for (const step of steps) {
+        const ok = await deps.attempt(step);
+        if (ok) sent++;
+        else {
+          deps.skip(`order-${step.fn}-not-due`);
+          if (step.fn === "latch") break; // target not reached: its parts cannot sell yet
+        }
+      }
+    }
+  }
+  return sent;
 }

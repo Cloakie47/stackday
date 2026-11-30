@@ -2,6 +2,7 @@
 
 import { PriceChart } from "@/components/price-chart";
 import { AssetSelect } from "@/components/asset-select";
+import { OrdersSection } from "@/components/orders";
 import { useEffect, useState } from "react";
 import { useReadContracts } from "wagmi";
 import { useViewer } from "@/components/providers";
@@ -330,6 +331,8 @@ export default function InvestPage() {
           </div>
         )}
       </Card>
+
+      <OrdersSection />
 
       <Card
         title="Earn interest on idle USDC"

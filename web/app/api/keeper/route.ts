@@ -1,15 +1,17 @@
 import { createPublicClient, createWalletClient, erc20Abi, http, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { baseSepolia } from "viem/chains";
-import { giftBoxAbi, payrollAbi, routerAbi } from "@/lib/abis";
-import { ADDR, GIFT_BOX } from "@/lib/contracts";
+import { giftBoxAbi, limitOrdersAbi, payrollAbi, routerAbi } from "@/lib/abis";
+import { ADDR, GIFT_BOX, LIMIT_ORDERS } from "@/lib/contracts";
+import { toOrder } from "@/lib/orders";
 import { configured, db, json } from "@/lib/server/backend";
-import { MAX_TX_PER_RUN, cronAuthorized, planDecision, refundExpiredGifts, scheduleDecision } from "@/lib/server/keeper";
+import { MAX_TX_PER_RUN, cronAuthorized, planDecision, refundExpiredGifts, runDueOrders, scheduleDecision } from "@/lib/server/keeper";
 
 /**
  * The trigger bot. Vercel's cron calls this on a timer (vercel.json). It runs every due payroll
  * schedule and every due recurring buy, so "invest on a schedule" happens without anyone clicking.
- * It also sends expired, unopened gift boxes back to their senders (GiftBox.refundExpired).
+ * It also sends expired, unopened gift boxes back to their senders (GiftBox.refundExpired), and runs due
+ * limit orders and take profits (LimitOrders.fill, latch, fillLeg), which only ever pay the order's owner.
  *
  * Server-only settings (set in Vercel, never in the repo or chat):
  *   CRON_SECRET          shared secret Vercel sends with each cron call
@@ -19,7 +21,7 @@ import { MAX_TX_PER_RUN, cronAuthorized, planDecision, refundExpiredGifts, sched
  */
 export const maxDuration = 60;
 
-type Tx = { kind: "payday" | "buy" | "gift-refund"; id: string; hash?: string; error?: string };
+type Tx = { kind: "payday" | "buy" | "gift-refund" | "order"; id: string; hash?: string; error?: string };
 
 export async function GET(request: Request) {
   if (!cronAuthorized(request.headers.get("authorization"), process.env.CRON_SECRET)) return json({ error: "Not allowed." }, 401);
@@ -86,7 +88,47 @@ export async function GET(request: Request) {
     }
   } else skip("gifts-not-deployed");
 
-  // 3. Recurring buys: the plans people registered when they saved them (account database).
+  // 3. Limit orders and take profits (issue #109): every order is numbered 1..nextId-1 on the contract. The
+  // contract decides in the simulation whether an order is due (oracle gate, the owner's floor, wallet and
+  // approval); an order that is not due simply fails the simulation and nothing is sent.
+  const limitOrders = LIMIT_ORDERS;
+  if (limitOrders) {
+    try {
+      await runDueOrders({
+        nextId: async () => (await pub.readContract({ address: limitOrders, abi: limitOrdersAbi, functionName: "nextId" })) as bigint,
+        ordersOf: async (ids) => {
+          const r = await pub.multicall({
+            allowFailure: false,
+            contracts: ids.flatMap((id) => [
+              { address: limitOrders, abi: limitOrdersAbi, functionName: "getOrder", args: [id] } as const,
+              { address: limitOrders, abi: limitOrdersAbi, functionName: "stateOf", args: [id] } as const,
+              { address: limitOrders, abi: limitOrdersAbi, functionName: "legsOf", args: [id] } as const,
+              { address: limitOrders, abi: limitOrdersAbi, functionName: "soldMask", args: [id] } as const,
+            ]),
+          });
+          return ids.map((id, i) =>
+            toOrder(id, r[i * 4] as Parameters<typeof toOrder>[1], Number(r[i * 4 + 1]), r[i * 4 + 2] as Parameters<typeof toOrder>[3], r[i * 4 + 3] as bigint),
+          );
+        },
+        attempt: async (step) => {
+          if (sent.length >= MAX_TX_PER_RUN) return false;
+          const call = { address: limitOrders, abi: limitOrdersAbi, functionName: step.fn, args: step.args } as Parameters<typeof pub.simulateContract>[0];
+          try {
+            await pub.simulateContract({ ...call, account });
+          } catch {
+            return false; // not due (or no longer possible): leave it, the next run tries again
+          }
+          await send("order", step.tag, call);
+          return true;
+        },
+        skip,
+      });
+    } catch {
+      skip("orders-read-failed"); // a read error never stops the recurring buys below
+    }
+  } else skip("orders-not-deployed");
+
+  // 4. Recurring buys: the plans people registered when they saved them (account database).
   if (configured()) {
     const { data, error } = await db().from("recurring_plans").select("wallet, asset").limit(500);
     if (error) return json({ error: "Could not load plans.", sent }, 500);
