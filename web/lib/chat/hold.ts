@@ -23,10 +23,12 @@ export const nowMs = () => Date.now();
 export const HOLD_MS = 24 * 3600_000;
 const storeKey = (wallet: string) => `stackday-chat-sent:${wallet.toLowerCase()}`;
 
-/** One spelling for a number ("5", "5.0", "05.00" are one amount) and for a name or ID (case). */
-function canonical(v: unknown): unknown {
+/** Fields that hold an amount: only these are read as numbers (a username like "007" is not "7"). */
+const AMOUNTS = new Set(["amount", "usdc"]);
+/** One spelling for an amount ("5", "5.0", "05.00" are one amount) and for a name or ID (case). */
+function canonical(v: unknown, field = ""): unknown {
   if (typeof v === "string") {
-    if (/^\d+(?:\.\d+)?$/.test(v)) {
+    if (AMOUNTS.has(field) && /^\d+(?:\.\d+)?$/.test(v)) {
       const [w, f = ""] = v.split(".");
       const whole = w.replace(/^0+(?=\d)/, "");
       const frac = f.replace(/0+$/, "");
@@ -34,8 +36,8 @@ function canonical(v: unknown): unknown {
     }
     return v.toLowerCase();
   }
-  if (Array.isArray(v)) return v.map(canonical);
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, canonical(x)]));
+  if (Array.isArray(v)) return v.map((x) => canonical(x));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, canonical(x, k)]));
   return v;
 }
 

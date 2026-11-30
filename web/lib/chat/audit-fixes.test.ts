@@ -130,3 +130,10 @@ test("the last check on examples drops one with an amount or a person that was n
     ["Nothing was prepared.", "anything"],
   ]) assert.equal(ownExample(m, t), m, t);
 });
+
+test("the hold key never merges two people whose names differ only by leading zeros", () => {
+  const send = (id: string, amount = "5") => orderKey({ action: "send", params: { to: { kind: "id", id }, asset: "USDC", amount, unit: "usdc", from: "auto" } } as Intent, "");
+  assert.notEqual(send("007"), send("0007"));
+  assert.notEqual(send("007"), send("7"));
+  assert.equal(send("007", "5"), send("007", "05.00"));
+});
