@@ -32,7 +32,7 @@ export function PortfolioPage() {
     return a ? Number(a.startPrice) / 1e8 : undefined;
   };
 
-  const vault: Holding[] = viewer.address
+  const vault: Holding[] = viewer.address && p.known.positions
     ? p.positions
         .filter((x) => x.idle + x.collateral > 0n)
         .map((x) => ({
@@ -96,6 +96,14 @@ export function PortfolioPage() {
           <Notice>Connect a wallet to include your vault, or add holdings by hand below.</Notice>
         ) : p.loading ? (
           <Skeleton className="h-16 w-full rounded-xl" />
+        ) : !p.known.positions ? (
+          // Issue #108: a failed read is not an empty vault.
+          <Notice tone="warn">
+            Could not load all of your vault holdings, so they are not included.{" "}
+            <button type="button" className="font-semibold underline underline-offset-2" onClick={p.retry}>
+              Try again
+            </button>
+          </Notice>
         ) : vault.length === 0 ? (
           <Notice>Your vault is empty. Add holdings by hand below.</Notice>
         ) : null}

@@ -150,6 +150,10 @@ export function usePlan(intent: Intent | null, nonce: number, p: Portfolio, me: 
       if (intent.action === "buy" && asset) {
         quotes.oracleOut = await read<bigint>({ address: ADDR.router, abi: routerAbi, functionName: "quoteAtOracle", args: [asset.token, parseUsdc(intent.params.usdc)] }, "quote");
       }
+      if (intent.action === "buy" || intent.action === "recurring_buy" || intent.action === "cancel_plan") {
+        // The approval is SET from this value, so read it now rather than use the 10-second copy (issue #108).
+        reads.routerAllowance = (await read<bigint>({ address: ADDR.usdc, abi: erc20Abi, functionName: "allowance", args: [me, ADDR.router] })) ?? null;
+      }
       if (intent.action === "sell" && asset) {
         const [spread, reserve, allowance] = await Promise.all([
           read<number>({ address: ADDR.sellDesk, abi: mockSellDeskAbi, functionName: "spreadBps" }, "desk"),

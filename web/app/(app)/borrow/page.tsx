@@ -112,7 +112,7 @@ export default function BorrowPage() {
           />
           <div className="mt-3">
             <Row label="In your vault">
-              {fmtAsset(pos.idle, asset.decimals)} free, {fmtAsset(pos.collateral, asset.decimals)} locked
+              {pos.known ? `${fmtAsset(pos.idle, asset.decimals)} free, ${fmtAsset(pos.collateral, asset.decimals)} locked` : "Could not load"}
             </Row>
             {pos.debt > 0n && (
               <Row label={`Loan against ${asset.name}`}>
@@ -129,10 +129,10 @@ export default function BorrowPage() {
               value={withdrawAmt}
               onChange={(e) => setWithdrawAmt(e.target.value)}
             />
-            <Button variant="ghost" disabled={totalHeld === 0n} onClick={() => setWithdrawAmt(fmtAsset(totalHeld, asset.decimals, asset.decimals).replace(/,/g, ""))}>
+            <Button variant="ghost" disabled={!pos.known || totalHeld === 0n} onClick={() => setWithdrawAmt(fmtAsset(totalHeld, asset.decimals, asset.decimals).replace(/,/g, ""))}>
               Max
             </Button>
-            <Button variant="secondary" disabled={!viewer.canAct || !vault || withdraw === 0n || withdraw > totalHeld || tx.state.busy} onClick={doWithdraw}>
+            <Button variant="secondary" disabled={!viewer.canAct || !pos.known || !vault || withdraw === 0n || withdraw > totalHeld || tx.state.busy} onClick={doWithdraw}>
               Withdraw
             </Button>
           </div>
@@ -148,6 +148,7 @@ export default function BorrowPage() {
             tip="On payday, if this loan's health is at or below your threshold, this share of the salary buys its collateral. It acts only when a salary is claimed."
             badge={rule && ruleAsset ? <Badge tone={p.emergencyActive ? "warn" : "neutral"}>{p.emergencyActive ? "Active" : "Not triggered"}</Badge> : undefined}
           >
+            {!p.known.emergency && <p className="mb-3 text-[13px] text-muted">Could not load your current rule.</p>}
             {rule && ruleAsset && (
               <p className="mb-3 text-[13px] text-ink-soft">
                 Rule: {ruleAsset.name} health ≤ {fmtHealth(rule.threshold)} → {fmtPct(rule.bps)} of salary

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useViewer } from "@/components/providers";
-import { DEFAULT_SLOT, nextSlot } from "@/lib/slots";
+import { DEFAULT_SLOT, nextSlotFromNow } from "@/lib/slots";
 import { AssetIcon, Button, Card, Chip, Field, InfoTip, LabelTip, MockBadge, Notice, PageHeader, Segmented, Select, SplitBar, TxStatus, cx, splitColor } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import { guideHref } from "@/lib/guide";
@@ -28,6 +28,9 @@ import snapshotJson from "@/lib/themes/mood-snapshot.json";
 import { proposalToSipLegs, proposeNewMoney } from "@/lib/themes/rebalance";
 import { usePortfolio, type Portfolio } from "@/lib/usePortfolio";
 import { useTx, type Call } from "@/lib/useTx";
+import { activePlans } from "@/lib/actions";
+import { nextRouterAllowance } from "@/lib/planAllowance";
+import { useRouterApproval } from "@/lib/useRouterApproval";
 
 /** Longer explanations live on the docs page (source text: docs/themes/for-the-docs-page.md). */
 function LearnMore() {
@@ -199,16 +202,22 @@ function RebalanceCard({ plan, p, share, risk }: { plan: Plan; p: Portfolio; sha
   const now = useNow();
   const rebalanceBlocked = blockedHoldings(p, proposal.buys.map((b) => b.ticker), now);
 
+  const approval = useRouterApproval(viewer.address);
+  // Issue #108: buys need the wallet, the approval, the plans and the prices read; a failed read is not 0.
+  const readsReady = p.known.wallet && p.known.allowance && p.known.plans && p.known.positions;
+
   async function buyNow() {
     const buys = proposal.buys.map((b) => ({ a: assetFor(b.ticker)!, usdc: BigInt(Math.floor(b.usd * 1e6)) })).filter((b) => b.a && b.usdc > 0n);
     const total = buys.reduce((s, b) => s + b.usdc, 0n);
-    const calls: Call[] = [...(await tx.withApproval(ADDR.usdc, ADDR.router, total, `Allow ${BRAND.name} to take the USDC`))];
+    const invests: Call[] = [];
     for (const b of buys) {
       const price = p.positions.find((x) => x.asset.symbol === b.a.symbol)?.price;
       const min = price ? (assetForUsdc(b.usdc - (b.usdc * SIP_FEE_BPS) / 10_000n, price, b.a.decimals) * 99n) / 100n : 0n;
-      calls.push({ label: `Buy ${b.a.name}`, address: ADDR.router, abi: routerAbi, functionName: "invest", args: [b.a.token, b.usdc, min] });
+      invests.push({ label: `Buy ${b.a.name}`, address: ADDR.router, abi: routerAbi, functionName: "invest", args: [b.a.token, b.usdc, min] });
     }
-    if (await tx.run(calls, "Bought. The underweight holdings were topped up.")) setAmt("");
+    // The approval keeps what running recurring plans need and adds these buys, which spend it at once.
+    const calls = await approval.prepare(activePlans(p.positions), { kind: "buyOnce", usdc: total }, invests, `Allow ${BRAND.name} to take the USDC`);
+    if (calls && (await tx.run(calls, "Bought. The underweight holdings were topped up."))) setAmt("");
   }
 
   const legs = proposalToSipLegs(proposal, share);
@@ -226,7 +235,7 @@ function RebalanceCard({ plan, p, share, risk }: { plan: Plan; p: Portfolio; sha
           <Notice tone="warn">
             Above target:{" "}
             {drifted.map((d) => `${d.label} is ${(d.now * 100).toFixed(0)}% of your vault (target ${(d.target * 100).toFixed(0)}%)`).join("; ")}. New
-            buys go elsewhere first, but {BRAND.name} cannot sell for you, so this can last.
+            buys go elsewhere first, but rebalancing never sells for you, so this lasts until you sell some yourself.
           </Notice>
         </div>
       )}
@@ -295,7 +304,7 @@ function RebalanceCard({ plan, p, share, risk }: { plan: Plan; p: Portfolio; sha
                 )}
               </ul>
               <div className="mt-4 flex flex-wrap gap-2">
-                <Button disabled={!viewer.canAct || proposal.buys.length === 0 || rebalanceBlocked.length > 0 || parseUsdc(amt) > p.walletUsdc || tx.state.busy} onClick={buyNow}>
+                <Button disabled={!viewer.canAct || !readsReady || proposal.buys.length === 0 || rebalanceBlocked.length > 0 || parseUsdc(amt) > p.walletUsdc || tx.state.busy} onClick={buyNow}>
                   Buy these now from my wallet
                 </Button>
                 <Button variant="secondary" disabled={!viewer.canAct || legAssets.length === 0 || tx.state.busy} onClick={useForPayday}>
@@ -499,30 +508,42 @@ export default function ThemesPage() {
   const blocked = blockedHoldings(p, plan.holdings.map((h) => h.ticker), now);
   const pricesReady = blocked.length === 0;
 
+  const approval = useRouterApproval(viewer.address);
+  // Issue #108: buys need the wallet, the approval, the plans and the prices read; a failed read is not 0.
+  const readsReady = p.known.wallet && p.known.allowance && p.known.plans && p.known.positions;
+  const chainPlans = activePlans(p.positions);
+  // The split runs 12 weeks, like the Invest page default. All plans share one approval, so it is SET
+  // to 12 weeks of every running plan, and the total is shown before signing (audit finding 2).
+  const recurringWeeks = 12;
+  const recurringChange = {
+    kind: "setMany" as const,
+    plans: recurringSplit.buys.map((b) => ({ key: assetFor(b.ticker)!.symbol, usdcPerBuy: b.usdc, interval: Number(interval) * 86400 })),
+    weeks: recurringWeeks,
+  };
+  const approvalAfterStart = readsReady && recurringSplit.buys.length > 0 ? nextRouterAllowance(p.routerAllowance, chainPlans, recurringChange) : undefined;
+
   async function buyOnce() {
     const total = onceSplit.buys.reduce((s, b) => s + b.usdc, 0n);
-    const calls: Call[] = [...(await tx.withApproval(ADDR.usdc, ADDR.router, total, `Allow ${BRAND.name} to take the USDC`))];
-    for (const b of onceSplit.buys) {
+    const invests: Call[] = onceSplit.buys.map((b) => {
       const a = assetFor(b.ticker)!;
-      calls.push({ label: `Buy ${a.name}`, address: ADDR.router, abi: routerAbi, functionName: "invest", args: [a.token, b.usdc, minOut(a, b.usdc)] });
-    }
-    if (await tx.run(calls, "Bought. Everything is in your vault; the cushion stayed in your wallet.")) setAmt("");
+      return { label: `Buy ${a.name}`, address: ADDR.router, abi: routerAbi, functionName: "invest", args: [a.token, b.usdc, minOut(a, b.usdc)] };
+    });
+    const calls = await approval.prepare(chainPlans, { kind: "buyOnce", usdc: total }, invests, `Allow ${BRAND.name} to take the USDC`);
+    if (calls && (await tx.run(calls, "Bought. Everything is in your vault; the cushion stayed in your wallet."))) setAmt("");
   }
 
   async function startRecurring() {
-    const total = recurringSplit.buys.reduce((s, b) => s + b.usdc, 0n);
-    const calls: Call[] = [...(await tx.withApproval(ADDR.usdc, ADDR.router, total * 12n, "Allow up to 12 rounds of buys"))];
-    for (const b of recurringSplit.buys) {
-      const a = assetFor(b.ticker)!;
-      calls.push({
-        label: `Recurring plan for ${a.name}`,
-        address: ADDR.router,
-        abi: routerAbi,
-        functionName: "setPlan",
-        args: [a.token, b.usdc, Number(interval) * 86400, 100, nextSlot(DEFAULT_SLOT.day, DEFAULT_SLOT.time, Math.floor(Date.now() / 1000))],
-      });
-    }
-    if (await tx.run(calls, "Recurring plans saved, one per asset. They show on the Invest page.")) setPerBuy("");
+    const first = nextSlotFromNow(DEFAULT_SLOT.day, DEFAULT_SLOT.time);
+    const split = recurringSplit.buys.map((b) => ({ a: assetFor(b.ticker)!, usdc: b.usdc }));
+    const setPlans: Call[] = split.map(({ a, usdc }) => ({
+      label: `Recurring plan for ${a.name}`,
+      address: ADDR.router,
+      abi: routerAbi,
+      functionName: "setPlan",
+      args: [a.token, usdc, Number(interval) * 86400, 100, first],
+    }));
+    const calls = await approval.prepare(chainPlans, recurringChange, setPlans);
+    if (calls && (await tx.run(calls, "Recurring plans saved, one per asset. They show on the Invest page."))) setPerBuy("");
   }
 
   return (
@@ -633,12 +654,12 @@ export default function ThemesPage() {
                 </div>
                 <Button
                   className="mt-3 w-full"
-                  disabled={!viewer.canAct || once === 0n || once > p.walletUsdc || !pricesReady || onceSplit.buys.length === 0 || tx.state.busy}
+                  disabled={!viewer.canAct || !readsReady || once === 0n || once > p.walletUsdc || !pricesReady || onceSplit.buys.length === 0 || tx.state.busy}
                   onClick={buyOnce}
                 >
                   Buy the split
                 </Button>
-                {once > p.walletUsdc && <p className="mt-2 text-xs text-danger">Your wallet does not hold that much USDC.</p>}
+                {p.known.wallet && once > p.walletUsdc && <p className="mt-2 text-xs text-danger">Your wallet does not hold that much USDC.</p>}
                 <PriceBlock tickers={blocked} />
               </div>
 
@@ -660,13 +681,20 @@ export default function ThemesPage() {
                 <Button
                   variant="secondary"
                   className="mt-3 w-full"
-                  disabled={!viewer.canAct || recurring === 0n || recurringSplit.buys.length === 0 || tx.state.busy}
+                  disabled={!viewer.canAct || !readsReady || recurring === 0n || recurringSplit.buys.length === 0 || tx.state.busy}
                   onClick={startRecurring}
                 >
                   Start the recurring plans
                 </Button>
                 {recurringSplit.buys.length > 0 && (
-                  <p className="mt-2 text-xs text-muted">Per asset: {recurringSplit.buys.map((b) => `${fmtUsdc(b.usdc)} USDC ${b.ticker}`).join(", ")}</p>
+                  <p className="mt-2 text-xs text-muted">
+                    Per asset: {recurringSplit.buys.map((b) => `${fmtUsdc(b.usdc)} USDC ${b.ticker}`).join(", ")}. Runs {recurringWeeks} weeks, then stops. All your recurring buys share
+                    one approval, so it is set to {recurringWeeks} weeks of every plan
+                    {approvalAfterStart !== undefined ? `: $${fmtUsdc(approvalAfterStart)} in total` : ""}.
+                  </p>
+                )}
+                {(approval.error || !readsReady) && viewer.address && (
+                  <p className="mt-2 text-xs text-danger">{approval.error ?? (p.loading ? "Loading your balances…" : "Could not load your balances. Buying is off until they load.")}</p>
                 )}
               </div>
             </div>

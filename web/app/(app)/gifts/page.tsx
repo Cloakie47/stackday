@@ -5,7 +5,7 @@ import { Suspense, useState, type ReactNode } from "react";
 import { GiftBoxArt, OpenGiftSheet, boxTypeOf, GiftNotices } from "@/components/gifts/gift-box";
 import { SendGift } from "@/components/gifts/send-gift";
 import { useViewer } from "@/components/providers";
-import { AssetStack, Badge, Button, Card, Empty, Notice, PageHeader, PillTabs, Skeleton, TxStatus } from "@/components/ui";
+import { AssetStack, Badge, Button, Card, Empty, LoadError, Notice, PageHeader, PillTabs, Skeleton, TxStatus } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import { GIFT_BOX, assetByToken, type Asset } from "@/lib/contracts";
 import { fmtUsdc } from "@/lib/format";
@@ -143,6 +143,8 @@ function Gifts({ prefill }: { prefill: Prefill }) {
         ]}
       />
 
+      {tab !== "send" && <LoadError show={gifts.failed} onRetry={() => void gifts.refetch()} what="all of your gifts" />}
+
       {signInForMessages && tab !== "send" && (
         <Notice>
           Messages are kept private.{" "}
@@ -157,6 +159,8 @@ function Gifts({ prefill }: { prefill: Prefill }) {
         <Card title="Received" tip="Gifts sent to this wallet. Opening buys the mix straight into your own vault, as free stock you can sell or withdraw.">
           {gifts.loading ? (
             <Skeleton className="h-16" />
+          ) : gifts.received.length === 0 && gifts.failed ? (
+            <Empty>Could not load your gifts.</Empty>
           ) : gifts.received.length === 0 ? (
             <Empty>No gifts yet. Share your {BRAND.name} ID so friends can send you one.</Empty>
           ) : (
@@ -196,6 +200,8 @@ function Gifts({ prefill }: { prefill: Prefill }) {
         <Card title="Sent" tip="Until a gift is opened you can take it back. Unopened gifts come back to you on their own after they expire (the keeper refunds them daily on weekdays).">
           {gifts.loading ? (
             <Skeleton className="h-16" />
+          ) : gifts.sent.length === 0 && gifts.failed ? (
+            <Empty>Could not load your gifts.</Empty>
           ) : gifts.sent.length === 0 ? (
             <Empty>You have not sent a gift yet.</Empty>
           ) : (
@@ -234,7 +240,7 @@ function Gifts({ prefill }: { prefill: Prefill }) {
               check and send.
             </Notice>
           )}
-          <SendGift me={viewer.canAct ? me : undefined} walletUsdc={portfolio.walletUsdc} onSent={() => gifts.refetch()} initial={prefill} />
+          <SendGift me={viewer.canAct ? me : undefined} walletUsdc={portfolio.known.wallet ? portfolio.walletUsdc : undefined} onSent={() => gifts.refetch()} initial={prefill} />
         </div>
       )}
 

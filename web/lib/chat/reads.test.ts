@@ -104,15 +104,17 @@ test("a failed request, or a failed balance inside it, is a failure", () => {
   };
   for (const i of [N * PER + 1, N * PER + 2, A("mNVDA") + 3, A("mNVDA") + 4, A("mNVDA") + 5, A("mNVDA") + 6, A("mTSLA") + 3, A("mTSLA") + 4]) assert.equal(at(i).failed, true, String(i));
   for (const i of [A("mTSLA") + 5, A("mTSLA") + 6, A("mNVDA") + 1]) assert.equal(at(i).failed, false, String(i));
-  for (const [i, name] of [[A("mNVDA"), "price:mNVDA"], [A("mNVDA") + 11, "plan:mNVDA"], [A("mNVDA") + 10, "liquidity:mNVDA"], [A("mNVDA") + 14, "fee:mNVDA"], [N * PER, "borrowCap"]] as const) {
+  // Release candidate merge (#111 with #113): a price, plan, borrow fee, safety cap or approval read that
+  // failed also makes the whole portfolio "could not load" (portfolioData.ts `known`), and is named in `unread`.
+  for (const [i, name, failed] of [[A("mNVDA"), "price:mNVDA", true], [A("mNVDA") + 11, "plan:mNVDA", true], [A("mNVDA") + 10, "liquidity:mNVDA", false], [A("mNVDA") + 14, "fee:mNVDA", true], [N * PER, "borrowCap", true]] as const) {
     const p = at(i);
-    assert.deepEqual([p.failed, [...p.unread]], [false, [name]]);
+    assert.deepEqual([p.failed, [...p.unread]], [failed, [name]]);
   }
-  for (const [i, name] of [[1, "vault"], [10, "routerAllowance"]] as const) {
+  for (const [i, name, failed] of [[1, "vault", false], [10, "routerAllowance", true]] as const) {
     const b = base() as Query["data"];
     b![i] = bad;
     Object.assign(world, { base: good(b), detail: good(detail()) });
-    assert.deepEqual([load().failed, [...load().unread]], [false, [name]]);
+    assert.deepEqual([load().failed, [...load().unread]], [failed, [name]]);
   }
 });
 
