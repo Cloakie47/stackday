@@ -34,6 +34,7 @@ export async function GET(request: Request) {
   const wallet = createWalletClient({ chain: baseSepolia, transport, account });
   const now = Math.floor(Date.now() / 1000);
   const started = Date.now();
+  let buysFailed = false;
   const sent: Tx[] = [];
   const skipped: Record<string, number> = {};
   const skip = (why: string) => (skipped[why] = (skipped[why] ?? 0) + 1);
@@ -92,15 +93,21 @@ export async function GET(request: Request) {
   // 3. Recurring buys: the plans people registered when they saved them (account database).
   if (configured()) {
     const { data, error } = await db().from("recurring_plans").select("wallet, asset").limit(500);
-    if (error) skip("buys-read-failed");
+    if (error) buysFailed = true;
     for (const row of error ? [] : (data ?? [])) {
       const user = row.wallet as Address;
       const asset = row.asset as Address;
-      const [plan, allowance, walletUsdc] = await Promise.all([
+      // One plan's read error skips that plan only, so it cannot stop the other plans or the order step.
+      const reads = await Promise.all([
         pub.readContract({ address: ADDR.router, abi: routerAbi, functionName: "planOf", args: [user, asset] }),
         pub.readContract({ address: ADDR.usdc, abi: erc20Abi, functionName: "allowance", args: [user, ADDR.router] }),
         pub.readContract({ address: ADDR.usdc, abi: erc20Abi, functionName: "balanceOf", args: [user] }),
-      ]);
+      ]).catch(() => undefined);
+      if (!reads) {
+        skip("buy-read-failed");
+        continue;
+      }
+      const [plan, allowance, walletUsdc] = reads;
       const p = plan as readonly [Address, bigint, number, number, number];
       const d = planDecision({ usdcPerBuy: p[1], nextBuyAt: Number(p[3]), allowance, walletUsdc }, now);
       if (d === "cancelled") {
@@ -117,6 +124,9 @@ export async function GET(request: Request) {
   // an order that is not due simply fails the simulation and nothing is sent.
   const limitOrders = LIMIT_ORDERS;
   let orderTx = 0;
+  // Orders get their own 20 second window, and the whole run stops sending at 50 seconds (maxDuration is 60), so
+  // the route always returns its report.
+  const orderDeadline = Math.min(Date.now() + 20_000, started + 50_000);
   if (limitOrders) {
     try {
       await runDueOrders({
@@ -137,7 +147,7 @@ export async function GET(request: Request) {
         },
         attempt: async (step) => {
           // Own budget and a deadline well inside maxDuration, so the run always returns its report.
-          if (sent.length >= MAX_TX_PER_RUN || orderTx >= MAX_ORDER_TX_PER_RUN || Date.now() - started > 40_000) return "stop";
+          if (sent.length >= MAX_TX_PER_RUN || orderTx >= MAX_ORDER_TX_PER_RUN || Date.now() > orderDeadline) return "stop";
           const call = { address: limitOrders, abi: limitOrdersAbi, functionName: step.fn, args: step.args } as Parameters<typeof pub.simulateContract>[0];
           try {
             await pub.simulateContract({ ...call, account });
@@ -155,5 +165,7 @@ export async function GET(request: Request) {
     }
   } else skip("orders-not-deployed");
 
+  // A database outage still fails the run (HTTP 500, as before), after the order step has had its turn.
+  if (buysFailed) return json({ error: "Could not load plans.", bot: account.address, sent, skipped }, 500);
   return json({ bot: account.address, sent, skipped });
 }

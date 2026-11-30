@@ -39,12 +39,15 @@ contract LimitOrdersAuditTest is LimitOrdersBase {
         vm.writeJson(vm.serializeAddress(o, "priceAdapter", address(prices)), src);
         string memory before = vm.readFile(src);
 
-        vm.setEnv("DEPLOYMENT_SOURCE", src);
-        vm.setEnv("DEPLOYMENTS_FILE", "./deployments/audit-src.json"); // same file, different spelling
-        vm.setEnv("PRIVATE_KEY", "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
+        // same file, different spelling; called directly so no environment variables are shared with other tests
         DeployLimitOrders s = new DeployLimitOrders();
-        vm.expectRevert(bytes("DEPLOYMENTS_FILE must not be a full deployment file"));
-        s.run();
+        vm.expectRevert(bytes("DEPLOYMENTS_FILE must be this script's own file"));
+        s.run(
+            src,
+            "./deployments/audit-src.json",
+            0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80,
+            true
+        );
         assertEq(vm.readFile(src), before, "source untouched");
         vm.removeFile(src);
     }

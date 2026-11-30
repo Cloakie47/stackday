@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { erc20Abi } from "viem";
 import { usePublicClient, useReadContract, useReadContracts } from "wagmi";
 import { AssetSelect } from "@/components/asset-select";
@@ -101,6 +101,21 @@ function Orders({ lo }: { lo: Address }) {
   const [customStart, setCustomStart] = useState("");
   const [excluded, setExcluded] = useState<Record<string, boolean>>({});
   const [problem, setProblem] = useState<string>();
+  // One action at a time. The ref is set synchronously on click, before any await, so a double click cannot start
+  // two actions from the same fresh read (two withdrawals could otherwise ask the vault for more than is free).
+  const inFlight = useRef(false);
+  const [pending, setPending] = useState(false);
+  async function once<T>(fn: () => Promise<T>): Promise<T | false> {
+    if (inFlight.current) return false;
+    inFlight.current = true;
+    setPending(true);
+    try {
+      return await fn();
+    } finally {
+      inFlight.current = false;
+      setPending(false);
+    }
+  }
   const [now, setNow] = useState(0);
 
   useEffect(() => {
@@ -199,22 +214,24 @@ function Orders({ lo }: { lo: Address }) {
   };
 
   /** Run a click: re-read the chain, build the calls from those numbers, send. A stale screen can never decide. */
-  async function act(build: (f: Fresh) => Call[] | string, done: string) {
-    setProblem(undefined);
-    let f: Fresh;
-    try {
-      f = await fresh();
-    } catch {
-      setProblem("Could not read your orders and balances right now. Nothing was sent; try again in a moment.");
-      return false;
-    }
-    const calls = build(f);
-    if (typeof calls === "string") {
-      setProblem(calls);
-      return false;
-    }
-    if (calls.length === 0) return false;
-    return tx.run(calls, done);
+  function act(build: (f: Fresh) => Call[] | string, done: string) {
+    return once(async () => {
+      setProblem(undefined);
+      let f: Fresh;
+      try {
+        f = await fresh();
+      } catch {
+        setProblem("Could not read your orders and balances right now. Nothing was sent; try again in a moment.");
+        return false;
+      }
+      const calls = build(f);
+      if (typeof calls === "string") {
+        setProblem(calls);
+        return false;
+      }
+      if (calls.length === 0) return false;
+      return tx.run(calls, done);
+    });
   }
 
   function approvals(f: Fresh, extra: { token: Address; amount: bigint }[], drop?: bigint): Call[] {
@@ -348,29 +365,33 @@ function Orders({ lo }: { lo: Address }) {
       "Every order cancelled.",
     );
 
-  /** Run now, from the person's own wallet. A take profit sends only the parts that would succeed right now. */
-  async function runNow(o: Order) {
-    setProblem(undefined);
-    if (!pub || !me) return;
-    const calls: Call[] = [];
-    for (const c of runCalls(lo, o)) {
-      try {
-        await pub.simulateContract({ account: me, address: c.address, abi: limitOrdersAbi, functionName: c.functionName as "fill", args: c.args as [bigint] });
-        calls.push(c);
-      } catch {
-        // not due, below its floor, or the holding is no longer in the wallet: skipped
+  /**
+   * Run now, from the person's own wallet. Each step is simulated right before it is sent and sent on its own, so
+   * one take profit part that cannot sell (or two that together exceed the desk) never blocks the others, even on
+   * wallets that would otherwise sign everything as one all-or-nothing batch.
+   */
+  const runNow = (o: Order) =>
+    once(async () => {
+      setProblem(undefined);
+      if (!pub || !me) return false;
+      let ran = 0;
+      for (const c of runCalls(lo, o)) {
+        try {
+          await pub.simulateContract({ account: me, address: c.address, abi: limitOrdersAbi, functionName: c.functionName as "fill", args: c.args as [bigint] });
+        } catch {
+          continue; // not due, below its floor, or the holding is no longer in the wallet: skipped
+        }
+        if (await tx.run([c], "Order ran. The result is in your vault.")) ran++;
+        else return false;
       }
-    }
-    if (calls.length === 0) {
-      setProblem(
-        o.kind === KIND.TakeProfit
-          ? "Nothing can sell right now: the target is not reached yet, or each remaining holding is missing from your wallet or would sell below its floor."
-          : "It cannot run right now: the price has not reached your limit, the market would pay less than your floor, or the USDC or holding is not in your wallet.",
-      );
-      return;
-    }
-    await tx.run(calls, "Order ran. The result is in your vault.");
-  }
+      if (ran === 0)
+        setProblem(
+          o.kind === KIND.TakeProfit
+            ? "Nothing can sell right now: the target is not reached yet, or each remaining holding is missing from your wallet or would sell below its floor."
+            : "It cannot run right now: the price has not reached your limit, the market would pay less than your floor, or the USDC or holding is not in your wallet.",
+        );
+      return ran > 0;
+    });
 
   // Holdings in the wallet that no open order needs: offer to put them back into the vault.
   const strays = vault ? p.positions.filter((x) => screenFree(x) > 0n) : [];
@@ -383,7 +404,7 @@ function Orders({ lo }: { lo: Address }) {
       return [...approval, { label: `Move ${x.asset.symbol} back into your vault`, address: vault, abi: vaultAbi, functionName: "depositStock", args: [x.asset.token, amount] }];
     }, `${x.asset.symbol} is back in your vault.`);
 
-  const busy = tx.state.busy || !viewer.canAct || !ready;
+  const busy = pending || tx.state.busy || !viewer.canAct || !ready;
   const spreadText = spreadBps !== undefined ? fmtPct(spreadBps) : "a small spread";
 
   return (
@@ -549,7 +570,7 @@ function Orders({ lo }: { lo: Address }) {
 
       <div className="mt-4 flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">Your orders</h3>
-        {orders.some(isLive) && (
+        {(orders.some(isLive) || allIds.length > SHOWN) && (
           <Button size="sm" variant="secondary" disabled={busy} onClick={cancelAll}>
             Cancel all
           </Button>

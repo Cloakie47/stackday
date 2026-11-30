@@ -15,7 +15,8 @@ import {LimitOrders} from "../src/LimitOrders.sol";
 /// Founder only:
 ///   forge script script/DeployLimitOrders.s.sol --rpc-url base_sepolia --broadcast --slow
 /// Reads from DEPLOYMENT_SOURCE (default deployments/base-sepolia.json, read only).
-/// Writes to DEPLOYMENTS_FILE (default deployments/base-sepolia-limit-orders.json). After it runs,
+/// Writes to DEPLOYMENTS_FILE (default deployments/base-sepolia-limit-orders.json), and only to a file that does not
+/// exist yet or is this script's own earlier output (with REPLACE_LIMIT_ORDERS=true). After it runs,
 /// `python web/scripts/gen-abis.py` merges that file into web/lib/deployment.json so the app finds it.
 /// No fee and no owner: there is nothing to configure after deployment.
 contract DeployLimitOrders is Script {
@@ -23,15 +24,30 @@ contract DeployLimitOrders is Script {
     /// testnet). On mainnet this must be set, for example 26 hours.
     uint32 internal constant MAX_PRICE_AGE = 0;
 
-    function run() external returns (LimitOrders orders) {
-        string memory source = vm.envOr("DEPLOYMENT_SOURCE", string("deployments/base-sepolia.json"));
-        string memory out = vm.envOr("DEPLOYMENTS_FILE", string("deployments/base-sepolia-limit-orders.json"));
-        // Never overwrite a full deployment file, however its path is spelled ("./x", "x", an absolute path):
-        // the official file is the only one with a Payroll address in it.
+    function run() external returns (LimitOrders) {
+        return run(
+            vm.envOr("DEPLOYMENT_SOURCE", string("deployments/base-sepolia.json")),
+            vm.envOr("DEPLOYMENTS_FILE", string("deployments/base-sepolia-limit-orders.json")),
+            vm.envUint("PRIVATE_KEY"),
+            vm.envOr("REPLACE_LIMIT_ORDERS", false)
+        );
+    }
+
+    /// @param replace an existing output file is only replaced when this is true (REPLACE_LIMIT_ORDERS=true), so a
+    /// second run cannot silently swap the address the app uses while people have open orders on the first one.
+    function run(string memory source, string memory out, uint256 key, bool replace)
+        public
+        returns (LimitOrders orders)
+    {
+        // The output may only ever be this script's own file, however its path is spelled ("./x", "x", an
+        // absolute path): an existing file must already be a LimitOrders file and nothing else (allowlist).
         if (vm.exists(out)) {
+            string memory existing = vm.readFile(out);
             require(
-                !vm.keyExistsJson(vm.readFile(out), ".payroll"), "DEPLOYMENTS_FILE must not be a full deployment file"
+                vm.keyExistsJson(existing, ".limitOrders") && !vm.keyExistsJson(existing, ".payroll"),
+                "DEPLOYMENTS_FILE must be this script's own file"
             );
+            require(replace, "DEPLOYMENTS_FILE exists: set REPLACE_LIMIT_ORDERS=true to replace it");
         }
         require(keccak256(bytes(out)) != keccak256(bytes(source)), "DEPLOYMENTS_FILE must differ from the source");
         string memory json = vm.readFile(source);
@@ -41,7 +57,7 @@ contract DeployLimitOrders is Script {
         ISellAdapter desk = ISellAdapter(vm.parseJsonAddress(json, ".mockSellDesk"));
         IPriceAdapter prices = IPriceAdapter(vm.parseJsonAddress(json, ".priceAdapter"));
 
-        vm.startBroadcast(vm.envUint("PRIVATE_KEY"));
+        vm.startBroadcast(key);
         orders = new LimitOrders(usdc, factory, swap, desk, prices, MAX_PRICE_AGE);
         vm.stopBroadcast();
 

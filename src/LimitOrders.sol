@@ -33,10 +33,11 @@ import {EmployeeVault} from "./EmployeeVault.sol";
 /// Known gap, blocks mainnet (not testnet): the floor is fixed at creation, so it can sit well below the market
 /// when a limit order is triggered long after the price moved past the limit (a sell after it rose, a buy after
 /// it fell). For take profit the gap is built in: when the target is reached, each part's floor is its value at
-/// creation minus slippage, so together the floors sit at least the chosen gain below the market. On a real pool whoever triggers could take
-/// up to that gap with a sandwich. On testnet the routes are mocks that trade at the feed price, so nothing can
-/// be extracted. Proposed for mainnet (founder to decide): floor = the higher of the fixed floor and the oracle
-/// value at fill minus the owner's slippage, which can only raise it.
+/// creation minus slippage, so with today's value as the start, together the floors sit at least the chosen
+/// gain below the market. On a real pool whoever triggers could take up to that gap with a sandwich. On testnet
+/// the routes are mocks that trade at the feed price, so nothing can be extracted. Proposed for mainnet (founder
+/// to decide): floor = the higher of the fixed floor and the oracle value at fill minus the owner's slippage,
+/// which can only raise it.
 contract LimitOrders is ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
