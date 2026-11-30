@@ -1,4 +1,4 @@
-<article class="page" id="private-pay" data-title="Private pay" data-section="Features" data-keywords="confidential private salary fairblock stabletrust encrypted payday collect csv">
+<article class="page" id="private-pay" data-title="Private pay" data-section="Features" data-keywords="confidential private salary fairblock stabletrust encrypted payday collect csv fee pay all twice">
   <p class="crumb">Features</p>
   <h1>Private pay</h1>
   <p class="lead">Salaries on a public blockchain are visible to anyone. Private pay uses Fairblock confidential transfers so that payday amounts are encrypted on chain, while the rest of Stackday works as before.</p>
@@ -11,7 +11,7 @@
   </div>
 
   <h2>How it works</h2>
-  <p>Private pay runs <strong>beside</strong> the Payroll contract, through Fairblock's StableTrust contract on Base Sepolia (<span class="addr">0xb6cdAE7ccfEE03e351694c63436D5c5c073aEF84</span>, also live on Base mainnet). Amounts are encrypted; wallet addresses stay visible. The keys come from one wallet signature per visit and stay in your browser.</p>
+  <p>Private pay runs <strong>beside</strong> the Payroll contract, through Fairblock's StableTrust contract on Base Sepolia (<span class="addr">0xb6cdAE7ccfEE03e351694c63436D5c5c073aEF84</span>). This is real, not mocked. Fairblock's Base mainnet contract is a different address (<span class="addr">0xF90a80eef61e934CF20E5B4fa48FBe9F5fB58aED</span>, checked on chain November 29, 2026). Amounts are encrypted; wallet addresses stay visible. The keys come from one wallet signature per visit and stay in your browser.</p>
   <figure class="diagram">
     <div class="diagram-frame">
       <svg viewBox="0 0 480 400" width="480" role="img" aria-label="A private payday. The owner presses Pay all. People not set up for private pay are paid the normal way from the Payroll treasury. People who turned on private pay get an encrypted transfer from the owner's private balance through Fairblock into their own private balance. A team member collects: their browser decrypts and withdraws to USDC, then they can invest a share with one-time buys into their vault, and the rest can stay private.">
@@ -54,6 +54,15 @@
     <li>Team members turn on private pay from the team invite. On Payroll, Pay the team (Once, now) lists everyone with a <strong>Private</strong> tick box: ticked for people who are ready, locked to normal pay for anyone not set up.</li>
     <li>A private payroll balance with Unlock, Top up and Withdraw leftover, so it can be funded before payday, and an estimate of how many signatures a payday needs.</li>
     <li>A payday log on the device: one entry per payday that opens to show every payment, private or normal, with its transaction, and a CSV export for an accountant or auditor.</li>
+    <li><strong>Stackday fee, 0.1% of private payroll.</strong> Paid by the business on top of salaries, so employees receive their full pay. It is 0.1% of what the payday actually paid privately, rounded up to the next whole cent, sent as one encrypted transfer after the salaries to Stackday's own Fairblock account, so the amount stays private. The line shows on Pay the team whenever someone is ticked Private. The app collects it (paying through Fairblock directly avoids it). No fee on adding money to the private balance, withdrawing, collecting or normal pay. If the fee cannot be paid yet, it is kept as unpaid and collected with a later payday; it never blocks or undoes pay.</li>
+  </ul>
+  <h3>Pay all is safe to press again</h3>
+  <ul>
+    <li><strong>Nobody is paid twice.</strong> Each payment is saved with its transaction the moment your wallet sends it, before the app waits for the network. After a partial failure the button says Pay the remaining N.</li>
+    <li><strong>An unknown outcome blocks.</strong> If a payment was sent but is not confirmed yet, Pay all waits until Check now reads it.</li>
+    <li><strong>A private person is never paid publicly.</strong> Someone with private pay on is only paid the normal way if you untick Private for them. If their readiness cannot be read, Pay all waits instead.</li>
+    <li><strong>Cancelled is not paid.</strong> A transaction you cancel or replace in your wallet is not recorded as paid.</li>
+    <li><strong>One tab at a time.</strong> Pay all runs in one browser tab at a time. The record lives in this browser, so another device does not see it.</li>
   </ul>
   <h3>For a team member</h3>
   <ul>
