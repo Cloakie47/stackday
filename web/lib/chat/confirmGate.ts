@@ -1,3 +1,4 @@
+import { CHAIN_ID } from "../contracts.ts";
 import { confirmAllowed, type PrecheckState } from "./precheck.ts";
 
 /** Everything that decides whether a card may be confirmed at this moment. */
@@ -17,6 +18,8 @@ export type ConfirmFacts = {
   /** The wallet connected now, and the one the card was made for. */
   connected: string | undefined;
   madeFor: string;
+  /** The network the wallet is on. */
+  chainId: number | undefined;
 };
 
 /** The one rule for the Confirm button and for the press itself. */
@@ -25,5 +28,6 @@ export function mayConfirm(f: ConfirmFacts): boolean {
   if (!f.endOk || f.calls === 0) return false;
   if (f.nowSec >= f.expiresAt) return false;
   if (f.connected?.toLowerCase() !== f.madeFor.toLowerCase()) return false;
+  if (f.chainId !== CHAIN_ID) return false;
   return confirmAllowed(f.check);
 }

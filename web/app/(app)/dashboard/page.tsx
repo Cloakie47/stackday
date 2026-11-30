@@ -7,6 +7,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { legOf } from "@/components/collateral-basket";
 import { useViewer } from "@/components/providers";
+import { ReadFailed } from "@/components/read-failed";
 import {
   AddressLink,
   AssetIcon,
@@ -500,6 +501,7 @@ export default function DashboardPage() {
       />
 
       {!viewer.address && <Notice>Connect a wallet to see your portfolio.</Notice>}
+      <ReadFailed failed={p.failed} />
       {viewer.address && <PrivatePayWaiting address={viewer.address} />}
       {viewer.address && viewer.canAct && <GiftWaitingCard address={viewer.address} />}
 

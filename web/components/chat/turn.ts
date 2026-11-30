@@ -17,6 +17,11 @@ export type Turn =
   | { do: "ask_ai"; draft: Draft | null };
 
 export const UNREAD = "Could not read your balances.";
+/** Longest text in a bubble and in the kept conversation. What is read and sent is never this shortened one. */
+const MAX_SHOWN = 2000;
+export const shortened = (t: string) => (t.length > MAX_SHOWN ? `${t.slice(0, MAX_SHOWN - 20).trimEnd()}... (shortened)` : t);
+/** Says "prepares a card" only on a chip that does: its text is read the same way as if it were typed. */
+const honest = (c: StarterChip, ctx: CommandContext): StarterChip => (c.text.startsWith("/") ? { ...c, kind: interpret(c.text, null, ctx).result?.kind === "intent" ? "action" : "question" } : c);
 /** The /help chip under an error. */
 const HELP_CHIP: StarterChip = { label: "/help", text: "/help", kind: "question" };
 
@@ -29,9 +34,9 @@ export function readTurn(text: string, kept: Draft | null, ctx: CommandContext):
   if (!r) return { do: "ask_ai", draft };
   if (ctx.loading && (r.kind === "intent" || (r.kind === "note" && r.message === STILL_LOADING))) return { do: "wait" };
   if (ctx.failed && (r.kind === "intent" || (r.kind === "error" && /balances could not be read/i.test(r.message)))) return { do: "unread", message: r.kind === "error" ? r.message : UNREAD };
-  const own = msg({ role: "user", text, local: true });
+  const own = msg({ role: "user", text: shortened(text), local: true });
   if (r.kind === "intent") return { do: "card", intent: r.intent, text: r.text, own, draft };
-  const say = (m: Pick<Msg, "text"> & Partial<Msg>): Turn => ({ do: "say", msgs: [own, msg({ ...m, role: "assistant", local: true })], draft });
+  const say = (m: Pick<Msg, "text"> & Partial<Msg>): Turn => ({ do: "say", msgs: [own, msg({ ...m, ...(m.chips ? { chips: m.chips.map((c) => honest(c, ctx)) } : {}), role: "assistant", local: true })], draft });
   if (r.kind === "info") return say({ text: "", info: r.view });
   if (r.kind === "ask") return say({ text: r.question, chips: r.chips });
   if (r.kind === "note" && ctx.cardOpen && CANCEL.test(text)) return { ...say({ text: CARD_CLOSED }), closeCard: true } as Turn;

@@ -7,7 +7,7 @@ import { cardNote, clearChat, formatHistory, leftAs, loadHistory, msg, oldKey, p
 import { enterDoes, inserted, pickDoes, popupAt, realMove, runsAlone, type Popup } from "../../components/chat/menu.ts";
 
 import { readTurn, type Turn } from "../../components/chat/turn.ts";
-import { COMMANDS, DROPPED, type CommandContext, type Draft, type PositionLike } from "./commands.ts";
+import { COMMANDS, DROPPED, interpret, type CommandContext, type Draft, type PositionLike } from "./commands.ts";
 import { confirmEnd } from "./confirmEnd.ts";
 import { forModel } from "./history.ts";
 import { addressesIn } from "./recipient.ts";
@@ -381,4 +381,20 @@ test("an older server that does not know cards in the history gets the question 
   assert.deepEqual(bodies[1], { messages: [{ role: "user", text: "hi" }] });
   // Without a card there is nothing to leave out: the 400 is the answer.
   assert.equal((await ask(400, { error: "bad" })).outcome, "failed");
+});
+
+test("a chip says that it prepares a card only when it does", () => {
+  const chipsOf = (t: string, d: Draft | null = null) => {
+    const r = readTurn(t, d, loaded);
+    assert.ok(r.do === "say", t);
+    return r.msgs[1].chips!;
+  };
+  for (const t of ["/send", "/send USDC", "/buy", "/buy NVDA", "/weekly NVDA 5$", "/cancel-plan", "/repay", "/unlend", "/lock", "sennd 1$ NVDA", "selll NVDA 5$", "buyy NVDA 5$", "/send NVDA 5 to @maria", "/gift @maria 5$", "/borrow"]) {
+    for (const c of chipsOf(t)) {
+      const opens = interpret(c.text, null, loaded).result?.kind;
+      assert.equal(c.kind, opens === "intent" ? "action" : "question", `${t}: ${c.text}`);
+    }
+  }
+  assert.ok(chipsOf("/buy NVDA").some((c) => c.kind === "action"));
+  assert.ok(chipsOf("/buy").every((c) => c.kind === "question"));
 });

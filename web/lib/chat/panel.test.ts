@@ -73,7 +73,7 @@ function dock() {
     },
     press: (label: string) => (all(tree()).find((e) => e.props["aria-label"] === label || e.props.label === label)!.props.onClick as () => void)(),
     reopen: () => {
-      (el.props.onClose as () => void)();
+      (all(tree()).find((e) => e.props.label === "Close the assistant")!.props.onClick as () => void)();
       panel.unmount();
       (opener().props.onClick as () => void)();
       el = opener();
@@ -315,4 +315,69 @@ test("signed out, nothing is read or sent", async () => {
   assert.equal(d.one("Composer"), undefined);
   void submit;
   assert.ok(ASSETS.length > 0);
+});
+
+test("closing the panel while the assistant answers, or while balances load, keeps the message in the box", async () => {
+  const d = dock();
+  await d.say("what are the fees?");
+  d.reopen();
+  assert.equal(d.one("Composer")!.props.value, "what are the fees?");
+  assert.ok(!d.log().includes("what are the fees?"), "not twice");
+  world.asked[0].answer(answered("Small."));
+  await settle();
+  assert.ok(!d.log().includes("Small."));
+  d.press("Close the assistant");
+
+  session.m.clear();
+  local.m.clear();
+  world.p = { ...portfolio(), loading: true };
+  const e = dock();
+  await e.say(`send 1$ mSPCX to ${X}`);
+  e.reopen();
+  assert.equal(e.one("Composer")!.props.value, `send 1$ mSPCX to ${X}`);
+  // Only once.
+  e.reopen();
+  assert.equal(e.one("Composer")!.props.value, `send 1$ mSPCX to ${X}`, "what is still in the box is kept too");
+
+  // An answered message is not put back.
+  session.m.clear();
+  local.m.clear();
+  world.p = portfolio();
+  const f = dock();
+  await f.say("what is real here?");
+  world.asked.at(-1)!.answer(answered("All test."));
+  await settle();
+  f.reopen();
+  assert.equal(f.one("Composer")!.props.value, "");
+  assert.match(f.log(), /All test/);
+});
+
+test("text in the box of one wallet is not put into another one's", async () => {
+  const d = dock();
+  await d.say("what are the fees?");
+  world.me = OTHER;
+  d.tree();
+  d.reopen();
+  assert.equal(d.one("Composer")!.props.value, "");
+});
+
+test("a very long message is shortened in its bubble and in what is kept, not in the box it goes back to", async () => {
+  for (const long of ["why ".repeat(900), `send 1$ mSPCX ${"please ".repeat(400)}`]) {
+    session.m.clear();
+    local.m.clear();
+    const d = dock();
+    await d.say(long);
+    const own = text(find(d.tree(), "div").find((e) => text(e).startsWith(long.slice(0, 30)) && String(e.props.className).includes("max-w-[85%]")));
+    assert.ok(own.trim().length > 1900 && own.trim().length <= 2010, String(own.length));
+    assert.ok(own.trim().endsWith("(shortened)"));
+    assert.ok(parseHistory(local.getItem(storeKey(ME))).every((m) => m.text.length <= 2010));
+    const a = world.asked.at(-1);
+    if (a) {
+      a.answer({ outcome: "failed", message: "No." });
+      await settle();
+      assert.equal(d.one("Composer")!.props.value, long.trim());
+      world.asked = [];
+    }
+    d.press("Close the assistant");
+  }
 });

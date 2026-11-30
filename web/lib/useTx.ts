@@ -3,10 +3,12 @@
 import { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { erc20Abi, type Abi, type WalletClient } from "viem";
+import { baseSepolia } from "viem/chains";
 import { useAccount, usePublicClient, useWalletClient, useWriteContract } from "wagmi";
 import { CHAIN_ID, type Address } from "./contracts";
 import { refreshAll } from "./refresh";
 import { explainTxError } from "./txError";
+import { WRONG_NETWORK } from "./walletChain";
 
 export type Call = {
   label: string;
@@ -82,7 +84,7 @@ export function certainlyNotSent(e: unknown): boolean {
 export const CHECK_FIRST = "This may have gone through. Check your wallet's activity before you send it again.";
 
 export function useTx() {
-  const { address } = useAccount();
+  const { address, chainId } = useAccount();
   const publicClient = usePublicClient();
   const { writeContractAsync } = useWriteContract();
   const { data: walletClient } = useWalletClient();
@@ -111,6 +113,12 @@ export function useTx() {
       unknown.current = false;
       lost.current = false;
       lastHashes.current = [];
+      // The pre-checks read Base Sepolia, so a wallet on any other network must not sign: it would
+      // send to the wrong chain (with real gas on mainnet) while the receipt wait polls Base Sepolia.
+      if (chainId !== CHAIN_ID) {
+        setState({ busy: false, error: WRONG_NETWORK });
+        return false;
+      }
       const key = address.toLowerCase();
       if (sending.has(key)) {
         setState({ busy: false, error: "Another transaction is waiting in your wallet. Finish or reject it first. If your wallet shows nothing, refresh the page." });
@@ -137,14 +145,25 @@ export function useTx() {
           throw e;
         }
       };
+      /** The wallet itself, right before it is asked: still this account, still Base Sepolia. */
+      const assertWallet = async () => {
+        if (!walletClient) throw new Error("Your wallet is not ready yet. Try again.");
+        if ((await walletClient.getChainId()) !== CHAIN_ID) throw new Error(WRONG_NETWORK);
+        const [now] = await walletClient.getAddresses();
+        if (now?.toLowerCase() !== key) throw new Error("Your wallet switched to another account, so it was not asked. Switch back, or close this and start again.");
+      };
       let hash: `0x${string}` | undefined;
       const hashes: `0x${string}`[] = [];
       lastHashes.current = hashes;
       try {
         if (calls.length > 1 && walletClient && (await canBatchAtomically(walletClient, address))) {
           setState({ busy: true, step: `${calls.length} steps in one signature` });
+          // viem does not stop sendCalls on another network (it passes the chain id and the wallet
+          // must honour it), so read the wallet's live network right before asking it to sign.
+          await assertWallet();
           const { id } = await ask(() => walletClient.sendCalls({
             account: address,
+            chain: baseSepolia,
             forceAtomic: true,
             calls: calls.map((c) => ({ to: c.address, abi: c.abi as Abi, functionName: c.functionName, args: c.args ?? [] })),
           }));
@@ -173,6 +192,7 @@ export function useTx() {
           };
           await publicClient.simulateContract(request);
           const gas = await publicClient.estimateContractGas(request);
+          await assertWallet();
           // The account is named, so a wallet that switched accounts meanwhile cannot sign with the other one.
           hash = await ask(() => writeContractAsync({
             account: address,
@@ -180,13 +200,17 @@ export function useTx() {
             abi: request.abi,
             functionName: request.functionName,
             args: request.args,
+            chainId: CHAIN_ID,
             gas: (gas * 16n) / 10n,
           }));
           lost.current = false;
           hashes.push(hash);
           const receipt = await publicClient.waitForTransactionReceipt({ hash });
           unknown.current = false;
-          if (receipt.status !== "success") throw new Error(`"${call.label}" failed on-chain.`);
+          if (receipt.status !== "success") {
+            sent.current = i > 0; // a reverted step changed nothing; an earlier one did
+            throw new Error(`"${call.label}" failed on-chain.`);
+          }
         }
         unlock();
         await refreshAll(queryClient);
@@ -201,7 +225,7 @@ export function useTx() {
         running.current = false;
       }
     },
-    [address, publicClient, writeContractAsync, walletClient, queryClient],
+    [address, chainId, publicClient, writeContractAsync, walletClient, queryClient],
   );
 
   /** Adds a USDC or token approval step only when the current allowance is too small. */

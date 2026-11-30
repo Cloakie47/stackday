@@ -527,3 +527,26 @@ test("three decimals are read in two ways, so dollars refuse them everywhere", (
   cards(["sell 1.125 nvda"], "sell", { amount: "1.125", unit: "tokens" });
   cards(["buy s&p 500 5$"], "buy", { asset: "mSPX", usdc: "5" });
 });
+
+test("once balances are in, /cancel-plan, /unlend and /repay offer only what applies", () => {
+  const labels = (t: string, c: CommandContext) => askOf(interpret(t, null, c).result).chips.map((x) => x.label);
+  const q = (t: string, c: CommandContext) => askOf(interpret(t, null, c).result).question;
+  const none = { held: [], info: info({ earning: 0n }) };
+  for (const t of ["/cancel-plan", "/unlend", "/repay"]) assert.deepEqual(labels(t, none), [], t);
+  assert.match(q("/cancel-plan", none), /You have no recurring buy right now\./);
+  assert.match(q("/unlend", none), /Nothing is earning interest right now\./);
+  assert.match(q("/repay", none), /You have no loan right now\./);
+  assert.deepEqual(labels("/repay 5$", none), []);
+  const recurring = { usdcPerBuy: usd(5), interval: 604800, nextBuyAt: 0, slippageBps: 100 };
+  const some = { held: [], info: info({ earning: usd(12), positions: positions({ mTSLA: { recurring }, mNVDA: { collateral: tokens(1, 8), debt: usd(20), fee: usd(1) } }) }) };
+  assert.deepEqual(labels("/cancel-plan", some), ["$TSLA"]);
+  assert.deepEqual(labels("/unlend", some), ["$5", "$10", "All"]);
+  assert.deepEqual(labels("/repay", some), ["$5", "$10", "$20", "All"]);
+  assert.deepEqual(labels("/repay NVDA", some), ["$5", "$10", "$20", "All"]);
+  assert.deepEqual(labels("/repay AAPL", some), []);
+  assert.deepEqual(labels("/repay 5$", some), ["$NVDA", "Every loan"]);
+  // Before they are in nothing is known, so nothing is said to be missing.
+  for (const t of ["/cancel-plan", "/unlend", "/repay"]) assert.doesNotMatch(q(t, { held: [], loading: true }), /right now/, t);
+  assert.equal(assetFilterFor("/cancel-plan "), "plan");
+  assert.deepEqual(suggestAssets("", { positions: some.info.positions, filter: "plan" }).map((x) => x.ticker), ["TSLA"]);
+});

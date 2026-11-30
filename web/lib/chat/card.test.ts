@@ -19,6 +19,7 @@ const ORDER = orderKey(intent, `send 5 USDC to ${X}`);
 const storage = fakeStorage();
 const world = {
   connected: ME as string | undefined,
+  chainId: 84532 as number | undefined,
   runs: 0,
   run: async (): Promise<unknown> => H("a"),
   last: { maybeSent: false, lost: false, hashes: [] as `0x${string}`[] },
@@ -35,7 +36,7 @@ Date.now = () => clock;
 
 stub({
   wagmi: {
-    useAccount: () => ({ address: world.connected }),
+    useAccount: () => ({ address: world.connected, chainId: world.chainId }),
     useWalletClient: () => ({ data: undefined }),
     usePublicClient: () => client,
   },
@@ -101,7 +102,7 @@ beforeEach(() => {
   storage.m.clear();
   clearHold(ME, ORDER);
   clock = NOW * 1000;
-  Object.assign(world, { connected: ME, runs: 0, run: async () => H("a"), last: { maybeSent: false, lost: false, hashes: [] }, receipt: async () => Promise.reject(new Error("none yet")), timers: [] });
+  Object.assign(world, { connected: ME, chainId: 84532, runs: 0, run: async () => H("a"), last: { maybeSent: false, lost: false, hashes: [] }, receipt: async () => Promise.reject(new Error("none yet")), timers: [] });
 });
 
 test("a ready card sends once and leaves its receipt", async () => {
@@ -173,9 +174,9 @@ test("another connected wallet, a blocked or unfinished pre-check, and no calls:
 });
 
 test("mayConfirm: every single fact can stop it", () => {
-  const good: ConfirmFacts = { nowSec: 10, expiresAt: 11, calls: 1, check: PASSES, endOk: true, stale: false, held: false, finished: false, busy: false, connected: ME.toUpperCase().replace("0X", "0x"), madeFor: ME };
+  const good: ConfirmFacts = { nowSec: 10, expiresAt: 11, calls: 1, check: PASSES, endOk: true, stale: false, held: false, finished: false, busy: false, connected: ME.toUpperCase().replace("0X", "0x"), madeFor: ME, chainId: 84532 };
   assert.equal(mayConfirm(good), true);
-  for (const bad of [{ nowSec: 11 }, { nowSec: 12 }, { calls: 0 }, { check: { status: "blocked", reason: "x" } as PrecheckState }, { check: { status: "checking" } as PrecheckState }, { endOk: false }, { stale: true }, { held: true }, { finished: true }, { busy: true }, { connected: X }, { connected: undefined }]) assert.equal(mayConfirm({ ...good, ...bad }), false, JSON.stringify(bad));
+  for (const bad of [{ nowSec: 11 }, { nowSec: 12 }, { calls: 0 }, { check: { status: "blocked", reason: "x" } as PrecheckState }, { check: { status: "checking" } as PrecheckState }, { endOk: false }, { stale: true }, { held: true }, { finished: true }, { busy: true }, { connected: X }, { connected: undefined }, { chainId: 8453 }, { chainId: undefined }]) assert.equal(mayConfirm({ ...good, ...bad }), false, JSON.stringify(bad));
 });
 
 // ---- an answer that never came --------------------------------------------------------------------
@@ -337,4 +338,17 @@ test("closing: a running card cannot be cancelled, an expired one says expired",
   await settle();
   assert.equal(button(d.get(), "Cancel")!.props.disabled, true);
   assert.ok(all(d.get()).length > 0);
+});
+
+test("on another network Confirm is off and the card says to switch", async () => {
+  world.chainId = 8453;
+  const c = ready();
+  assert.equal(c.enabled(), false);
+  assert.match(c.text(), /Switch your wallet to Base Sepolia to confirm\./);
+  await c.press();
+  assert.equal(world.runs, 0);
+  assert.equal(readHold(ME, ORDER), null);
+  world.chainId = 84532;
+  assert.equal(c.enabled(), true);
+  assert.doesNotMatch(c.text(), /Switch your wallet/);
 });

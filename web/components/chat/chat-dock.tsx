@@ -23,7 +23,7 @@ import { cardNote, clearChat, leftAs, loadHistory, msg, receiptsOf, refuseCard, 
 import { EmptyState, type EmptyMode } from "./empty-state";
 import { InfoCard } from "./info-cards";
 import { ActivityList, ReceiptCard } from "./receipt-card";
-import { readTurn, UNREAD } from "./turn";
+import { readTurn, shortened, UNREAD } from "./turn";
 
 /**
  * The chat assistant dock on every app page: a floating button that opens a panel (a bottom sheet on
@@ -50,12 +50,18 @@ const FOCUSABLE = 'a[href], button:not([disabled]), textarea:not([disabled]), in
 
 const LOADING = "Still loading your balances...";
 
-/** The text saved before a page refresh, once. */
-function savedInput(): string {
+/** Text kept when the panel closed or the page was refreshed, for the wallet that typed it. */
+function saveInput(me: string | undefined, text: string) {
   try {
-    const t = sessionStorage.getItem(INPUT_KEY) ?? "";
-    sessionStorage.removeItem(INPUT_KEY);
-    return t;
+    sessionStorage.setItem(INPUT_KEY, JSON.stringify({ me, text }));
+  } catch {
+    // storage blocked: nothing is kept
+  }
+}
+function savedInput(me: string | undefined): string {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(INPUT_KEY) ?? "null") as { me?: string; text?: unknown } | null;
+    return kept && kept.me === me && typeof kept.text === "string" ? kept.text : "";
   } catch {
     return "";
   }
@@ -164,7 +170,7 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
   const queryClient = useQueryClient();
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [loadedFor, setLoadedFor] = useState<string>();
-  const [input, setInput] = useState(savedInput);
+  const [input, setInput] = useState(() => savedInput(me));
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<ChatError>();
   const [pending, setPending] = useState<Pending | null>(null);
@@ -201,6 +207,8 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
   const failures = useRef(0);
   // One message at a time, known at once (state is a render late for a second Enter in the same moment).
   const asking = useRef(false);
+  /** The message the assistant is answering. */
+  const unanswered = useRef<{ id: number; text: string } | null>(null);
   // Goes up when the conversation changes under a request (Clear, another wallet): its answer is dropped.
   const turn = useRef(0);
 
@@ -230,6 +238,7 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
     if (me && draftRef.current.wallet !== me) draftRef.current = savedDraft(me);
     turn.current += 1;
     asking.current = false;
+    unanswered.current = null;
     return () => {
       live.current = {};
     };
@@ -332,7 +341,10 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
   useEffect(() => {
     closePanel.current = () => {
       // Saved here: the panel is gone before its own save runs.
-      if (me && loadedFor === me) saveHistory(me, settled(msgs));
+      // A message that was not answered yet goes back into the box, and out of the conversation.
+      const waiting = unanswered.current;
+      if (me && loadedFor === me) saveHistory(me, settled(msgs.filter((m) => m.id !== waiting?.id)));
+      saveInput(me, waiting?.text ?? held ?? input);
       onClose();
     };
   });
@@ -396,14 +408,16 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
 
       // An order the app could not read: whatever the assistant says, there is a line to type.
       const example = exampleFor(userText);
-      const own = msg({ role: "user", text: userText });
+      const own = msg({ role: "user", text: shortened(userText) });
       setMsgs((m) => [...m, own]);
       asking.current = true;
+      unanswered.current = { id: own.id, text: userText };
       setSending(true);
       const mine = turn.current;
       const asked = await askServer(forModel([...msgs, own]), me);
       if (turn.current !== mine) return;
       asking.current = false;
+      unanswered.current = null;
       setSending(false);
       if (asked.outcome !== "reply") {
         // Not answered: the message goes back into the box, and out of the conversation.
@@ -468,11 +482,7 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
     }, 50);
   }
   function refreshPage() {
-    try {
-      sessionStorage.setItem(INPUT_KEY, input);
-    } catch {
-      // storage blocked: the text is still in the box to copy before refreshing
-    }
+    saveInput(me, input);
     window.location.reload();
   }
 
@@ -522,6 +532,7 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
     // An answer still on its way belongs to the conversation that was cleared.
     turn.current += 1;
     asking.current = false;
+    unanswered.current = null;
     setSending(false);
     inputRef.current?.focus();
   }
@@ -752,7 +763,7 @@ function ChatPanel({ onClose, draftRef }: { onClose: () => void; draftRef: RefOb
               {held !== null && (
                 <div className="space-y-2">
                   <div className="flex justify-end">
-                    <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-ink px-3 py-2 text-[13px] text-canvas">{held}</div>
+                    <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-ink px-3 py-2 text-[13px] text-canvas">{shortened(held)}</div>
                   </div>
                   <p className="pl-1 text-[12.5px] text-muted" role="status">
                     {LOADING}

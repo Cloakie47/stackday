@@ -39,10 +39,15 @@ const world = {
   batchStatus: "success",
   statusCode: undefined as number | undefined,
   sendCalls: undefined as (() => Promise<{ id: string }>) | undefined,
+  chainId: 84532,
+  noWallet: false,
+  liveChain: () => 84532 as number,
+  liveAccounts: () => [world.address] as (string | undefined)[],
+  batchChain: undefined as unknown,
   simulate: undefined as (() => Promise<unknown>) | undefined,
   receipt: undefined as (() => Promise<{ status: string }>) | undefined,
   refresh: undefined as Promise<unknown> | undefined,
-  asked: [] as { account?: string }[],
+  asked: [] as { account?: string; chainId?: number }[],
   slots: [] as unknown[],
   cursor: 0,
 };
@@ -60,24 +65,26 @@ const world = {
   },
   useCallback: (f: unknown) => f,
   useQueryClient: () => ({ invalidateQueries: () => world.refresh ?? Promise.resolve(), refetchQueries: async () => {} }),
-  useAccount: () => ({ address: world.address, chainId: 84532 }),
+  useAccount: () => ({ address: world.address, chainId: world.chainId }),
   usePublicClient: () => ({
     simulateContract: async () => world.simulate?.() ?? {},
     estimateContractGas: async () => 100n,
     waitForTransactionReceipt: async () => (world.receipt ? world.receipt() : { status: "success" }),
   }),
   useWriteContract: () => ({
-    writeContractAsync: async (p: { account?: string }) => {
+    writeContractAsync: async (p: { account?: string; chainId?: number }) => {
       world.sends++;
       world.asked.push(p);
       return world.write ? world.write() : hash("a");
     },
   }),
   useWalletClient: () => ({
-    data: {
-      getChainId: async () => 84532,
+    data: world.noWallet ? undefined : {
+      getChainId: async () => world.liveChain(),
+      getAddresses: async () => world.liveAccounts(),
       getCapabilities: () => world.capabilities ?? Promise.reject(new Error("unsupported")),
-      sendCalls: async () => {
+      sendCalls: async (p: { chain?: { id: number } }) => {
+        world.batchChain = p.chain?.id;
         world.batches++;
         if (world.sendCalls) return world.sendCalls();
         return { id: "1" };
@@ -123,7 +130,7 @@ function component() {
 }
 
 beforeEach(() => {
-  Object.assign(world, { address: A, sends: 0, batches: 0, capabilities: undefined, write: undefined, batchStatus: "success", statusCode: undefined, sendCalls: undefined, simulate: undefined, receipt: undefined, refresh: undefined, asked: [] });
+  Object.assign(world, { address: A, sends: 0, batches: 0, capabilities: undefined, write: undefined, batchStatus: "success", statusCode: undefined, sendCalls: undefined, chainId: 84532, noWallet: false, liveChain: () => 84532, liveAccounts: () => [world.address], simulate: undefined, receipt: undefined, refresh: undefined, asked: [] });
 });
 
 test("two calls in one tick send once", async () => {
@@ -323,4 +330,100 @@ test("a second click leaves the running one's state alone", async () => {
   assert.equal(c.render().state.error, undefined);
   open.resolve(hash("c"));
   await first;
+});
+
+const WRONG = "Your wallet is on another network. Switch it to Base Sepolia, then try again.";
+
+test("a wallet on another network is asked nothing: known at once, or found out right before", async () => {
+  const c = component();
+  for (const set of [() => (world.chainId = 8453), () => (world.liveChain = () => 8453)]) {
+    Object.assign(world, { chainId: 84532, liveChain: () => 84532 });
+    set();
+    for (const calls of [[call()], [call("Approve"), call("Buy")]]) {
+      assert.equal(await c.render().run(calls), false);
+      assert.equal(c.render().state.error, WRONG);
+      assert.deepEqual(c.render().lastRun(), { maybeSent: false, lost: false, hashes: [] });
+      world.capabilities = Promise.resolve({ atomic: { status: "supported" } });
+      assert.equal(await c.render().run(calls), false);
+      world.capabilities = undefined;
+    }
+  }
+  assert.deepEqual([world.sends, world.batches], [0, 0]);
+});
+
+test("the network or the account changes between two steps: the second is never asked", async () => {
+  for (const change of [() => (world.liveChain = () => 8453), () => (world.liveAccounts = () => [B, A]), () => (world.liveAccounts = () => [])]) {
+    Object.assign(world, { sends: 0, liveChain: () => 84532, liveAccounts: () => [A] });
+    const c = component();
+    world.receipt = async () => (change(), { status: "success" });
+    assert.equal(await c.render().run([call("Approve"), call("Buy")]), false);
+    assert.equal(world.sends, 1);
+    assert.deepEqual(c.render().lastRun(), { maybeSent: true, lost: false, hashes: [hash("a")] });
+    assert.doesNotMatch(c.render().state.error ?? "", /may have gone through/);
+  }
+});
+
+test("the account changes while the step is simulated: nothing is asked", async () => {
+  world.simulate = async () => void (world.liveAccounts = () => [B]);
+  const c = component();
+  assert.equal(await c.render().run([call()]), false);
+  assert.equal(world.sends, 0);
+  assert.match(c.render().state.error ?? "", /switched to another account/);
+  assert.equal(c.render().maybeSent(), false);
+});
+
+test("a wallet that cannot be asked where it is, is not asked to sign", async () => {
+  world.noWallet = true;
+  assert.equal(await component().render().run([call()]), false);
+  world.noWallet = false;
+  world.liveAccounts = () => {
+    throw new Error("gone");
+  };
+  assert.equal(await component().render().run([call()]), false);
+  assert.equal(world.sends, 0);
+});
+
+test("every request names Base Sepolia, and another letter case is the same account", async () => {
+  world.liveAccounts = () => [A.toUpperCase().replace("0X", "0x")];
+  await component().render().run([call("Approve"), call("Buy")]);
+  assert.deepEqual(world.asked.map((p) => p.chainId), [84532, 84532]);
+  world.capabilities = Promise.resolve({ atomic: { status: "supported" } });
+  await component().render().run([call("Approve"), call("Buy")]);
+  assert.equal(world.batchChain, 84532);
+  world.liveAccounts = () => [B];
+  const c = component();
+  assert.equal(await c.render().run([call("Approve"), call("Buy")]), false);
+  assert.equal(world.batches, 1, "a batch checks the account too");
+});
+
+test("a second click on the wrong network does not touch the running one's state", async () => {
+  const open = deferred<string>();
+  world.write = () => open.promise;
+  const c = component();
+  const first = c.render().run([call()]);
+  await ticks();
+  world.chainId = 8453;
+  assert.equal(await atOnce(c.render().run([call()])), false);
+  assert.equal(c.render().state.busy, true);
+  assert.equal(c.render().state.error, undefined);
+  world.chainId = 84532;
+  open.resolve(hash("c"));
+  assert.ok(await first);
+  // And the lock is not taken by a run that was refused.
+  world.chainId = 8453;
+  world.write = undefined;
+  await c.render().run([call()]);
+  world.chainId = 84532;
+  assert.ok(await component().render().run([call()]));
+});
+
+test("a step that reverted alone changed nothing; after an earlier step something did happen", async () => {
+  world.receipt = async () => ({ status: "reverted" });
+  const c = component();
+  await c.render().run([call()]);
+  assert.equal(c.render().maybeSent(), false);
+  let n = 0;
+  world.receipt = async () => ({ status: n++ ? "reverted" : "success" });
+  await c.render().run([call("Approve"), call("Buy")]);
+  assert.deepEqual([c.render().maybeSent(), c.render().lastRun().lost], [true, false]);
 });

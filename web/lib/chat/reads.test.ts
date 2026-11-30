@@ -1,6 +1,7 @@
 /** The two hooks a card stands on: usePortfolio (what could be read) and usePlan (from an intent to its card). */
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
+import { ContractFunctionExecutionError, ContractFunctionRevertedError } from "viem";
 import { ASSETS } from "../contracts.ts";
 import type { Intent } from "./intent.ts";
 import { ME, positions, tokens, usd, VAULT } from "./test-fixtures.ts";
@@ -21,13 +22,20 @@ const world = {
   fail: new Set<string>(),
   people: [] as object[],
   lookups: 0,
+  code: undefined as string | undefined,
+  revert: new Set<string>(),
   waits: [] as (() => void)[],
   slow: false,
 };
 const client = {
+  getCode: async () => {
+    if (world.fail.has("getCode")) throw new Error("rpc");
+    return world.code;
+  },
   readContract: async (c: { functionName: string }) => {
     if (world.slow) await new Promise<void>((r) => world.waits.push(r));
     if (world.fail.has(c.functionName)) throw new Error("rpc");
+    if (world.revert.has(c.functionName)) throw new ContractFunctionExecutionError(new ContractFunctionRevertedError({ abi: [], functionName: c.functionName }), { abi: [], functionName: c.functionName });
     return world.reads[c.functionName];
   },
   simulateCalls: async (p: { calls: unknown[] }) => ({ results: p.calls.map(() => ({ status: "success" })) }),
@@ -54,7 +62,7 @@ const load = (user: string | undefined = ME) => {
 const A = (symbol: string) => ASSETS.findIndex((a) => a.symbol === symbol) * PER;
 
 beforeEach(() => {
-  Object.assign(world, { base: good(base()), detail: good(detail()), n: 0, reads: {}, fail: new Set(), people: [], lookups: 0, waits: [], slow: false });
+  Object.assign(world, { base: good(base()), detail: good(detail()), n: 0, reads: {}, fail: new Set(), people: [], lookups: 0, code: undefined, revert: new Set(), waits: [], slow: false });
 });
 
 test("everything read: not failed, nothing unread", () => {
@@ -205,4 +213,47 @@ test("usePlan: a read that failed refuses the card that needs it", async () => {
   world.fail = new Set();
   const r = await plan({ i: cards[0][0], p: portfolio({ unread: new Set(["routerAllowance"]) }) }).done();
   assert.match(r.result!.reason!, /Your approval for buys could not be read/);
+});
+
+test("usePlan: a typed address that is a Stackday vault is refused, other wallets with code are fine", async () => {
+  world.code = "0x6080";
+  world.reads.borrowCapBps = 5000;
+  assert.match((await plan({}).done()).result!.reason!, /That is a Stackday vault, not a person's wallet\./);
+  world.revert = new Set(["borrowCapBps"]);
+  assert.ok((await plan({}).done()).result!.ok, "a smart wallet has no borrowCapBps");
+  world.revert = new Set();
+  for (const code of [undefined, "0x", `0xef0100${"ab".repeat(20)}`]) {
+    world.code = code;
+    assert.ok((await plan({}).done()).result!.ok, String(code));
+  }
+  // When it cannot be told, nothing is prepared.
+  world.code = "0x6080";
+  for (const f of ["getCode", "borrowCapBps"]) {
+    world.fail = new Set([f]);
+    assert.match((await plan({}).done()).result!.reason!, /could not be checked right now, so nothing was prepared/, f);
+  }
+});
+
+test("usePlan: refreshing never swaps an @name to a new owner", async () => {
+  const byName: Intent = { action: "send", params: { to: { kind: "id", id: "maria" }, asset: "USDC", amount: "5", unit: "usdc", from: "auto" } };
+  const one = { wallet: "0x7777777777777777777777777777777777777777", uid: "SD-MARA2345", username: "maria" };
+  for (const gift of [false, true]) {
+    const i: Intent = gift ? { action: "gift", params: { recipient_id: "maria", usdc: "5", box: "one_stock", asset: "mNVDA" } } : byName;
+    Object.assign(world.reads, { allowance: 0n });
+    for (const other of [{ ...one, wallet: "0x9999999999999999999999999999999999999999" }, { ...one, uid: "SD-NEWW2345" }]) {
+      world.people = [one];
+      const h = plan({ i, t: "x" });
+      assert.ok((await h.done()).result!.ok);
+      h.set({ n: 2 });
+      assert.ok((await h.done()).result!.ok, "the same owner");
+      world.people = [other];
+      h.set({ n: 3 });
+      assert.equal((await h.done()).result!.reason, "This name now belongs to another account. Type the order again.");
+      h.set({ n: 4 });
+      assert.ok(!(await h.done()).result!.ok, "and it stays refused");
+      // Typed again it is a new order, for whoever has the name now.
+      h.set({ i: structuredClone(i), n: 5 });
+      assert.ok((await h.done()).result!.ok);
+    }
+  }
 });

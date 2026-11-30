@@ -23,6 +23,7 @@ import {
 import { splitRepay } from "../basket.ts";
 import { vaultBatch } from "../batch.ts";
 import { BRAND } from "../brand.ts";
+import deployment from "../deployment.json" with { type: "json" };
 import { ADDR, ASSETS, BORROW_FEE_BPS, EARN_FEE_BPS, GIFT_BOX, MAX_UINT, SIP_FEE_BPS, ZERO, type Address, type Asset } from "../contracts.ts";
 import { assetForUsdc, assetValue, fmtAsset, fmtHealth, fmtPct, fmtPrice, fmtUsdc, parseAmount, parseUsdc, shortAddr, WAD } from "../format.ts";
 import { buildCreateCalls } from "../gifts/calls.ts";
@@ -702,11 +703,26 @@ function whoLabel(r: Extract<RecipientInfo, { ok: true }>): string {
   return name ? `${shortAddr(r.wallet)} (${name})` : shortAddr(r.wallet);
 }
 
-/** Gifts and sends never go to the person themselves or to a Stackday contract. */
+/** Every address in deployment.json, whatever it is: tokens, feeds, adapters, markets, the vault code, the deployer. */
+const DEPLOYED: ReadonlySet<string> = (() => {
+  const out = new Set<string>();
+  const walk = (v: unknown): void => {
+    if (typeof v === "string" && ADDRESS_RE.test(v)) out.add(v.toLowerCase());
+    else if (v && typeof v === "object") Object.values(v).forEach(walk);
+  };
+  walk(deployment);
+  return out;
+})();
+/** Nobody's: what is sent to a burn address or a precompile is gone. */
+const NOBODY = /^0x(?:0{38}[0-9a-f]{2}|0{36}dead|dead000000000000000042069420694206942069)$/;
+
+/** Gifts and sends never go to the person themselves, to a contract of the app or to nobody. */
 function badDestination(dest: Address, ctx: BuildContext): string | null {
   const l = dest.toLowerCase();
   if (l === ZERO.toLowerCase()) return "That is the zero address. Nothing can be sent there.";
   if (l === ctx.me.toLowerCase() || l === ctx.vault?.toLowerCase() || l === ctx.predictedVault?.toLowerCase()) return "That is your own wallet or vault. Sends go to someone else.";
+  if (NOBODY.test(l)) return "Nobody owns that address: what is sent there is gone.";
+  if (DEPLOYED.has(l)) return `That address belongs to ${BRAND.name} (a contract or its own account), not to a person. Sends go to a person's wallet.`;
   if (allowlist(ctx).has(l)) return `That is a ${BRAND.name} contract, not a person. Sends go to a person's wallet.`;
   return null;
 }

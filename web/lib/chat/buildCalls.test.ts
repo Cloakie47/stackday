@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decodeFunctionData, formatUnits, type Abi } from "viem";
+import deployment from "../deployment.json" with { type: "json" };
 import { vaultAbi } from "../abis.ts";
 import { ADDR, ASSETS, GIFT_BOX, MAX_UINT, SIP_FEE_BPS } from "../contracts.ts";
 import { assetValue, WAD } from "../format.ts";
@@ -390,7 +391,7 @@ test("send by ID: USDC to their wallet (from wallet or vault), an asset into the
   ok(buildPlan(intent({ amount: "100" }), ctx({ recipient: maria })));
   refused(buildPlan(intent({ asset: "mNVDA", amount: "1", unit: "tokens", from: "vault" }), c), /at most 100/);
   refused(buildPlan(intent({}), ctx({ recipient: { ...maria, wallet: ME } })), /your own/);
-  refused(buildPlan(intent({}), ctx({ recipient: { ...maria, wallet: ADDR.router } })), /contract, not a person/);
+  refused(buildPlan(intent({}), ctx({ recipient: { ...maria, wallet: ADDR.router } })), /not (?:to )?a person/);
   refused(buildPlan(intent({}), ctx({ recipient: { ...maria, typed: true } })), /changed/);
   // The send limit is named first, before the balance, so the person learns the limit.
   refused(buildPlan(intent({ amount: "2000" }), ctx({ recipient: maria, walletUsdc: usd(1) })), /at most 100/);
@@ -607,4 +608,27 @@ test("a send of 100 dollars works for every asset at any price, and never passes
       }
     }
   assert.ok(n > 300);
+});
+
+test("no address of the deployment can be sent to, nor a burn address, nor a precompile", () => {
+  const found: string[] = [];
+  const walk = (v: unknown): void => {
+    if (typeof v === "string" && /^0x[0-9a-f]{40}$/i.test(v)) found.push(v);
+    else if (v && typeof v === "object") Object.values(v).forEach(walk);
+  };
+  walk(deployment);
+  assert.ok(found.length > 60, String(found.length));
+  for (const k of ["payroll", "sipRouter", "vaultFactory", "morpho", "mNVDALendingAdapter", "mNVDAFeed", "mockYieldVault", "yieldAdapter", "giftBox", "mockSellDesk", "mockSwapAdapter", "priceAdapter", "vaultImplementation", "morphoIrm", "mNVDAOracle"]) assert.ok(found.includes((deployment as unknown as Record<string, string>)[k]), k);
+  for (let i = 0; i <= 255; i++) found.push(`0x${i.toString(16).padStart(40, "0")}`);
+  found.push("0x000000000000000000000000000000000000dEaD", "0xdEAD000000000000000042069420694206942069");
+  for (const a of found)
+    for (const wallet of [a, a.toLowerCase()] as `0x${string}`[]) {
+      const typed = { ok: true as const, typed: true, wallet };
+      for (const asset of ["USDC", "mNVDA"]) refused(buildPlan({ action: "send", params: { to: { kind: "typed_address" }, asset, amount: "5", unit: "usdc", from: "auto" } }, ctx({ recipient: typed, positions: positions({ mNVDA: { wallet: tokens(1, 8) } }) })), /./);
+      const byId = { ok: true as const, typed: false, wallet, uid: "SD-ABCDEFGH", username: "maria" };
+      refused(buildPlan({ action: "send", params: { to: { kind: "id", id: "maria" }, asset: "USDC", amount: "5", unit: "usdc", from: "auto" } }, ctx({ recipient: byId })), /./);
+      refused(buildPlan({ action: "gift", params: { recipient_id: "maria", usdc: "5", box: "one_stock", asset: "mNVDA" } }, ctx({ recipient: byId, gift: { allowance: 0n } })), /./);
+    }
+  // A plain person still is one, 0x..0100 included (the first address that is no precompile).
+  for (const wallet of ["0x7777777777777777777777777777777777777777", "0x0000000000000000000000000000000000000100"] as const) ok(buildPlan({ action: "send", params: { to: { kind: "typed_address" }, asset: "USDC", amount: "5", unit: "usdc", from: "auto" } }, ctx({ recipient: { ok: true, typed: true, wallet } })));
 });

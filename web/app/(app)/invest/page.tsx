@@ -5,6 +5,7 @@ import { AssetSelect } from "@/components/asset-select";
 import { useEffect, useState } from "react";
 import { useReadContracts } from "wagmi";
 import { useViewer } from "@/components/providers";
+import { ReadFailed } from "@/components/read-failed";
 import { AssetIcon, Badge, Button, Card, Empty, Field, FillAmount, InfoTip, LabelTip, MockBadge, Notice, PageHeader, Select, Stat, TxStatus } from "@/components/ui";
 import { factoryAbi, mockSwapAbi, routerAbi, vaultAbi } from "@/lib/abis";
 import { MAX_APPROVAL, MAX_BUY_SLIPPAGE_BPS, PLAN_SLIPPAGE_BPS, approveMoreCall, buysFor as plannedBuys, cancelPlanCall, investCall, minOutAfterSlippage, setPlanCall } from "@/lib/actions";
@@ -161,6 +162,7 @@ export default function InvestPage() {
       />
 
       {!me && <Notice>Connect a wallet to invest.</Notice>}
+      <ReadFailed failed={p.failed} />
 
       <Card title="Choose what to buy">
         <AssetPicker positions={p.positions} value={symbol} onChange={setSymbol} />

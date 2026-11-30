@@ -66,7 +66,7 @@ export const DRAFT_TTL_MS = 10 * 60_000;
 
 // ---- Commands -------------------------------------------------------------------------------------
 
-type Filter = "all" | "borrowable" | "held" | "send" | "vault" | "locked" | "withdraw";
+type Filter = "all" | "borrowable" | "held" | "send" | "vault" | "locked" | "withdraw" | "plan";
 type Form = "usdc" | "tokens" | "percent" | "all";
 type Def = {
   names: string[];
@@ -91,7 +91,7 @@ const DEFS: Record<Cmd, Def> = {
     forms: ["usdc"],
     filter: "all",
   },
-  cancel_plan: { names: ["/cancel-plan"], usage: "/cancel-plan $TICKER", description: "Stop the recurring buy of an asset.", example: "/cancel-plan $NVDA", needs: ["asset"], forms: [], filter: "all" },
+  cancel_plan: { names: ["/cancel-plan"], usage: "/cancel-plan $TICKER", description: "Stop the recurring buy of an asset.", example: "/cancel-plan $NVDA", needs: ["asset"], forms: [], filter: "plan" },
   sell: { names: ["/sell"], usage: "/sell $TICKER amount|percent|all", description: "Sell an asset in your vault for USDC (test sell desk).", example: "/sell $NVDA 25%", needs: ["asset", "amount"], forms: ["usdc", "tokens", "percent", "all"], filter: "vault" },
   send: {
     names: ["/send"],
@@ -292,13 +292,14 @@ function askAsset(cmd: Cmd, p: Pieces, ctx: CommandContext): Ask {
   }
   if (cmd === "repay") {
     const loans = !ready(ctx) ? [] : ctx.info.positions.filter((x) => x.debt > 0n).slice(0, 4);
-    return askWith("asset", cmd, p, "Which loan? Type its asset, like $NVDA, or every loan.", [...loans.map((x) => with_(x.asset.symbol)), commandChip("Every loan", render(cmd, { ...p, asset: "every_loan" }))]);
+    return askWith("asset", cmd, p, `Which loan? Type its asset, like $NVDA, or every loan.${ready(ctx) && !loans.length ? " You have no loan right now." : ""}`, [...loans.map((x) => with_(x.asset.symbol)), ...(ready(ctx) && !loans.length ? [] : [commandChip("Every loan", render(cmd, { ...p, asset: "every_loan" }))])]);
   }
   const chips = suggestionsFor(ctx, DEFS[cmd].filter ?? "all").map((s) => with_(s.symbol));
   const what = { buy: "buy", weekly: "buy regularly", cancel_plan: "stop buying", sell: "sell", send: "send", borrow: "borrow against", lock: "lock", unlock: "unlock", withdraw: "take out" } as Partial<Record<Cmd, string>>;
   let question = `Which asset do you want to ${what[cmd] ?? "use"}?`;
   if (cmd === "send" && p.to && !p.amount) question = "What do you want to send, and how much? For example 5 USDC, or 1$ of NVDA.";
   else if (cmd === "unlock" && !chips.length && ready(ctx)) question += " Nothing is locked right now.";
+  else if (cmd === "cancel_plan" && !chips.length && ready(ctx)) question += " You have no recurring buy right now.";
   else if (cmd === "sell" && !chips.length && ready(ctx)) question += " There is nothing in your vault to sell right now.";
   else if (!chips.length) question += " Type its ticker, like $NVDA.";
   return askWith("asset", cmd, p, question, chips);
@@ -325,7 +326,10 @@ function askAmount(cmd: Cmd, p: Pieces, ctx: CommandContext): Ask {
   const question = p.asset === "USDC" && cmd === "send" ? "How much USDC do you want to send? Type an amount like 5$." : `${what}${more.length ? "" : a || cmd === "repay" ? ", in dollars" : ""}? Type an amount like 20$${list}.`;
   const base = { ...p };
   delete base.amount;
-  const chips = [5, 10, 20, 50].map((n) => commandChip(`$${n}`, render(cmd, { ...base, amount: { k: "num", v: String(n), unit: "usd" } }), chipKind(cmd, { ...p, amount: { k: "all" } })));
+  // What there is to repay or to take back, once it is known: nothing above it is offered.
+  const most = !ready(ctx) ? undefined : cmd === "stop_earning" ? ctx.info.earning : cmd === "repay" ? ctx.info.positions.filter((x) => !a || x.asset.symbol === a.symbol).reduce((s, x) => s + x.debt + (x.debt > 0n ? x.fee : 0n), 0n) : undefined;
+  if (most === 0n) return askWith("amount", cmd, p, `${question} ${cmd === "repay" ? `You have no loan${a ? ` against ${a.name}` : ""} right now.` : "Nothing is earning interest right now."}`, []);
+  const chips = [5, 10, 20, 50].filter((n) => most === undefined || BigInt(n) * 1_000_000n <= most).map((n) => commandChip(`$${n}`, render(cmd, { ...base, amount: { k: "num", v: String(n), unit: "usd" } }), chipKind(cmd, { ...p, amount: { k: "all" } })));
   const idle = cmd === "earn" && ready(ctx) ? ctx.info.vaultUsdc / 10_000n : 0n;
   if (idle > 0n && idle <= BigInt(CARD_CAP_USDC * 100)) chips.unshift(commandChip(`All idle (${usdcText(idle * 10_000n)}$)`, render(cmd, { amount: { k: "num", v: usdcText(idle * 10_000n), unit: "usd" } })));
   if (forms.includes("all")) chips.push(commandChip("All", render(cmd, { ...base, amount: { k: "all" } })));
@@ -857,7 +861,7 @@ export function interpret(text: string, draft: Draft | null, ctx: CommandContext
 
 // ---- Suggestions ----------------------------------------------------------------------------------
 
-type Entry = { asset: Asset; units: bigint; value: bigint; vault: bigint; locked: bigint };
+type Entry = { asset: Asset; units: bigint; value: bigint; vault: bigint; locked: bigint; plan: boolean };
 
 function usdcSuggestion(): AssetSuggestion {
   // held "" (not null): USDC is cash, so the menu shows no label for it, and never "Invest only".
@@ -875,7 +879,7 @@ function rank(query: string, entries: Entry[], filter: Filter): AssetSuggestion[
   const group = (e: Entry) => (e.units > 0n ? 0 : e.asset.borrowable ? 1 : 2);
   const list = entries
     .filter((e) => matches(e.asset))
-    .filter((e) => (filter === "borrowable" ? e.asset.borrowable : filter === "held" ? e.units > 0n : filter === "vault" || filter === "withdraw" ? e.vault > 0n : filter === "locked" ? e.locked > 0n : true))
+    .filter((e) => (filter === "borrowable" ? e.asset.borrowable : filter === "held" ? e.units > 0n : filter === "vault" || filter === "withdraw" ? e.vault > 0n : filter === "locked" ? e.locked > 0n : filter === "plan" ? e.plan : true))
     .sort((x, y) => group(x) - group(y) || (group(x) === 0 && x.value !== y.value ? (y.value > x.value ? 1 : -1) : 0) || tickerOf(x.asset.symbol).toLowerCase().localeCompare(tickerOf(y.asset.symbol).toLowerCase()))
     .map((e) => ({
       symbol: e.asset.symbol,
@@ -891,7 +895,7 @@ function rank(query: string, entries: Entry[], filter: Filter): AssetSuggestion[
 
 const entryOf = (p: PositionLike): Entry => {
   const units = p.idle + p.collateral + p.wallet;
-  return { asset: p.asset, units, value: p.price ? (units * p.price) / 10n ** BigInt(p.asset.decimals + 2) : 0n, vault: p.idle + p.collateral, locked: p.collateral };
+  return { asset: p.asset, units, value: p.price ? (units * p.price) / 10n ** BigInt(p.asset.decimals + 2) : 0n, vault: p.idle + p.collateral, locked: p.collateral, plan: !!p.recurring };
 };
 
 /**
@@ -910,6 +914,6 @@ function suggestionsFor(ctx: CommandContext, filter: Filter): AssetSuggestion[] 
   if (ctx.failed) return rank("", [], filter);
   if (ctx.info) return suggestAssets("", { positions: ctx.info.positions, filter });
   const order = ctx.held.filter((s) => assetBySymbol(s));
-  const entries = ASSETS.map((asset) => ({ asset, units: order.includes(asset.symbol) ? 1n : 0n, value: BigInt(order.length - order.indexOf(asset.symbol)), vault: order.includes(asset.symbol) ? 1n : 0n, locked: 0n }));
+  const entries = ASSETS.map((asset) => ({ asset, units: order.includes(asset.symbol) ? 1n : 0n, value: BigInt(order.length - order.indexOf(asset.symbol)), vault: order.includes(asset.symbol) ? 1n : 0n, locked: 0n, plan: true }));
   return rank("", entries, filter).map((s) => ({ ...s, held: null }));
 }

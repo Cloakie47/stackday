@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { erc20Abi, type Abi, type ReadContractParameters } from "viem";
+import { BaseError, ContractFunctionRevertedError, ContractFunctionZeroDataError, erc20Abi, type Abi, type ReadContractParameters } from "viem";
 import { usePublicClient } from "wagmi";
 import { factoryAbi, mockSellDeskAbi, routerAbi, vaultAbi } from "../abis";
 import { ADDR, ASSETS, EARN_FEE_BPS, GIFT_BOX, ZERO, type Address } from "../contracts";
@@ -58,10 +58,33 @@ async function byId(asked: string, me: Address, read: Read): Promise<RecipientIn
   return { ok: true, typed: false, wallet: picked.person.wallet, uid: picked.person.uid, username: picked.person.username, vault: vault && vault !== ZERO ? vault : undefined };
 }
 
+/**
+ * Why a typed address cannot be sent to: it is someone's Stackday vault (every vault has borrowCapBps, no
+ * ordinary wallet does), or that could not be found out. Null for a plain or smart wallet.
+ */
+async function vaultProblem(client: Client, address: Address): Promise<string | null> {
+  const unsure = "That address could not be checked right now, so nothing was prepared. Try again in a moment.";
+  try {
+    const code = await client.getCode({ address });
+    if (!code || code === "0x" || code.toLowerCase().startsWith("0xef0100")) return null;
+  } catch {
+    return unsure;
+  }
+  try {
+    await client.readContract({ address, abi: vaultAbi, functionName: "borrowCapBps" });
+    return "That is a Stackday vault, not a person's wallet. Use the person's @name, Stackday ID or wallet address.";
+  } catch (e) {
+    const answered = e instanceof BaseError && e.walk((x) => x instanceof ContractFunctionRevertedError || x instanceof ContractFunctionZeroDataError);
+    return answered ? null : unsure;
+  }
+}
+
 /** The one address the person typed in this message; its Stackday name if it has a profile (best effort). */
-async function byTypedAddress(userText: string | undefined, own: (string | undefined)[]): Promise<RecipientInfo> {
+async function byTypedAddress(client: Client, userText: string | undefined, own: (string | undefined)[]): Promise<RecipientInfo> {
   const t = typedAddress(userText, own);
   if (!t.ok) return t;
+  const vault = await vaultProblem(client, t.address);
+  if (vault) return { ok: false, reason: vault };
   let uid: string | null = null;
   let username: string | null = null;
   try {
@@ -96,6 +119,8 @@ export function usePlan(intent: Intent | null, nonce: number, p: Portfolio, me: 
   useEffect(() => {
     latest.current = { p, userText };
   });
+  // Who the first card of this order was for: refreshing its numbers never changes that.
+  const firstFor = useRef<{ intent: Intent; who: string } | null>(null);
   const failed = p.failed;
   const ready = !!intent && !!me && !!client && !p.loading;
 
@@ -170,7 +195,12 @@ export function usePlan(intent: Intent | null, nonce: number, p: Portfolio, me: 
         reads.gift = { allowance: allowance ?? 0n, researchReady, ...(intent.params.box === "surprise" ? { surprise: surpriseMix(ASSETS.map((a) => a.token)) } : {}) };
       }
       if (intent.action === "send") {
-        reads.recipient = intent.params.to.kind === "id" ? await byId(intent.params.to.id, me, read) : await byTypedAddress(userText, [me, p.vault, p.predictedVault]);
+        reads.recipient = intent.params.to.kind === "id" ? await byId(intent.params.to.id, me, read) : await byTypedAddress(client, userText, [me, p.vault, p.predictedVault]);
+      }
+      if (reads.recipient?.ok && !cancelled) {
+        const who = `${reads.recipient.wallet} ${reads.recipient.uid ?? ""}`.toLowerCase();
+        if (firstFor.current?.intent !== intent) firstFor.current = { intent, who };
+        else if (!reads.recipient.typed && firstFor.current.who !== who) reads.recipient = { ok: false, reason: "This name now belongs to another account. Type the order again." };
       }
       const result = makeCard(intent, p, me, reads, Math.floor(Date.now() / 1000));
       if (cancelled) return;

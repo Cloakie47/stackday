@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAccount, usePublicClient, useWalletClient } from "wagmi";
 import { BeforeAfter, Button, HealthMeter, Notice, Row, Skeleton, Spinner, TxStatus } from "@/components/ui";
-import type { Address } from "@/lib/contracts";
+import { CHAIN_ID, type Address } from "@/lib/contracts";
 import type { BuildResult, Destination } from "@/lib/chat/buildCalls";
 import { confirmEnd } from "@/lib/chat/confirmEnd";
 import { mayConfirm } from "@/lib/chat/confirmGate";
@@ -198,7 +198,7 @@ export function ActionCard({
   const [stale, setStale] = useState(false);
   // The same order was sent before (from this card or an earlier one) and its outcome is not known.
   const [hold, setHold] = useState<Hold | null>(() => readHold(me, order));
-  const { address: connected } = useAccount();
+  const { address: connected, chainId } = useAccount();
   const client = usePublicClient();
   const busy = tx.state.busy || starting;
   const suffixId = useId();
@@ -284,7 +284,7 @@ export function ActionCard({
   // A send or gift: the end of the address or of the Stackday ID is typed by the person, never filled in.
   const end = confirmEnd(dest);
   const suffixOk = !end || end.matches(typed);
-  const facts = { expiresAt: plan.expiresAt, calls: plan.calls.length, check, endOk: suffixOk, stale, held: !!hold, finished, busy, connected, madeFor: plan.receiver };
+  const facts = { expiresAt: plan.expiresAt, calls: plan.calls.length, check, endOk: suffixOk, stale, held: !!hold, finished, busy, connected, madeFor: plan.receiver, chainId };
   const left = Math.max(0, plan.expiresAt - now);
   const expired = left === 0 && !finished;
   const rowValue = (r: { label: string; value: string }) => (giftName && r.value === plan.giftRecipient ? `${r.value} (${giftName})` : r.value);
@@ -431,6 +431,11 @@ export function ActionCard({
         ) : (
           <>
             {expired && <p className="mt-3 text-xs text-warn">This card expired, so its numbers may be out of date.</p>}
+            {chainId !== CHAIN_ID && !busy && (
+              <p className="mt-3 rounded-xl bg-danger-soft px-3 py-2 text-xs font-medium text-danger" role="alert">
+                Switch your wallet to Base Sepolia to confirm.
+              </p>
+            )}
             {held && (
               <div className="mt-3 rounded-xl bg-warn-soft px-3 py-2.5 text-xs leading-relaxed text-warn" role="alert">
                 <p className="font-semibold">This order may already have gone through.</p>
