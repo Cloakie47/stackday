@@ -75,7 +75,10 @@ export function PositionsCard({ view }: { view: Extract<InfoView, { kind: "posit
                 Asset
               </th>
               <th scope="col" className="py-1 text-right font-medium">
-                Free
+                Wallet
+              </th>
+              <th scope="col" className="py-1 text-right font-medium">
+                Vault
               </th>
               <th scope="col" className="py-1 text-right font-medium">
                 Locked
@@ -92,6 +95,7 @@ export function PositionsCard({ view }: { view: Extract<InfoView, { kind: "posit
                   <span className="font-mono font-semibold text-ink">${h.ticker}</span>
                   <span className="block truncate text-[11px] text-muted">{h.name}</span>
                 </th>
+                <td className="py-1.5 text-right tabular-nums text-ink">{h.wallet}</td>
                 <td className="py-1.5 text-right tabular-nums text-ink">{h.free}</td>
                 <td className="py-1.5 text-right tabular-nums text-ink">{h.locked}</td>
                 <td className="py-1.5 text-right tabular-nums text-ink">{h.value}</td>

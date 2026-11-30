@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildPlan, maxBorrowAt, usdcText, type BuildContext, type PositionLike } from "./buildCalls.ts";
-import { COMMANDS, parseCommand } from "./commands.ts";
+import { COMMANDS, interpret, type CommandContext } from "./commands.ts";
 import { balanceView, borrowMaxView, buildContextOf, heldSymbols, helpView, positionsView, tickerView, type InfoContext } from "./info.ts";
 import { CARD_CAP_UNITS } from "./intent.ts";
 import { ctx, ME, positions, tokens, usd, VAULT } from "./test-fixtures.ts";
@@ -18,6 +18,7 @@ const info = (pos: PositionLike[] = positions(), over: Partial<InfoContext> = {}
   nowSec: 1_800_000_000,
   ...over,
 });
+const parseCommand = (t: string, c: CommandContext) => interpret(t, null, c).result;
 const nvda = (c: BuildContext) => c.positions.find((p) => p.asset.symbol === "mNVDA")!;
 const accepts = (c: BuildContext, units: bigint, risk: "low" | "mid" | "high") => buildPlan({ action: "borrow", params: { asset: "mNVDA", usdc: usdcText(units), risk } }, c).ok;
 
@@ -84,15 +85,16 @@ test("balanceView and positionsView format the numbers", () => {
   });
   const v = positionsView(info(pos));
   assert.equal(v.kind, "positions");
-  // Largest vault value first; wallet-only holdings are not in the vault list.
+  // Largest value first, wallet holdings included.
   assert.deepEqual(v.holdings, [
-    { ticker: "NVDA", name: "NVIDIA", free: "0.5 NVDA", locked: "1 NVDA", value: "285.00 USDC" },
-    { ticker: "AAPL", name: "Apple", free: "0.1 AAPL", locked: "0 AAPL", value: "35.70 USDC" },
+    { ticker: "WETH", name: "Ether", wallet: "1 WETH", free: "0 WETH", locked: "0 WETH", value: "3,500.00 USDC" },
+    { ticker: "NVDA", name: "NVIDIA", wallet: "0 NVDA", free: "0.5 NVDA", locked: "1 NVDA", value: "285.00 USDC" },
+    { ticker: "AAPL", name: "Apple", wallet: "0 AAPL", free: "0.1 AAPL", locked: "0 AAPL", value: "35.70 USDC" },
   ]);
   // Health 118.75 / 50 = 2.375 (2.38); liquidation at 50 / 0.625 = 80.
   assert.deepEqual(v.loans, [{ ticker: "NVDA", owed: "50.01 USDC", health: 2.38, liquidationPrice: "$80.00" }]);
   assert.equal(v.earning, "20.25 USDC");
-  assert.equal(v.total, "345.95 USDC");
+  assert.equal(v.total, "3,845.95 USDC");
   assert.deepEqual(positionsView(info()).holdings, []);
   assert.deepEqual(heldSymbols(pos), ["mAAPL", "mNVDA", "mWETH"]);
 });

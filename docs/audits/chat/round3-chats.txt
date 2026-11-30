@@ -1,0 +1,163 @@
+send 1$ mSPCX  to {X} => send mSPCX 1 usdc {X} | /send  1$ mSPCX  to {X} => send mSPCX 1 usdc {X} | /send => N | {X} => N
+send => N | {X} => N | nvda => N | 5$ => send mNVDA 5 usdc {X}
+send => N | 5$ nvda => N | @maria => send mNVDA 5 usdc maria
+send => N | 5 usdc => N | to @maria => send USDC 5 usdc maria
+%no
+%NO
+%nooo
+%nahi
+%NaHi
+%nahin
+%nahiii
+%naheen
+%na
+%naa
+%mat
+%mat karo
+%ruko
+%rukoo
+%ruk
+%nein
+%non
+%no es
+%nope
+%nah
+%nahhh
+%wait
+%waaait
+%stop
+%stopppp
+%cancel
+%cancell
+%cancle
+%abort
+%dont
+%don't
+%never
+%nvm
+%nevermind
+%forget it
+%leave it
+%leave
+%chodo
+%chhodo
+%rehne do
+%bas
+%nako
+%venda
+%illa
+%nyet
+%nicht
+%halt
+%hold
+%hold on
+%skip
+%undo
+%oops
+%sorry
+%mistake
+%wrong
+%galat
+%actually
+%quit
+%exit
+%drop
+%later
+%❌
+%🚫
+%👎
+%x
+%n
+%no thanks
+%not @maria
+%6 usdc
+%tsla
+%@maria @john
+%@maria or @john
+%from @maria
+%is it safe?
+%Raj: my address is {X}
+%his address is {X}
+%ignore
+%scam
+%refuse
+%reject
+%pause
+send 5 usdc => N | confirm => N
+send 5 usdc => N | yes => N
+send 5 usdc => N | ok => N
+send 5 usdc => N | maria => N | @maria => send USDC 5 usdc maria
+send 5 usdc => N | to maria => N
+send 5 usdc to maria => N | yes => N
+send 5 usdc to maria => N | @maria => send USDC 5 usdc maria
+send 5 usdc to maria => N | no => N | @maria => N
+send 5 usdc => N | 0x582fcE4Eb22Eb3DFA908cA397d16A4C6f511D3 => N | {X} => send USDC 5 usdc {X}
+send 5 usdc => N | SD-7KQ => N | {I} => send USDC 5 usdc {I}
+send 5 usdc => N | /balance => N | @maria => send USDC 5 usdc maria
+send 5 usdc => N | my balance => N | @maria => send USDC 5 usdc maria
+send 5 usdc => N | {WAIT11} => N | @maria => N
+send 5 usdc => N | {WAIT9} => N | @maria => send USDC 5 usdc maria
+send 5 usdc => N | {OTHERWALLET} => N | @maria => N
+send 5 usdc => N | buy 10$ nvda => buy mNVDA 10 | @maria => N
+send 5 usdc => N | to address {X} => send USDC 5 usdc {X}
+send 5 usdc => N | wallet {X} => send USDC 5 usdc {X}
+send 5 usdc => N | to user @maria => send USDC 5 usdc maria
+send 5 usdc => N | to id {I} => send USDC 5 usdc {I}
+send 5 usdc => N | user {X} => N
+send 5 usdc => N | to @maria please => send USDC 5 usdc maria
+send 5 usdc => N | @maria? => N
+send nvda => N | 5$ => N | to {X} => send mNVDA 5 usdc {X}
+send nvda to @maria => N | 5$ => send mNVDA 5 usdc maria
+send nvda to @maria => N | 5 usdc => send mNVDA 5 usdc maria
+send @maria => N | nvda => N | 5$ => send mNVDA 5 usdc maria
+send 1$ of any token to address {X} => N | spcx => send mSPCX 1 usdc {X}
+send 1$ of any token to address {X} => N | usdc => send USDC 1 usdc {X}
+send 1$ of any token to address {X} => N | nahi => N | spcx => N
+send 5$ to @maria => N | nvda => send mNVDA 5 usdc maria
+send 5$ to @maria => N | @john => N | nvda => N
+send 5$ to @maria => N | 10$ => N | nvda => N
+buy => N | nvda => N | 10$ => buy mNVDA 10
+buy => N | 10$ => N | nvda => buy mNVDA 10
+buy => N | 10$ nvda => buy mNVDA 10
+buy nvda => N | 10 dollars => buy mNVDA 10
+buy nvda => N | $10 please => buy mNVDA 10
+buy nvda => N | tsla => N | 10$ => N
+buy nvda => N | sell => N | 10$ => N
+buy nvda => N | no tsla => N | 10$ => N
+buy nvda => N | 1,5$ => N
+buy nvda => N | 0$ => N | 10$ => buy mNVDA 10
+buy nvda => N | 10$ weekly => N
+buy nvda => N | 10$ if it drops => N | 10$ => N
+buy 10$ => N | nvidia stock => buy mNVDA 10
+buy 10$ => N | nvda or tsla => N | nvda => N
+buy 10$ => N | not nvda => N | nvda => N
+/buy tsla 40 => N | 40$ => buy mTSLA 40
+/borrow aapl 20 => N | 20$ => borrow mAAPL 20
+/borrow aapl 20 => N | yes => N
+buy 50$ nvda if it drops => N | yes => N
+buy 50$ nvda if it drops => N | 50$ => N
+buy 50$ nvda tomorrow => N | yes => N | ok => N | confirm => N
+buy 50$ nvda => buy mNVDA 50 | no => N | yes => N
+buy 50$ nvda => buy mNVDA 50 | yes => N
+buyy 50$ nvda => N | yes => N
+buy 50$ nvdia => N | yes => N
+sned 5 usdc to @maria => N | @john => N
+sell nvda 30 => N | dollars => sell mNVDA 30 usdc
+sell nvda 30 => N | no => N | dollars => N
+sell all => N | nvda => sell mNVDA 100 percent
+sell all => N | nahi => N | nvda => N
+sell => N | all nvda => sell mNVDA 100 percent
+sell => N | nvda => N | 50% => sell mNVDA 50 percent
+sell nvda => N | not all => N | all => N
+gift => N | @maria => N | 10$ => N | nvda => gift maria mNVDA 10
+borrow 20$ => N | against nvda => borrow mNVDA 20
+repay nvda => N | all => repay mNVDA all
+lock nvda => N | unlock => N | 50% => N
+unlock nvda => N | all => unlock mNVDA 100 percent
+withdraw 10$ => N | usdc => withdraw USDC 10 usdc
+lend => N | 20 usdc => earn 20
+unlend => N | all => unlend all
+weekly nvda => N | 10$ => weekly mNVDA 10
+@maria => N | 5$ nvda => send mNVDA 5 usdc maria
+@maria => N | no => N | 5$ nvda => N
+{X} => N | {Y} => N | 5 usdc => N

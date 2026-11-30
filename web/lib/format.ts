@@ -31,6 +31,13 @@ export function fmtAsset(v: bigint | undefined, tokenDecimals: number, show = 6)
   return f ? `${group(whole)}.${f}` : group(whole);
 }
 
+/** Asset amount with every decimal it has: what a card shows is exactly what its calls move. */
+export function fmtAssetExact(v: bigint, tokenDecimals: number) {
+  const [whole, frac = ""] = formatUnits(v, tokenDecimals).split(".");
+  const f = frac.replace(/0+$/, "");
+  return f ? `${group(whole)}.${f}` : group(whole);
+}
+
 /** Price with 8 decimals to a dollar string. */
 export function fmtPrice(v: bigint | undefined) {
   if (v === undefined) return "…";

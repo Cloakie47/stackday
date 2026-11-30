@@ -4,7 +4,7 @@ import { erc20Abi, type ContractFunctionParameters } from "viem";
 import { useReadContracts } from "wagmi";
 import { factoryAbi, lendingAdapterAbi, mockFeedAbi, mockStockAbi, payrollAbi, routerAbi, vaultAbi } from "./abis";
 import { ADDR, ASSETS, ZERO, type Address } from "./contracts";
-import { baseKeys, toPortfolio, type Reads } from "./portfolioData";
+import { BASE_INDEX, PER_ASSET, baseKeys, toPortfolio, type Reads } from "./portfolioData";
 
 type Calls = readonly ContractFunctionParameters[];
 const REFRESH = 10_000;
@@ -34,7 +34,7 @@ export function usePortfolio(user: Address | undefined) {
     query: { refetchInterval: REFRESH },
   });
 
-  const { vault: v, runIds, scheduleIds } = baseKeys(user, base.data as Reads);
+  const { vault: v, hasVault, runIds, scheduleIds } = baseKeys(user, base.data as Reads);
 
   const assetCalls = ASSETS.flatMap((a) => [
     { address: a.feed, abi: mockFeedAbi, functionName: "latestRoundData" },
@@ -81,11 +81,30 @@ export function usePortfolio(user: Address | undefined) {
   const data = toPortfolio(user, base.data as Reads, detail.data as Reads);
   const loading = !!(base.isLoading || detail.isLoading || (base.isSuccess && detail.isPending));
   const allKnown = Object.values(data.known).every(Boolean);
+  // Reads that failed, by name, for the chat: only the cards that depend on one of them are refused
+  // (lib/chat/buildCalls.ts). Balances themselves are covered by `failed` and `known`.
+  const bad = (d: Reads, i: number) => d?.[i]?.status === "failure";
+  const b = base.data as Reads;
+  const dd = detail.data as Reads;
+  const vo = ASSETS.length * PER_ASSET;
+  const unread = new Set<string>();
+  if (bad(b, BASE_INDEX.predictVault)) unread.add("vault");
+  if (bad(b, BASE_INDEX.routerAllowance)) unread.add("routerAllowance");
+  if (hasVault && bad(dd, vo)) unread.add("borrowCap");
+  ASSETS.forEach((a, n) => {
+    const o = n * PER_ASSET;
+    if (bad(dd, o)) unread.add(`price:${a.symbol}`);
+    if (bad(dd, o + 11)) unread.add(`plan:${a.symbol}`);
+    if (a.borrowable && bad(dd, o + 10)) unread.add(`liquidity:${a.symbol}`);
+    if (hasVault && a.borrowable && bad(dd, o + 14)) unread.add(`fee:${a.symbol}`);
+  });
   return {
     ...data,
     loading,
     /** Finished trying, and something could not be read: pages show "Could not load" with `retry`. */
     failed: !!user && !loading && (base.isError || detail.isError || !allKnown),
+    /** Names of other reads that failed, such as "routerAllowance" or "fee:mNVDA". */
+    unread: unread as ReadonlySet<string>,
     retry: () => {
       void base.refetch();
       void detail.refetch();

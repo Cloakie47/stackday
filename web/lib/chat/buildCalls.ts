@@ -25,15 +25,17 @@ import { isUnlimited } from "../planAllowance.ts";
 import { splitRepay } from "../basket.ts";
 import { vaultBatch } from "../batch.ts";
 import { BRAND } from "../brand.ts";
-import { ADDR, ASSETS, BORROW_FEE_BPS, EARN_FEE_BPS, GIFT_BOX, MAX_UINT, SIP_FEE_BPS, ZERO, type Address, type Asset } from "../contracts.ts";
-import { assetForUsdc, assetValue, fmtAsset, fmtHealth, fmtPct, fmtPrice, fmtUsdc, parseAmount, parseUsdc, shortAddr, WAD } from "../format.ts";
+import deployment from "../deployment.json" with { type: "json" };
+import { ADDR, ASSETS, GIFT_BOX, MAX_UINT, ZERO, type Address, type Asset } from "../contracts.ts";
+import { FILE_FEES, type FeeBps } from "./fees.ts";
+import { assetForUsdc, assetValue, fmtAssetExact, fmtHealth, fmtPct, fmtPrice, fmtUsdc, parseAmount, parseUsdc, shortAddr, WAD } from "../format.ts";
 import { buildCreateCalls } from "../gifts/calls.ts";
 import { amountProblem, expiryFrom, oneStockMix, ratiosToBps, type MixLeg } from "../gifts/mix.ts";
 import { DEFAULT_SLOT, nextSlot, slotLabel } from "../slots.ts";
 import type { Position } from "../usePortfolio.ts";
 import type { Call } from "../useTx.ts";
 import { CARD_CAP_UNITS, SEND_CAP_UNITS, type Intent } from "./intent.ts";
-import { confirmSuffixOf } from "./recipient.ts";
+import { confirmSuffixOf, idSuffixOf } from "./recipient.ts";
 
 /**
  * Turns a validated intent into the exact calls the Invest and Borrow pages make (shared helpers in
@@ -71,6 +73,8 @@ export type RecipientInfo =
 export type BuildContext = {
   /** The connected wallet. The only receiver most calls may name. */
   me: Address;
+  /** Fees read from the contracts (lib/chat/fees.ts). Missing: the deployment file's values. */
+  fees?: FeeBps;
   vault?: Address;
   /** The vault's address before it exists (factory.predictVault). */
   predictedVault?: Address;
@@ -96,6 +100,8 @@ export type BuildContext = {
   recipient?: RecipientInfo;
   /** Gift reads: USDC allowance to the GiftBox, the surprise mix picked in the browser, research ready. */
   gift?: { allowance: bigint; surprise?: MixLeg[]; researchReady?: boolean };
+  /** Reads that failed, by name (usePortfolio, usePlan). A card that depends on one is refused. */
+  unread?: ReadonlySet<string>;
 };
 
 export type Row = { label: string; value: string };
@@ -106,7 +112,7 @@ export type Destination = {
   address?: Address;
   name?: string;
   id?: string;
-  /** Raw-address sends only: the last 6 hex chars the person must type before Confirm is enabled (compare without case). */
+  /** Sends and gifts: what the person must type before Confirm is enabled (compare without case). The last 6 hex chars of a typed address, else the last 4 characters of the Stackday ID (`id`). */
   confirmSuffix?: string;
 };
 
@@ -134,10 +140,6 @@ export type Plan = {
   expiresAt: number;
   /** After a recurring plan is saved, let the trigger bot know (as the Invest page does). */
   registerKeeper?: Address;
-  /** Set when the action cannot be signed from chat yet; the card shows this instead of a button. */
-  handoff?: string;
-  /** Page that can finish a handed-off action. */
-  link?: { href: string; label: string };
   /**
    * On a sell: the most the person could borrow against the same asset instead (`usdc`, the "you could
    * borrow against it instead" note), and `offer`, the largest amount a Mid risk borrow card accepts
@@ -151,10 +153,15 @@ export type Refusal = { ok: false; reason: string };
 export type BuildResult = Plan | Refusal;
 
 const refuse = (reason: string): Refusal => ({ ok: false, reason });
-const usd = (v: bigint) => `${fmtUsdc(v)} USDC`;
-const amt = (v: bigint, a: Asset) => `${fmtAsset(v, a.decimals)} ${a.symbol}`;
+/** A USDC amount in full: at least cents, and every further decimal it has. What is shown is what is sent. */
+export const exactUsdc = (v: bigint) => fmtUsdc(v, 6).replace(/(\.\d\d\d*?)0+$/, "$1");
+const usd = (v: bigint) => `${exactUsdc(v)} USDC`;
+/** Every decimal: a card never shows less (or more) than its calls move. */
+const amt = (v: bigint, a: Asset) => `${fmtAssetExact(v, a.decimals)} ${a.symbol}`;
 /** Dollars for a USDC amount (6 decimals), for plain-language card lines, for example "$5.00". */
-const dollars = (v: bigint) => "$" + fmtUsdc(v);
+const dollars = (v: bigint) => "$" + exactUsdc(v);
+/** A price for one token, to the cent. */
+const price2 = (v: bigint) => "$" + fmtUsdc(v);
 /** Price of one whole token in USDC units, from a USDC amount and the tokens it buys or sells for. */
 const perToken = (usdcUnits: bigint, tokenUnits: bigint, a: Asset) => (tokenUnits > 0n ? (usdcUnits * 10n ** BigInt(a.decimals)) / tokenUnits : 0n);
 const RISK_LABEL = { low: "Low", mid: "Mid", high: "High" } as const;
@@ -182,6 +189,9 @@ export function earnFeeNow(owed: bigint, principal: bigint, updatedAt: bigint, b
   return owed + (principal * bps * (BigInt(nowSec) - updatedAt)) / (10_000n * 365n * 86_400n);
 }
 
+/** What to add to "your wallet has too little": USDC waiting in the vault, if any. */
+const idleNote = (ctx: BuildContext) => (ctx.vault && (ctx.vaultUsdc ?? 0n) > 0n ? ` Your vault has ${usd(ctx.vaultUsdc!)} idle: withdraw it to your wallet first to use it.` : "");
+
 /** Assets free to sell or withdraw from the vault: idle, plus locked only when there is no loan on it. */
 const freeInVault = (p: PositionLike) => (p.debt > 0n ? p.idle : p.idle + p.collateral);
 
@@ -201,11 +211,16 @@ function resolveAmount(params: { amount: string; unit: "percent" | "tokens" | "u
     out = assetForUsdc(want, pos.price, a.decimals);
     if (assetValue(out, pos.price, a.decimals) < want) out += 1n;
   }
-  if (out <= 0n) return `You have no free ${a.name} in your vault.`;
+  const wallet = pos.wallet > 0n ? ` Your wallet has ${amt(pos.wallet, a)}.` : "";
+  if (params.unit !== "percent" && out <= 0n) return "Enter an amount above zero.";
+  if (out <= 0n)
+    return pos.debt > 0n && pos.collateral > 0n
+      ? `You have no free ${a.name} in your vault: ${amt(pos.collateral, a)} is locked for your loan. Repay first to free it.${wallet}`
+      : `You have no ${a.name} in your vault.${wallet}`;
   if (out > free) {
     return pos.debt > 0n && pos.collateral > 0n
-      ? `Only ${amt(free, a)} is free. The rest is locked for your loan: repay first to take it out.`
-      : `You have ${amt(free, a)} in your vault.`;
+      ? `Only ${amt(free, a)} is free. The other ${amt(pos.collateral, a)} is locked for your loan: repay first to take it out.${wallet}`
+      : `You have ${amt(free, a)} in your vault, less than ${amt(out, a)}.${wallet}`;
   }
   return out;
 }
@@ -270,7 +285,7 @@ function buy(params: { asset: string; usdc: string }, ctx: BuildContext): BuildR
   if (!a) return refuse("That asset is not available.");
   const usdc = parseUsdc(params.usdc);
   if (usdc <= 0n) return refuse("Enter an amount above zero.");
-  if (usdc > ctx.walletUsdc) return refuse(`Your wallet has ${usd(ctx.walletUsdc)}, less than ${usd(usdc)}.`);
+  if (usdc > ctx.walletUsdc) return refuse(`Your wallet has ${usd(ctx.walletUsdc)}, less than ${usd(usdc)}.${idleNote(ctx)}`);
   const quote = ctx.quotes.oracleOut;
   if (!quote || quote <= 0n) return refuse(`There is no oracle price for ${a.name} right now. Try again later.`);
   const minOut = minOutAfterSlippage(quote, MAX_BUY_SLIPPAGE_BPS);
@@ -285,10 +300,10 @@ function buy(params: { asset: string; usdc: string }, ctx: BuildContext): BuildR
     {
       action: "buy",
       title: `Buy ${a.name}`,
-      headline: `You buy ${dollars(usdc)} of ${a.name} at ${dollars(price)} each`,
+      headline: `You buy ${dollars(usdc)} of ${a.name} at ${price2(price)} each`,
       destination: ownVault(ctx),
       rows: [
-        { label: "You buy", value: `${dollars(usdc)} of ${a.name} at ${dollars(price)} each` },
+        { label: "You buy", value: `${dollars(usdc)} of ${a.name} at ${price2(price)} each` },
         { label: "You get about", value: amt(quote, a) },
         { label: "At least", value: `${amt(minOut, a)} (${fmtPct(MAX_BUY_SLIPPAGE_BPS)} slippage floor)` },
         { label: "Paid from", value: `${usd(usdc)} in your wallet` },
@@ -297,7 +312,7 @@ function buy(params: { asset: string; usdc: string }, ctx: BuildContext): BuildR
       receiverLabel: "Goes into your own vault, controlled only by your wallet",
       notes: [
         "Bought assets land in your vault as free, not locked.",
-        ...(hasPlans && !unlimited ? ["The approval adds this buy on top of what your recurring buys may still take, so your plans keep running."] : []),
+        ...(hasPlans && !unlimited ? [`The approval becomes ${usd(ctx.routerAllowance + usdc)}: the ${usd(ctx.routerAllowance)} your recurring buys may still take, plus this buy.`] : []),
       ],
       calls,
       usdcValue: usdc,
@@ -321,6 +336,7 @@ function recurring(params: { asset: string; usdc: string; every: keyof typeof IN
   const total = perBuy * BigInt(count);
   if (total > CARD_CAP_UNITS)
     return refuse(`That plan is ${usd(total)} in total (${count} buys). A chat card can set up at most ${CARD_CAP_LABEL}: use fewer weeks, a smaller amount, or the Invest page.`);
+  const SIP_FEE_BPS = (ctx.fees ?? FILE_FEES).sip;
   const feePerBuy = (perBuy * SIP_FEE_BPS) / 10_000n;
   const first = nextSlot(DEFAULT_SLOT.day, DEFAULT_SLOT.time, ctx.nowSec);
   const pos = ctx.positions.find((p) => p.asset.symbol === a.symbol);
@@ -333,6 +349,11 @@ function recurring(params: { asset: string; usdc: string; every: keyof typeof IN
     { kind: "set", key: a.symbol, usdcPerBuy: perBuy, interval: days * 86400, weeks: params.weeks },
     [setPlanCall(a, perBuy, days * 86400, PLAN_SLIPPAGE_BPS, first)],
   );
+  // A chat card never sets up more than its cap, counting every plan the shared approval covers.
+  if (approved > CARD_CAP_UNITS)
+    return refuse(
+      `Your recurring buys share one approval. With this plan it would be ${usd(approved)}, over ${CARD_CAP_LABEL}, the most a chat card can set up. Use the Invest page, or stop the other plan first.`,
+    );
   return finish(
     {
       action: "recurring_buy",
@@ -341,7 +362,8 @@ function recurring(params: { asset: string; usdc: string; every: keyof typeof IN
       destination: ownVault(ctx),
       rows: [
         { label: "Each buy", value: `${usd(perBuy)} from your wallet, ${INTERVAL_LABEL[params.every]}` },
-        { label: "Buys", value: `${count}, ${usd(total)} in total, then it stops` },
+        { label: "Buys", value: others > 0 ? `${count} planned, ${usd(total)} in total` : `${count}, ${usd(total)} in total, then it stops` },
+        ...(others > 0 ? [{ label: "Approval after", value: `${usd(approved)}, for all your recurring buys together` }] : []),
         { label: "First buy", value: `${slotLabel(DEFAULT_SLOT.day, DEFAULT_SLOT.time)} New York time` },
         { label: "Slippage limit", value: fmtPct(PLAN_SLIPPAGE_BPS) },
       ],
@@ -442,7 +464,7 @@ function withdrawUsdc(params: { amount: string; unit: "percent" | "tokens" | "us
     amount = (idle * bps) / 10_000n;
   } else amount = parseUsdc(params.amount);
   if (amount <= 0n) return refuse("Enter an amount above zero.");
-  if (amount > idle) return refuse(`Your vault has ${usd(idle)} idle.`);
+  if (amount > idle) return refuse(`Your vault has ${usd(idle)} idle, less than ${usd(amount)}. Your wallet has ${usd(ctx.walletUsdc)}.`);
   return finish(
     {
       action: "withdraw",
@@ -513,7 +535,7 @@ function withdrawOrSell(kind: "sell" | "withdraw", params: { asset: string; amou
     ...approvalIfNeeded(a.token, ADDR.sellDesk, amount, ctx.assetAllowance.toDesk, `Allow the sell desk to take your ${a.name}`),
     { label: `Sell ${a.name} for USDC to your wallet`, address: ADDR.sellDesk, abi: mockSellDeskAbi, functionName: "swapExactStockForUsdc", args: [a.token, amount, minUsdcOut, ctx.me] },
   ];
-  const instead = borrowInstead(pos, ctx.borrowCapBps);
+  const instead = ctx.unread?.has("borrowCap") ? 0n : borrowInstead(pos, ctx.borrowCapBps);
   return finish(
     {
       action: "sell",
@@ -521,7 +543,7 @@ function withdrawOrSell(kind: "sell" | "withdraw", params: { asset: string; amou
       headline: `You sell ${amt(amount, a)} (${a.name}) for about ${dollars(expected)}`,
       destination: ownWallet(ctx),
       rows: [
-        { label: "You sell", value: `${amt(amount, a)} (${a.name}) at ${dollars(perToken(value, amount, a))} each` },
+        { label: "You sell", value: `${amt(amount, a)} (${a.name}) at ${price2(perToken(value, amount, a))} each` },
         { label: "You get about", value: `${dollars(expected)} (${usd(expected)} to your wallet)` },
         { label: "At least", value: `${usd(minUsdcOut)} (${fmtPct(MAX_BUY_SLIPPAGE_BPS)} slippage floor)` },
       ],
@@ -609,7 +631,7 @@ function borrow(params: { asset: string; usdc: string; risk: "low" | "mid" | "hi
         { label: "Liquidation price", value: `$${fmtPrice(liquidationPrice)} per ${a.symbol} (now $${fmtPrice(pos.price)}, a ${dropPct}% fall)` },
         ...(raiseCap ? [{ label: "Vault safety cap", value: "Raised to 65% (your High risk choice)" }] : []),
       ],
-      fee: `${fmtPct(BORROW_FEE_BPS)} a year on the loan, paid when you repay. You receive the full amount. The lending market also charges variable interest.`,
+      fee: `${fmtPct((ctx.fees ?? FILE_FEES).borrow)} a year on the loan, paid when you repay. You receive the full amount. The lending market also charges variable interest.`,
       receiverLabel: "USDC goes to your wallet",
       notes: ["If prices fall far enough, part of the collateral can be sold to repay the loan. Not investment advice."],
       calls: vaultBatch(vault, steps, `Borrow ${usd(usdc)} against your ${a.name}`),
@@ -645,7 +667,7 @@ function repay(params: { asset: string; usdc: string; all: boolean }, ctx: Build
     parts = borrowable.map((p, i) => ({ asset: p.asset, usdc: split[i] }));
   }
   const total = parts.reduce((s, p) => s + p.usdc, 0n);
-  if (total > ctx.walletUsdc) return refuse(`Your wallet has ${usd(ctx.walletUsdc)}; this repayment needs ${usd(total)}.`);
+  if (total > ctx.walletUsdc) return refuse(`Your wallet has ${usd(ctx.walletUsdc)}; this repayment needs ${usd(total)}.${idleNote(ctx)}`);
   const approve = repayApprovalAmount(total, all);
   const steps = [...approvalIfNeeded(ADDR.usdc, ctx.vault, approve, ctx.vaultUsdcAllowance, "Allow your vault to take the USDC"), ...repayCalls(ctx.vault, parts, all)];
   const problem = checkCalls(steps, ctx);
@@ -664,14 +686,15 @@ function repay(params: { asset: string; usdc: string; all: boolean }, ctx: Build
       title: all ? "Repay in full" : "Repay part of your loan",
       headline: all ? `You repay ${name} in full, about ${dollars(total)} USDC` : `You repay ${dollars(total)} USDC of ${name}`,
       destination: ownVault(ctx),
-      health: { before: lowestHealth(scope.map((p) => ({ pos: p, debt: p.debt }))), after: lowestHealth(after) },
+      // Without every price the health is not known, so none is shown.
+      ...(scope.every((p) => p.price) ? { health: { before: lowestHealth(scope.map((p) => ({ pos: p, debt: p.debt }))), after: lowestHealth(after) } } : {}),
       rows: [
         { label: "You pay", value: `${all ? "about " : ""}${usd(total)} from your wallet` },
         { label: "Owed now", value: usd(owed) },
         { label: `${BRAND.name} fee owed`, value: `${usd(fees)} (paid first)` },
         { label: "Owed after", value: all ? "0 USDC" : usd(owed > total ? owed - total : 0n) },
       ],
-      fee: `${fmtPct(BORROW_FEE_BPS)} a year on the loan, built up so far and paid first. Included above.`,
+      fee: `${fmtPct((ctx.fees ?? FILE_FEES).borrow)} a year on the loan, built up so far and paid first. Included above.`,
       receiverLabel: "Paid from your wallet into your own vault's loan",
       notes: all ? ["Repaying all also covers interest that builds up until the transaction lands."] : [],
       calls: vaultBatch(ctx.vault, steps, all ? "Repay every loan" : "Repay your loans"),
@@ -689,15 +712,31 @@ function whoLabel(r: Extract<RecipientInfo, { ok: true }>): string {
   return name ? `${shortAddr(r.wallet)} (${name})` : shortAddr(r.wallet);
 }
 
-/** Gifts and sends never go to the person themselves or to a Stackday contract. */
+/** Every address in deployment.json, whatever it is: tokens, feeds, adapters, markets, the vault code, the deployer. */
+const DEPLOYED: ReadonlySet<string> = (() => {
+  const out = new Set<string>();
+  const walk = (v: unknown): void => {
+    if (typeof v === "string" && ADDRESS_RE.test(v)) out.add(v.toLowerCase());
+    else if (v && typeof v === "object") Object.values(v).forEach(walk);
+  };
+  walk(deployment);
+  return out;
+})();
+/** Nobody's: what is sent to a burn address or a precompile is gone. */
+const NOBODY = /^0x(?:0{38}[0-9a-f]{2}|0{36}dead|dead000000000000000042069420694206942069)$/;
+
+/** Gifts and sends never go to the person themselves, to a contract of the app or to nobody. */
 function badDestination(dest: Address, ctx: BuildContext): string | null {
   const l = dest.toLowerCase();
   if (l === ZERO.toLowerCase()) return "That is the zero address. Nothing can be sent there.";
   if (l === ctx.me.toLowerCase() || l === ctx.vault?.toLowerCase() || l === ctx.predictedVault?.toLowerCase()) return "That is your own wallet or vault. Sends go to someone else.";
+  if (NOBODY.test(l)) return "Nobody owns that address: what is sent there is gone.";
+  if (DEPLOYED.has(l)) return `That address belongs to ${BRAND.name} (a contract or its own account), not to a person. Sends go to a person's wallet.`;
   if (allowlist(ctx).has(l)) return `That is a ${BRAND.name} contract, not a person. Sends go to a person's wallet.`;
   return null;
 }
 
+const NO_UID = "That person has no Stackday ID to check, so nothing was prepared. Ask them for their ID or wallet address.";
 const BOX_TEXT = { one_stock: "one stock", my_mix: "your mix", surprise: "surprise", research_pick: "research pick" } as const;
 const BOX_HEADLINE = { one_stock: "a one-stock gift box", my_mix: "a gift box of your mix", surprise: "a surprise gift box", research_pick: "a research pick gift box" } as const;
 
@@ -720,6 +759,7 @@ function gift(params: { recipient_id: string; usdc: string; box: keyof typeof BO
   if (!r) return refuse("Could not look up who the gift is for. Try again.");
   if (!r.ok) return refuse(r.reason);
   if (r.typed) return refuse("A gift box goes to a Stackday ID or username.");
+  if (!r.uid) return refuse(NO_UID);
   const bad = badDestination(r.wallet, ctx);
   if (bad) return refuse(bad);
   const amount = parseUsdc(params.usdc);
@@ -758,7 +798,7 @@ function gift(params: { recipient_id: string; usdc: string; box: keyof typeof BO
       action: "gift",
       title: "Send a gift box",
       headline: `You send ${BOX_HEADLINE[params.box]} of ${usd(amount)} to ${who}`,
-      destination: { kind: "recipient", address: r.wallet, ...(r.username ? { name: `@${r.username}` } : {}), ...(r.uid ? { id: r.uid } : {}) },
+      destination: { kind: "recipient", address: r.wallet, ...(r.username ? { name: `@${r.username}` } : {}), id: r.uid, confirmSuffix: idSuffixOf(r.uid) },
       rows: [
         { label: "To", value: who },
         { label: "Amount", value: `${usd(amount)} from your wallet` },
@@ -780,13 +820,14 @@ function gift(params: { recipient_id: string; usdc: string; box: keyof typeof BO
 }
 
 function send(
-  params: { to: { kind: "id"; id: string } | { kind: "typed_address" }; asset: string; amount: string; unit: "tokens" | "usdc"; from: "wallet" | "vault" },
+  params: { to: { kind: "id"; id: string } | { kind: "typed_address" }; asset: string; amount: string; unit: "tokens" | "usdc"; from: "wallet" | "vault" | "auto" },
   ctx: BuildContext,
 ): BuildResult {
   const r = ctx.recipient;
   if (!r) return refuse("Could not look up who this is for. Try again.");
   if (!r.ok) return refuse(r.reason);
   if ((params.to.kind === "typed_address") !== r.typed) return refuse("Who this is for changed. Ask again.");
+  if (!r.typed && !r.uid) return refuse(NO_UID);
   const who = whoLabel(r);
   const isUsdc = params.asset === "USDC";
   const a = isUsdc ? undefined : assetBySymbol(params.asset);
@@ -800,6 +841,13 @@ function send(
   if (bad) return refuse(bad);
   if (params.from === "vault" && !ctx.vault) return refuse("You have no vault yet. Send from your wallet instead.");
 
+  // Where it comes from: what the person said, else the vault if it alone has enough free, else the wallet.
+  const source = (need: bigint, inVault: bigint, inWallet: bigint): "wallet" | "vault" | null => {
+    if (params.from !== "wallet" && ctx.vault && inVault >= need) return "vault";
+    return params.from !== "vault" && inWallet >= need ? "wallet" : null;
+  };
+  const where = params.from === "auto" ? "" : ` in your ${params.from}`;
+  let from: "wallet" | "vault" | null;
   let units: bigint;
   let value: bigint;
   let call: Call;
@@ -807,13 +855,14 @@ function send(
   if (isUsdc) {
     units = parseUsdc(params.amount);
     if (units <= 0n) return refuse("Enter an amount above zero.");
-    const have = params.from === "wallet" ? ctx.walletUsdc : (ctx.vaultUsdc ?? 0n);
     if (units > SEND_CAP_UNITS) return refuse(`A send from chat can move at most ${SEND_CAP_LABEL}. Use a smaller amount.`);
-    if (units > have) return refuse(`Your ${params.from} has ${usd(have)}${params.from === "vault" ? " idle" : ""}.`);
+    const idle = ctx.vault ? (ctx.vaultUsdc ?? 0n) : 0n;
+    from = source(units, idle, ctx.walletUsdc);
+    if (!from) return refuse(`That needs ${usd(units)}${where}. Your wallet has ${usd(ctx.walletUsdc)} and your vault has ${usd(idle)} idle.${params.from === "auto" ? " A send uses one of them, not both." : ""}`);
     value = units;
     what = usd(units);
     call =
-      params.from === "wallet"
+      from === "wallet"
         ? { label: `Send USDC to ${who}`, address: ADDR.usdc, abi: erc20Abi, functionName: "transfer", args: [dest, units] }
         : { label: `Send USDC from your vault to ${who}`, address: ctx.vault!, abi: vaultAbi, functionName: "withdraw", args: [ADDR.usdc, units, dest] };
   } else {
@@ -821,27 +870,29 @@ function send(
     const pos = ctx.positions.find((p) => p.asset.symbol === asset.symbol);
     if (!pos?.price) return refuse(`There is no price for ${asset.name} right now.`);
     if (pos.transfersPaused) return refuse(`Transfers of ${asset.name} are paused right now.`);
+    // The cap on the exact value, before it is rounded to USDC's 6 decimals.
+    const price = pos.price;
+    const overCap = (u: bigint) => u * price > SEND_CAP_UNITS * 10n ** BigInt(asset.decimals + 2);
     if (params.unit === "tokens") units = parseAmount(params.amount, asset.decimals);
     else {
       const want = parseUsdc(params.amount);
       units = assetForUsdc(want, pos.price, asset.decimals);
-      if (units > 0n && assetValue(units, pos.price, asset.decimals) < want) units += 1n;
+      // Rounded up to at least what was asked, unless that would pass the send cap: then down.
+      if (units > 0n && assetValue(units, pos.price, asset.decimals) < want && !overCap(units + 1n)) units += 1n;
     }
     if (units <= 0n) return refuse("Enter an amount above zero.");
-    if (assetValue(units, pos.price, asset.decimals) > SEND_CAP_UNITS) return refuse(`A send from chat can move at most ${SEND_CAP_LABEL}. Use a smaller amount.`);
-    const have = params.from === "wallet" ? pos.wallet : freeInVault(pos);
-    if (units > have)
-      return refuse(
-        params.from === "vault" && pos.debt > 0n && pos.collateral > 0n
-          ? `Only ${amt(have, asset)} is free. The rest is locked for your loan.`
-          : have === 0n
-            ? `Your ${params.from} has no ${asset.name}. Buy some first, for example: /buy $${asset.symbol.replace(/^m/, "")} 5$`
-            : `Your ${params.from} has ${amt(have, asset)}.`,
-      );
+    if (overCap(units)) return refuse(`A send from chat can move at most ${SEND_CAP_LABEL}. Use a smaller amount.`);
+    const free = ctx.vault ? freeInVault(pos) : 0n;
+    from = source(units, free, pos.wallet);
+    if (!from) {
+      const locked = pos.debt > 0n && pos.collateral > 0n ? ` Another ${amt(pos.collateral, asset)} is locked for your loan: repay first to free it.` : "";
+      if (pos.wallet === 0n && free === 0n && !locked) return refuse(`You have no ${asset.name} in your wallet or your vault. Buy some first, for example: /buy $${asset.symbol.replace(/^m/, "")} 5$`);
+      return refuse(`That needs ${amt(units, asset)}${where}. Your wallet has ${amt(pos.wallet, asset)} and your vault has ${amt(free, asset)} free.${locked}`);
+    }
     value = assetValue(units, pos.price, asset.decimals);
     what = `${amt(units, asset)} (${asset.name})`;
     call =
-      params.from === "wallet"
+      from === "wallet"
         ? { label: `Send ${asset.name} to ${who}`, address: asset.token, abi: erc20Abi, functionName: "transfer", args: [dest, units] }
         : { label: `Send ${asset.name} from your vault to ${who}`, address: ctx.vault!, abi: vaultAbi, functionName: "withdraw", args: [asset.token, units, dest] };
   }
@@ -861,13 +912,13 @@ function send(
         address: dest,
         ...(r.username ? { name: `@${r.username}` } : {}),
         ...(r.uid ? { id: r.uid } : {}),
-        ...(r.typed ? { confirmSuffix: confirmSuffixOf(dest) } : {}),
+        confirmSuffix: r.typed ? confirmSuffixOf(dest) : idSuffixOf(r.uid!),
       },
       rows: [
         { label: "To", value: r.typed ? dest : who },
         { label: "Amount", value: what },
         ...(isUsdc ? [] : [{ label: "Worth about", value: `${usd(value)} at the test price` }]),
-        { label: "From", value: params.from === "wallet" ? "Your wallet" : "Your vault" },
+        { label: "From", value: from === "wallet" ? "Your wallet" : "Your vault" },
       ],
       fee: "None.",
       receiverLabel: r.typed ? "Goes to the address you typed" : isUsdc ? `Goes to ${who}'s wallet` : `Goes into ${who}'s own vault`,
@@ -890,7 +941,7 @@ function earn(params: { usdc: string }, ctx: BuildContext): BuildResult {
   const idle = ctx.vault ? (ctx.vaultUsdc ?? 0n) : 0n;
   const fromVault = amount < idle ? amount : idle;
   const fromWallet = amount - fromVault;
-  if (fromWallet > ctx.walletUsdc) return refuse(`That needs ${usd(fromWallet)} from your wallet, which has ${usd(ctx.walletUsdc)}.`);
+  if (fromWallet > ctx.walletUsdc) return refuse(`That needs ${usd(amount)}. Your vault has ${usd(idle)} idle and your wallet has ${usd(ctx.walletUsdc)}.`);
   const calls: Call[] = [];
   if (!ctx.vault) calls.push(createVaultCall(ctx.me));
   calls.push(...approvalIfNeeded(ADDR.usdc, vault, fromWallet, ctx.vaultUsdcAllowance, "Allow your vault to take the USDC"));
@@ -908,7 +959,7 @@ function earn(params: { usdc: string }, ctx: BuildContext): BuildResult {
         ...(fromWallet > 0n ? [{ label: "From your wallet", value: usd(fromWallet) }] : []),
         { label: "Earning after", value: `about ${usd(now + amount)}` },
       ],
-      fee: `${fmtPct(EARN_FEE_BPS)} a year of the amount earning, taken only out of the interest.`,
+      fee: `${fmtPct((ctx.fees ?? FILE_FEES).earn)} a year of the amount earning, taken only out of the interest.`,
       receiverLabel: "Stays in your own vault's name, controlled only by your wallet",
       notes: ["Testnet: a MOCK interest venue stands in for a Morpho vault.", "Interest is variable and not guaranteed. You can take it back any time."],
       calls,
@@ -948,7 +999,7 @@ function stopEarning(params: { usdc: string }, ctx: BuildContext): BuildResult {
         { label: `${BRAND.name} fee`, value: `${usd(fee)}, only out of the interest` },
         ...(all ? [] : [{ label: "Still earning after", value: `about ${usd(available - amount)}` }]),
       ],
-      fee: `${fmtPct(EARN_FEE_BPS)} a year of the amount earning, taken only out of the interest. Included above.`,
+      fee: `${fmtPct((ctx.fees ?? FILE_FEES).earn)} a year of the amount earning, taken only out of the interest. Included above.`,
       receiverLabel: "Goes to your wallet",
       notes: all ? ["Interest keeps building until the transaction lands, so you may get a little more."] : [],
       calls: [{ label: all ? "Take all earning USDC back" : "Take earning USDC back", address: ctx.vault, abi: vaultAbi, functionName: "stopEarning", args: [all ? MAX_UINT : amount, ctx.me] }],
@@ -972,7 +1023,7 @@ function lockOrUnlock(kind: "lock" | "unlock", params: { asset: string; amount: 
   const pos = ctx.positions.find((p) => p.asset.symbol === a.symbol);
   if (!pos?.price) return refuse(`There is no price for ${a.name} right now.`);
   const base = kind === "lock" ? pos.idle : pos.collateral;
-  if (base <= 0n) return refuse(kind === "lock" ? `You have no free ${a.name} in your vault to lock.` : `You have no ${a.name} locked.`);
+  if (base <= 0n) return refuse(kind === "lock" ? `You have no free ${a.name} in your vault to lock.${pos.collateral > 0n ? ` ${amt(pos.collateral, a)} is locked already.` : ""}${pos.wallet > 0n ? ` Your wallet has ${amt(pos.wallet, a)}.` : ""}` : `You have no ${a.name} locked.`);
   let amount: bigint;
   if (params.unit === "percent") {
     const bps = parseAmount(params.amount, 2);
@@ -986,7 +1037,7 @@ function lockOrUnlock(kind: "lock" | "unlock", params: { asset: string; amount: 
     if (assetValue(amount, pos.price, a.decimals) < want) amount += 1n;
   }
   if (amount <= 0n) return refuse("Enter an amount above zero.");
-  if (amount > base) return refuse(`You have ${amt(base, a)} ${kind === "lock" ? "free" : "locked"}.`);
+  if (amount > base) return refuse(`You have ${amt(base, a)} ${kind === "lock" ? "free in your vault" : "locked"}, less than ${amt(amount, a)}.`);
   const value = assetValue(amount, pos.price, a.decimals);
   const collateralAfter = kind === "lock" ? pos.collateral + amount : pos.collateral - amount;
   const rows: Row[] = [
@@ -1029,8 +1080,49 @@ function lockOrUnlock(kind: "lock" | "unlock", params: { asset: string; amount: 
   );
 }
 
+/** Names of the reads that a card for this intent stands on, with the words for them. */
+function dependsOn(intent: Intent, ctx: BuildContext): [name: string, what: string][] {
+  const of = (kind: string, what: string, symbols: string[]): [string, string][] => symbols.map((s) => [`${kind}:${s}`, `${what} ${assetBySymbol(s)?.name ?? s}`]);
+  const all = ASSETS.map((a) => a.symbol);
+  const allowance: [string, string] = ["allowance", "what you already allowed"];
+  const vault: [string, string][] = ctx.vault ? [] : [["vault", "your vault's address"]];
+  switch (intent.action) {
+    case "buy":
+      return [["routerAllowance", "your approval for buys"], ...of("plan", "your recurring buy of", all), ["quote", "the price"], ...vault];
+    case "recurring_buy":
+      return [["routerAllowance", "your approval for buys"], ...of("plan", "your recurring buy of", all), ...vault];
+    case "cancel_plan":
+      return of("plan", "your recurring buy of", [intent.params.asset]);
+    case "sell":
+      return [...of("price", "the price of", [intent.params.asset]), ["desk", "the sell desk"], allowance];
+    case "withdraw":
+      return intent.params.asset === "USDC" ? [] : of("price", "the price of", [intent.params.asset]);
+    case "borrow":
+      return [...of("price", "the price of", [intent.params.asset]), ["borrowCap", "your vault's safety cap"], ...of("liquidity", "what the market can lend against", [intent.params.asset]), allowance, ...vault];
+    case "repay": {
+      const loans = ctx.positions.filter((p) => p.debt > 0n && (intent.params.asset === "every_loan" || p.asset.symbol === intent.params.asset)).map((p) => p.asset.symbol);
+      const split: [string, string][] = loans.length > 1 && !intent.params.all ? [...of("price", "the price of", loans), ["borrowCap", "your vault's safety cap"]] : [];
+      return [...of("fee", "the fee on your loan against", loans), ...split, allowance];
+    }
+    case "lock":
+      return of("price", "the price of", [intent.params.asset]);
+    case "unlock":
+      return [...of("price", "the price of", [intent.params.asset]), ["borrowCap", "your vault's safety cap"], ...of("fee", "the fee on your loan against", [intent.params.asset])];
+    case "gift":
+      return [allowance, ...(intent.params.box === "research_pick" ? [["research", "the research pick"] as [string, string]] : []), ...(intent.params.box === "my_mix" ? of("price", "the price of", ctx.positions.filter((p) => p.idle + p.collateral > 0n).map((p) => p.asset.symbol)) : [])];
+    case "earn":
+      return [["earning", "your earning position"], allowance, ...vault];
+    case "stop_earning":
+      return [["earning", "your earning position"]];
+    case "send":
+      return intent.params.asset === "USDC" ? [] : [...of("price", "the price of", [intent.params.asset]), ["recipientVault", "their vault's address"]];
+  }
+}
+
 /** Intent to card and calls. Refuses instead of guessing. */
 export function buildPlan(intent: Intent, ctx: BuildContext): BuildResult {
+  const missing = ctx.unread?.size ? dependsOn(intent, ctx).find(([name]) => ctx.unread!.has(name)) : undefined;
+  if (missing) return refuse(`${missing[1][0].toUpperCase()}${missing[1].slice(1)} could not be read right now, so nothing was prepared. Try again in a moment.`);
   switch (intent.action) {
     case "buy":
       return buy(intent.params, ctx);
