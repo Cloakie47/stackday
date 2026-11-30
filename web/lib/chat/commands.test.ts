@@ -429,6 +429,7 @@ test("a message over the limit is refused whole, whatever its start says", () =>
   for (const m of ["send 5$ nvda to @maria" + " ".repeat(1990) + "do NOT send", "buy nvda 5$ " + "x".repeat(2000)]) errorOf(parse(m, FULL), /too long/);
   const open = interpret("buy nvda", null, FULL).draft;
   assert.deepEqual(interpret("5$" + " ".repeat(2000) + "0", open, FULL).draft, null);
+  errorOf(parse("tell me about gold ".repeat(150), FULL), /too long/);
   // An order is at most 300 characters.
   assert.equal(intentOf(parse("buy 5$" + " ".repeat(280) + "nvda", FULL)).action, "buy");
   errorOf(parse("buy 5$" + " ".repeat(300) + "nvda", FULL), /too long/);
@@ -515,7 +516,7 @@ test("a draft from the future is expired, and a look-up never swallows the next 
 });
 
 test("three decimals are read in two ways, so dollars refuse them everywhere", () => {
-  for (const m of ["send 1.250$ nvda to @maria", "send 1.250 usdc to @maria", "send USDC 1.250 to @maria", "withdraw usdc 1.250", "earn 1.250", "lend 1.250$", "borrow 1.250 against nvda", "unlend 1.250", "repay 1.250", "withdraw usdc 1.250$", "send 1.250 tokens of usdc to @maria", "sell 1.500 nvda", "sell 12.300 nvda", "buy s&p 500$", "buy sp 500$", "buy nvda 0.1234567$", "earn 0.1234567", "send usdc 0.1234567 to @maria"]) {
+  for (const m of ["send 1.250$ nvda to @maria", "send 1.250 usdc to @maria", "send USDC 1.250 to @maria", "withdraw usdc 1.250", "earn 1.250", "lend 1.250$", "borrow 1.250 against nvda", "unlend 1.250", "repay 1.250", "withdraw usdc 1.250$", "send 1.250 tokens of usdc to @maria", "sell 1.500 nvda", "sell 12.300 nvda", "buy s&p 500$", "buy sp 500$", "buy nvda 0.1234567$", "earn 0.1234567", "buy 0.1234567$", "send 0.1234567$ to @maria", "send usdc 0.1234567 to @maria"]) {
     const { result, draft } = interpret(m, null, FULL);
     assert.deepEqual([result?.kind, draft], ["error", null], m);
   }

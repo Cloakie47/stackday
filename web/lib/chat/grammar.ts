@@ -274,7 +274,6 @@ export function readShape(cmd: Cmd, t: readonly Token[]): Read | null {
     else if (!DOLLARS_ONLY.has(cmd) && p.asset && /N (?:of )?(?:my |the )?A/.test(codes)) p.amount = { ...a, unit: "tokens" };
   }
   if (p.amount?.k === "num" && p.amount.unit === "tokens" && p.asset === "USDC") p.amount = { ...p.amount, unit: "usd" };
-  if (p.amount?.k === "num" && p.amount.unit === "usd" && (p.amount.v.split(".")[1] ?? "").length > 6) malformed ??= { piece: "amount", message: "USDC has at most 6 decimals." };
   const found = (Object.keys(p) as PieceName[]).filter((k) => p[k] !== undefined);
   for (const x of t) if (x.bad && !found.includes(x.bad.piece)) found.push(x.bad.piece);
   return { p, found, ...(malformed ? { malformed } : {}) };
