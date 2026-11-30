@@ -202,7 +202,7 @@ contract MainnetRehearsalTest is Test {
         Payroll payroll = Payroll(d.payroll);
         assertEq(address(payroll.priceAdapter()), d.priceAdapter);
         assertEq(payroll.maxPriceAge(), 26 hours);
-        assertEq(payroll.maxBuySlippageBps(), 100);
+        assertEq(payroll.maxBuySlippageBps(), 50);
     }
 
     /// minOut 0 on the real pool: the buy still happens, at or above the oracle floor.
@@ -211,7 +211,7 @@ contract MainnetRehearsalTest is Test {
         Payroll payroll = Payroll(d.payroll);
         uint256 runId = _payAlice(payroll, 1000 * U);
         (uint256 price,,) = ChainlinkPriceAdapter(d.priceAdapter).getPrice(address(aaplc));
-        uint256 floor = ((200 * U * 1e8 * 1e8) / (price * U)) * 99 / 100;
+        uint256 floor = ((200 * U * (10 ** IERC20Metadata(address(aaplc)).decimals()) * 1e8) / (price * U)) * 9950 / 10_000;
         vm.prank(alice);
         payroll.claimWithSip(runId, aliceBank, address(aaplc), 2000, 0);
         assertEq(usdc.balanceOf(aliceBank), 800 * U);
