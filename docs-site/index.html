@@ -158,6 +158,7 @@
       <tr><td>Gift boxes</td><td><span class="pill live">Built and merged</span> contract deployed on Base Sepolia</td></tr>
       <tr><td>Private (confidential) pay with Fairblock</td><td><span class="pill live">Phase 1 on testnet</span> real, runs beside Payroll; 0.1% fee paid by the business</td></tr>
       <tr><td>Fees: 0.1% recurring buys, 0.1% private payroll, no borrow or earn fee</td><td><span class="pill plan">Next deployment</span> the live testnet charges 0.15% recurring, 0.1% a year borrow and 0.1% a year earn until then</td></tr>
+      <tr><td>Limit buys, limit sells and take profit</td><td><span class="pill plan">Built, not deployed yet</span> deploys with the next redeploy; testnet sells use the mock sell desk</td></tr>
       <tr><td>Selling on mainnet, automatic rebalancing</td><td><span class="pill plan">Not built</span> after the deadline</td></tr>
     </tbody>
   </table></div>
@@ -430,7 +431,7 @@
   </ul>
 </article>
 
-<article class="page" id="invest" data-title="Invest: one-time, recurring, themes" data-section="Features" data-keywords="buy invest recurring plan sip siprouter weekly schedule themes split risk level steady balanced bold market mood rebalance assets list">
+<article class="page" id="invest" data-title="Invest: one-time, recurring, themes" data-section="Features" data-keywords="buy invest recurring plan sip siprouter weekly schedule themes split risk level steady balanced bold market mood rebalance assets list limit order take profit">
   <p class="crumb">Features</p>
   <h1>Invest: one-time, recurring and themes</h1>
   <p class="lead">Buy an asset once from your own wallet, or set a recurring buy that runs every week. Themes suggest a split across assets from fixed, published rules. No employer needed.</p>
@@ -494,6 +495,17 @@
     </div>
     <figcaption><b>The bot presses the button; the rules are yours.</b> Anyone may run a due buy, but it can only do what you set up: that amount, that asset, into your own vault, within your price limit and your approval. The bot's wallet only pays gas. It runs once the founder has set its keys on the hosting side; until then, Run now on the Invest page does the same.</figcaption>
   </figure>
+
+  <h2>Limit orders and take profit</h2>
+  <div class="status-row"><span class="pill plan">Built, not deployed yet</span><span class="pill mock">Mock exchange and sell desk on testnet</span></div>
+  <p>The <strong>Orders</strong> section on Invest offers three kinds of order. It appears once the founder deploys the LimitOrders contract with the next redeploy; until then it is hidden.</p>
+  <ul>
+    <li><strong>Limit buy</strong>: spend a chosen amount of USDC when the price is at or below your limit.</li>
+    <li><strong>Limit sell</strong>: sell a chosen amount of a free (not locked) holding when the price is at or above your limit.</li>
+    <li><strong>Take profit</strong>: pick holdings and a gain (10, 50, 100, 200% or your own); when they are worth that much more than the start value (today's value by default), each is sold on its own.</li>
+  </ul>
+  <p>Nothing is held or pooled: your USDC or holdings stay in your wallet under an exact approval until the order runs, and the result lands in your own vault (holdings for a sell come out of the vault first, and while there they are not collateral). Each order has a floor fixed when you place it (your limit minus your slippage, at most 5%), checked on what is actually received. Orders expire after at most 90 days, and you can cancel any time. The smallest order is 1 USDC. There is no fee.</p>
+  <p><strong>Who runs them:</strong> anyone may trigger a due order, but only exactly as you placed it. Stackday's trigger bot does it on its runs, and Run now sends the trigger from your own wallet. On testnet, buys go through the mock exchange and sells through the mock sell desk, both at the mock feed price, and the sell desk holds only a small test USDC reserve.</p>
 
   <h2>What you can buy</h2>
   <p>On testnet every asset is a mock token that stands in for a real token on Base. Since November 18, 2026 an asset is either <strong>borrowable</strong> (it has a Morpho market) or <strong>invest only</strong> (no lending market: buy, hold and withdraw, never lock). The deployment has 15 assets, 9 of them can be borrowed against.</p>
@@ -1186,7 +1198,7 @@
     <li><strong>On-chain fees are fixed at deployment.</strong> Fee rates are set when a contract is deployed, and no function exists to change them.</li>
     <li><strong>Capped in code at 0.2%</strong> (20 basis points). A deployment with a higher fee would fail.</li>
     <li><strong>Never from salary paid out</strong>, never from money in a vault, never from collateral.</li>
-    <li><strong>No fee on one-time buys, gifts, private deposits, withdrawals or collecting.</strong> The GiftBox contract has no fee setting at all.</li>
+    <li><strong>No fee on one-time buys, limit orders, take profit, gifts, private deposits, withdrawals or collecting.</strong> The GiftBox contract has no fee setting at all.</li>
     <li><strong>The private payroll fee is never public.</strong> It is one confidential transfer, never logged or stored on Stackday's server. Because the app collects it, paying through Fairblock directly avoids it.</li>
     <li><strong>The fee wallet has no powers.</strong> It only receives.</li>
   </ul>
@@ -1444,6 +1456,7 @@ npm test                        # web unit tests (Node 22.18 or later)</code></p
   <h2>Stackday contracts (real, no owner)</h2>
   <div class="table-wrap"><table><thead><tr><th>Contract</th><th>What it does</th><th>Address</th></tr></thead><tbody><tr><td>Payroll</td><td>Employer treasuries, paydays, claims, payday plans, emergency rule</td><td><a class="addr" href="https://sepolia.basescan.org/address/0x775d1C133ef6883B36F2A33A89fa0a72f2DC097a" rel="noopener" target="_blank">0x775d1C133ef6883B36F2A33A89fa0a72f2DC097a</a></td></tr><tr><td>SipRouter</td><td>One-time and recurring buys from your own wallet</td><td><a class="addr" href="https://sepolia.basescan.org/address/0xec1BEDf89991b53E2F08B2835CF5C14cE6335586" rel="noopener" target="_blank">0xec1BEDf89991b53E2F08B2835CF5C14cE6335586</a></td></tr><tr><td>GiftBox</td><td>Gift boxes: holds USDC until opened, then buys into the recipient's vault</td><td><a class="addr" href="https://sepolia.basescan.org/address/0x190A4F54AAC173F4386823AC5709b8689849C8E1" rel="noopener" target="_blank">0x190A4F54AAC173F4386823AC5709b8689849C8E1</a></td></tr><tr><td>VaultFactory</td><td>Creates one vault per person; holds the fixed fee settings</td><td><a class="addr" href="https://sepolia.basescan.org/address/0x70dceeAe63FFae58D5BDCF8Bd8002bd3c38aa7CC" rel="noopener" target="_blank">0x70dceeAe63FFae58D5BDCF8Bd8002bd3c38aa7CC</a></td></tr><tr><td>EmployeeVault (implementation)</td><td>The code every personal vault runs</td><td><a class="addr" href="https://sepolia.basescan.org/address/0x1f9A84A7f9B0bCb90fE9eFED36d0a29301842F35" rel="noopener" target="_blank">0x1f9A84A7f9B0bCb90fE9eFED36d0a29301842F35</a></td></tr><tr><td>Price adapter</td><td>Reads the price feeds for each asset</td><td><a class="addr" href="https://sepolia.basescan.org/address/0xCfC6d5232870408F89D04a15Eb8Fa08C3f0332a9" rel="noopener" target="_blank">0xCfC6d5232870408F89D04a15Eb8Fa08C3f0332a9</a></td></tr><tr><td>Interest adapter (ERC-4626)</td><td>Puts idle vault USDC into an interest vault</td><td><a class="addr" href="https://sepolia.basescan.org/address/0x81Aa043a62716B9F0248F02247cCB7B6307607D5" rel="noopener" target="_blank">0x81Aa043a62716B9F0248F02247cCB7B6307607D5</a></td></tr></tbody></table></div>
   <p>Source verified on Sourcify: <code>https://repo.sourcify.dev/84532/ADDRESS</code>.</p>
+  <p>Not in this table yet: <strong>LimitOrders</strong> (src/LimitOrders.sol, limit buys, limit sells and take profit). It is built but not deployed; the founder deploys it with the next redeploy using <code>script/DeployLimitOrders.s.sol</code>, which writes its address to a separate file that <code>web/scripts/gen-abis.py</code> merges into the app. No owner and no fee.</p>
 
   <h2>Existing protocols used as they are</h2>
   <div class="table-wrap"><table><thead><tr><th>Protocol or token</th><th>Address</th></tr></thead><tbody><tr><td>Morpho (real, the lending protocol)</td><td><a class="addr" href="https://sepolia.basescan.org/address/0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb" rel="noopener" target="_blank">0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb</a></td></tr><tr><td>Morpho interest rate model (real)</td><td><a class="addr" href="https://sepolia.basescan.org/address/0x46415998764C29aB2a25CbeA6254146D50D22687" rel="noopener" target="_blank">0x46415998764C29aB2a25CbeA6254146D50D22687</a></td></tr><tr><td>USDC (Circle test USDC, real)</td><td><a class="addr" href="https://sepolia.basescan.org/address/0x036CbD53842c5426634e7929541eC2318f3dCF7e" rel="noopener" target="_blank">0x036CbD53842c5426634e7929541eC2318f3dCF7e</a></td></tr></tbody></table></div>
@@ -1571,6 +1584,7 @@ npm test                        # web unit tests (Node 22.18 or later)</code></p
     <thead><tr><th>Path</th><th>Schedule (UTC)</th><th>What it does</th></tr></thead>
     <tbody>
       <tr><td><code>/api/keeper</code></td><td><code>0 16 * * 1-5</code></td><td>Trigger bot</td></tr>
+      <tr><td><code>/api/keeper</code> (GitHub Actions, <code>.github/workflows/keeper.yml</code>)</td><td><code>7,22,37,52 * * * *</code></td><td>Same trigger bot every 15 minutes, so limit orders and take profits run within minutes. Does nothing until the founder adds the KEEPER_URL and CRON_SECRET repository secrets</td></tr>
       <tr><td><code>/api/research/run</code></td><td><code>30 22 * * 1-5</code></td><td>Daily research note after the US close</td></tr>
       <tr><td><code>/api/research/weekly/run?slot=1</code> to <code>10</code></td><td>Mondays, hourly 12:00 to 21:00</td><td>Weekly report, one step per call</td></tr>
       <tr><td><code>/api/research/scores/run</code></td><td><code>0 23 * * 1-5</code></td><td>Scores daily notes after 1 and 5 trading days</td></tr>
