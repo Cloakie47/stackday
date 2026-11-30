@@ -573,7 +573,7 @@ function wholeOrder(body: string, st: State, open: boolean): Order | null {
   if (!r) return null;
   const { cmd, p } = r;
   if (!r.malformed) return { cmd, p, out: finish(cmd, p, st) };
-  return { cmd, p, out: { result: error(`${r.malformed.message} Nothing was prepared. Type it like this: ${sentence(cmd, p)}`), draft: null } };
+  return { cmd, p, out: { result: (r.malformed.piece === "asset" ? didYouMean(body) : null) ?? error(`${r.malformed.message} Nothing was prepared. Type it like this: ${sentence(cmd, p)}`), draft: null } };
 }
 
 /** What a word of 2 or 3 letters that is close to a verb most likely meant: only for an example, never a chip. */
