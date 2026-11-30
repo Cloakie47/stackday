@@ -64,7 +64,7 @@ for (const m of [ID, ID.toLowerCase(), "to " + ID, ID + ".", "ID " + ID]) c("dra
 c("draft: kept after a bad answer", ["/send USDC 5$", "ask recipient"], ["0x582f", "error | ask"], [A, `card send USDC 5$ >${A}`]);
 c("draft: kept after a bad answer", ["/buy NVDA", "ask amount"], ["0", "error | ask"], ["5", "card buy mNVDA 5$"]);
 c("draft: kept after a bad answer", ["/buy NVDA", "ask amount"], ["501", "error | ask"], ["5", "card buy mNVDA 5$"]);
-c("draft: kept after a bad answer", ["/buy 5$", "ask asset"], ["DOGE", "error | ask"], ["NVDA", "card buy mNVDA 5$"]);
+c("draft: dropped after an unknown word", ["/buy 5$", "ask asset"], ["DOGE", "local"], ["NVDA", "AI"]);
 c("draft: amount-first /send then address", ["/send 1$ mSPCX", "ask recipient"], [A, `card send mSPCX 1$ >${A}`]);
 // ---- other commands
 one("sell", "card sell mNVDA 20$", "/sell $NVDA 20$", "/sell 20$ NVDA", "sell $20 of NVDA", "sell 20 dollars of nvidia", "sell NVDA 20$", "cash out $20 of NVDA");

@@ -267,6 +267,7 @@ const dropped = (r: CommandResult, d: Draft | null) => {
   assert.deepEqual(r, { kind: "note", message: "I dropped that order. Nothing was prepared. Start again when ready." });
   assert.equal(d, null);
 };
+const noCard = (r: CommandResult) => assert.notEqual(r?.kind, "intent", JSON.stringify(r));
 const says = (re: RegExp, kind = "error") => (r: CommandResult) => {
   assert.equal(r?.kind, kind, JSON.stringify(r));
   assert.match((r as { message?: string; question?: string }).message ?? (r as { question: string }).question, re);
@@ -483,7 +484,8 @@ test("a slip in the verb or the asset: one chip with the same amount and recipie
   // Two slips, an unclear one, another word too many, or a slip in what may not change: no chip.
   for (const m of ["sned 1$ nvdia to @maria", "sent 1$ nvda to @maria yesterday", "send 1$ nvda to @mria @maria", "bend 1$", "buy 5$ xvdz", "don't sned 1$ nvda to @maria", "sned 1,5$ nvda to @maria", "sned 1$ nvda to maria"]) assert.doesNotMatch((parse(m, FULL) as { message?: string })?.message ?? "", /^Did you mean:/, m);
   for (const [m, like] of [["bu 5$ nvda", "buy 5$ of NVDA"], ["bye 5$ nvda", "buy 5$ of NVDA"], ["sel 5$ nvda", "sell 5$ of NVDA"], ["send 1$ SPCX -> @maria", "send 1$ of SPCX to @maria"], ["send 1$ SPCX => @maria", "send 1$ of SPCX to @maria"], ["send 1$ SPCX to - @maria", "send 1$ of SPCX to @maria"], ["invest 5$ in tesla", "buy 5$ of TSLA"], ["buy 5$ nvda today", "buy 5$ of NVDA"]]) assert.ok(errorOf(parse(m, FULL)).endsWith(`Type it like this: ${like}`), m);
-  for (const m of ["buy 50 cents of nvda", "sell all but one nvda", "buy half of nvda"]) assert.ok(/ 5\$ of NVDA$/.test(errorOf(parse(m, FULL))), m);
+  // An amount that cannot be used is never replaced by another one in the example.
+  for (const m of ["buy 50 cents of nvda", "sell all but one nvda", "buy half of nvda", "can you pay 1.234 usdc in usdc to nooo @send?", "send 1.5 usdc to sd 7kq2m9xa", "buy 2 nvda tomorrow"]) assert.match(errorOf(parse(m, FULL)), /Type \/help to see how to write each order\.$/, m);
 });
 
 test("errors give one plain example and no usage line; what starts with an action verb never goes to the AI", () => {
@@ -495,9 +497,14 @@ test("errors give one plain example and no usage line; what starts with an actio
     }
 });
 
-test("a lone word that could be a name keeps the order, whatever was meant is repeated", () => {
-  chat(["send 5$ nvda", ask("recipient")], ["maria", says(/type @maria\. Send 5\$ of NVDA to \?/)], ["yes", says(/Nothing is ready to confirm.*Send 5\$ of NVDA to \?/)], ["@maria", card("send", { amount: "5" })]);
-  chat(["buy 50$", ask("asset")], ["doge", says(/Buy 50\$ of \?/)], ["nvda", card("buy", { usdc: "50" })]);
+test("any unknown word drops the order, a possible name is told how to type it, and a later @name prepares nothing", () => {
+  chat(["send 5$ nvda", ask("recipient")], ["yes", says(/Nothing is ready to confirm.*Send 5\$ of NVDA to \?/)], ["maria", says(/^I dropped that order\. .*type the whole order again with @maria/, "note")], ["@maria", noCard]);
+  chat(["buy 50$", ask("asset")], ["doge", dropped], ["nvda", noCard]);
+  for (const w of ["chodo", "bas", "nicht", "nyet", "scam", "nahi", "doge", "maria", "rather", "later"]) {
+    const after = interpret(w, interpret("send 5$ nvda", null, FULL).draft, FULL);
+    assert.equal(after.draft, null, w);
+    assert.notEqual(interpret("@maria", after.draft, FULL).result?.kind, "intent", w);
+  }
   for (const w of ["no", "noo", "cancel", "cancle", "cancelled", "stop", "wait", "waait", "actually", "wrong", "sorry", "oops", "undo", "never", "dont", "hmm", "why", "not", "invest", "tokens", "my", "usdc", "nvda", "5$", "sell"]) assert.notEqual(interpret("@maria", interpret(w, interpret("send 5$ nvda", null, FULL).draft, FULL).draft, FULL).result?.kind, "intent", w);
   // "/yes" is no answer.
   chat(["buy nvda", ask("amount")], ["/yes", dropped]);

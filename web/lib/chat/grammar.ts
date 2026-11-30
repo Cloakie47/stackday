@@ -321,8 +321,9 @@ export const unknownWord = (t: readonly Token[]): string | undefined => t.find((
 
 // ---- Courtesies -----------------------------------------------------------------------------------
 
-const LEAD = /^(hey|hi|hello|ok|okay|yes|please|pls|kindly|just|i want to|i wanna|i need to|i would like to|i'd like to|let's|can you|can u|could you|help me)(?:[ ,]+|$)/i;
-/** A message without its opening courtesies (at most two). "would you" is a question, not one of them. */
+const LEAD = /^(hey|hi|hello|ok|okay|yes|please|pls|kindly|just|i want to|i wanna|i need to|i would like to|i'd like to|let's|can you|can u|could you|help me)(?:,?\s+|$)/i;
+/** A message without its opening courtesies (at most two). "would you" is a question, not one of them.
+ * A comma may follow one directly ("hey, buy"), never stand before the verb ("could you ,lend"). */
 export function stripLead(s: string): string {
   return readLead(s).rest;
 }

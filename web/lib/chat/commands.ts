@@ -173,36 +173,52 @@ function render(cmd: Cmd, p: Pieces): string {
   return out.join(" ");
 }
 
-/** A whole order in plain words, made of the pieces that are there and plain examples for the rest. It is always one the app reads. */
-function sentence(cmd: Cmd, p: Pieces): string {
+/** A whole order in plain words, made of the pieces that are there and stand-ins for the rest (`stand` says so). It is always one the app reads. */
+function compose(cmd: Cmd, p: Pieces): { text: string; stand: boolean } {
   const { forms } = DEFS[cmd];
   const a = p.amount;
-  // A bare number next to an asset is not turned into dollars here: it may be tokens.
-  const unclear = a?.k === "num" && a.unit === "bare" && p.asset !== "USDC" && !!p.asset && forms.includes("tokens");
+  // A bare number next to an asset is not turned into dollars here: it may be tokens ("buy 2 nvda").
+  const unclear = a?.k === "num" && a.unit === "bare" && p.asset !== "USDC" && !!p.asset && p.asset !== "every_loan";
   const usable = a && !unclear && (a.k === "num" ? a.unit !== "tokens" || (forms.includes("tokens") && !!p.asset && p.asset !== "every_loan") : forms.includes(a.k) && (a.k !== "all" || cmd !== "send"));
   const amount: Amount = !a || !usable ? { k: "num", v: "5", unit: "usd" } : a.k === "num" && a.unit === "bare" ? { ...a, unit: "usd" } : a;
   const asset = p.asset && (p.asset !== "every_loan" || cmd === "repay") && (p.asset === "USDC" ? cmd === "send" || cmd === "withdraw" : true) && !lendingProblem(cmd, p) ? p.asset : !p.asset && (cmd === "send" || cmd === "withdraw") ? "USDC" : "mNVDA";
   const ticker = asset === "USDC" || asset === "every_loan" ? assetText(asset) : tickerOf(asset);
+  // A stand-in took the place of what was typed (or not typed): an example must not show it.
+  const standAmount = DEFS[cmd].needs.includes("amount") && (!a || !usable);
+  const shownAsset = cmd !== "earn" && cmd !== "stop_earning" && !(cmd === "gift" && p.box);
+  const standAsset = shownAsset && asset !== p.asset && !(asset === "USDC" && a?.k === "num" && a.unit === "usd");
+  const stand = standAmount || standAsset;
+  const out = (text: string) => ({ text, stand });
   const what = amount.k === "num" && asset === "USDC" ? `${amount.v} USDC` : `${amountText(amount)} of ${ticker}`;
   const to = p.to && !(cmd === "gift" && "address" in p.to) ? recipientText(p.to) : "@name";
   switch (cmd) {
     case "send":
-      return `send ${what} to ${to}${p.from ? ` from my ${p.from}` : ""}`;
+      return out(`send ${what} to ${to}${p.from ? ` from my ${p.from}` : ""}`);
     case "gift":
-      return `gift ${amountText(amount)} ${p.box ? BOX_TEXT[p.box] : `of ${ticker}`} to ${to}`;
+      return out(`gift ${amountText(amount)} ${p.box ? BOX_TEXT[p.box] : `of ${ticker}`} to ${to}`);
     case "weekly":
-      return `buy ${what} ${EVERY_TEXT[p.every ?? "weekly"]} for ${p.weeks ?? 12} weeks`;
+      return out(`buy ${what} ${EVERY_TEXT[p.every ?? "weekly"]} for ${p.weeks ?? 12} weeks`);
     case "cancel_plan":
-      return `cancel my ${ticker} plan`;
+      return out(`cancel my ${ticker} plan`);
     case "earn":
-      return `earn ${amountText(amount)}`;
+      return out(`earn ${amountText(amount)}`);
     case "stop_earning":
-      return `unlend ${amountText(amount)}`;
+      return out(`unlend ${amountText(amount)}`);
     case "borrow":
-      return `borrow ${amountText(amount)} against ${ticker}${p.risk ? ` at ${p.risk} risk` : ""}`;
+      return out(`borrow ${amountText(amount)} against ${ticker}${p.risk ? ` at ${p.risk} risk` : ""}`);
     default:
-      return `${cmd} ${what}`;
+      return out(`${cmd} ${what}`);
   }
+}
+
+function sentence(cmd: Cmd, p: Pieces): string {
+  return compose(cmd, p).text;
+}
+
+/** "Type it like this: <the order>" with only the pieces typed, or a pointer to /help when a stand-in would show. */
+function like(cmd: Cmd, p: Pieces, lead = "Type it like this: "): string {
+  const c = compose(cmd, p);
+  return c.stand ? "Type /help to see how to write each order." : `${lead}${c.text}`;
 }
 
 /** The pieces of a message that is no order, as far as each is there once and written right. Only for an example. */
@@ -392,7 +408,7 @@ const CAPPED: ReadonlySet<Cmd> = new Set(["buy", "weekly", "borrow", "gift", "ea
 function toIntent(cmd: Cmd, p: Pieces): CommandResult {
   const amt = p.amount;
   const usdc = amt?.k === "num" && amt.unit === "usd" ? amt.v : undefined;
-  if (amt?.k === "num" && amt.unit === "bare") return error(`I could not prepare that card. Type it like this: ${sentence(cmd, p)}`, [HELP]);
+  if (amt?.k === "num" && amt.unit === "bare") return error(`I could not prepare that card. ${like(cmd, p)}`, [HELP]);
   const assetAmount = () => (amt!.k === "all" ? { amount: "100", unit: "percent" } : { amount: amt!.v, unit: amt!.k === "percent" ? "percent" : usdc ? "usdc" : "tokens" });
   let params: Record<string, unknown>;
   switch (cmd) {
@@ -433,7 +449,7 @@ function toIntent(cmd: Cmd, p: Pieces): CommandResult {
       return error("Unknown command. Type /help to see the commands.", [HELP]);
   }
   const r = parseAction(cmd === "weekly" ? "recurring_buy" : cmd, params);
-  if (!r.ok) return error(`I could not prepare that card. Type it like this: ${sentence(cmd, p)}`, [HELP]);
+  if (!r.ok) return error(`I could not prepare that card. ${like(cmd, p)}`, [HELP]);
   return { kind: "intent", intent: r.intent, text: render(cmd, p) };
 }
 
@@ -577,7 +593,7 @@ function wholeOrder(body: string, st: State, open: boolean): Order | null {
   if (!r) return null;
   const { cmd, p } = r;
   if (!r.malformed) return { cmd, p, out: finish(cmd, p, st) };
-  return { cmd, p, out: { result: (r.malformed.piece === "asset" ? didYouMean(body) : null) ?? error(`${r.malformed.message} Nothing was prepared. Type it like this: ${sentence(cmd, p)}`), draft: null } };
+  return { cmd, p, out: { result: (r.malformed.piece === "asset" ? didYouMean(body) : null) ?? error(`${r.malformed.message} Nothing was prepared. ${like(cmd, p)}`), draft: null } };
 }
 
 /** What a word of 2 or 3 letters that is close to a verb most likely meant: only for an example, never a chip. */
@@ -597,7 +613,8 @@ function didYouMean(body: string): CommandResult | null {
   let fixed: string[];
   if (!v) {
     if (!/^[a-z]{4,}$/.test(first)) return null;
-    fixed = VERB_WORDS.filter((x) => x.length >= 4 && near(first, x)).map((x) => [x, ...words.slice(1)].join(" "));
+    // A typed word of 4 letters or more may be one slip from a 3-letter verb too ("buyy", "payy").
+    fixed = VERB_WORDS.filter((x) => x.length >= 3 && near(first, x)).map((x) => [x, ...words.slice(1)].join(" "));
   } else {
     // Only a word that is no piece and no filler word may be the mistyped one.
     const bare = (w: string) => w.replace(/,$/, "");
@@ -624,7 +641,7 @@ function didYouMean(body: string): CommandResult | null {
 function explain(body: string): CommandResult | null {
   const spoken = recipientFirst(body).replace(/^([a-z]+)[;,.!-]+\s*/i, "$1 ");
   const v = verbOf(spoken);
-  const no = (why: string, cmd: Cmd, t: readonly Token[]) => error(`${why} Nothing was prepared. Type it like this: ${sentence(cmd, (cmd === "earn" || cmd === "stop_earning") && t.some((x) => x.code === "A") ? {} : loosePieces(t))}`);
+  const no = (why: string, cmd: Cmd, t: readonly Token[]) => error(`${why} Nothing was prepared. ${like(cmd, (cmd === "earn" || cmd === "stop_earning") && t.some((x) => x.code === "A") ? {} : loosePieces(t))}`);
   const first = /^[a-z]+/i.exec(spoken)?.[0].toLowerCase() ?? "";
   const two = v ? twoRecipients(spoken) : null;
   if (v && two) return no(two, v.cmd, tokenize(v.cmd, spoken.length > MAX_ORDER ? "" : v.rest));
@@ -635,7 +652,7 @@ function explain(body: string): CommandResult | null {
     const t = tokenize("send", spoken.slice(first.length));
     const pieces = t.some((x) => x.amount || x.bad) || t.some((x) => x.to);
     if (meant && pieces) return no(`I do not know "${first}".`, verbOf(meant)!.cmd, tokenize(verbOf(meant)!.cmd, spoken.slice(first.length)));
-    if (first === "deposit" && pieces) return error(`There is no deposit here. To earn interest on USDC, type it like this: ${sentence("earn", loosePieces(t))}`);
+    if (first === "deposit" && pieces) return error(`There is no deposit here. To earn interest on USDC, use earn. ${like("earn", loosePieces(t))}`);
     const other = OTHER_VERB.get(first);
     return other && t.some((x) => x.amount) ? no(`I do not know "${first}".`, other, tokenize(other, spoken.slice(first.length))) : null;
   }
@@ -654,10 +671,10 @@ function explain(body: string): CommandResult | null {
     const has = !!(p.amount || p.asset);
     const word = i >= 0 && i === t.length - 2 ? t[i + 1].raw : undefined;
     const id = word && /^sd[_ ]?([2-9a-hj-np-z]{8})$/i.exec(word)?.[1].toUpperCase();
-    if (id && has && !p.to) return error(`Did you mean SD-${id}? Nothing was prepared. If so, type it like this: ${sentence(cmd, { ...p, to: { id: `SD-${id}` } })}`);
+    if (id && has && !p.to) return error(`Did you mean SD-${id}? Nothing was prepared. ${like(cmd, { ...p, to: { id: `SD-${id}` } }, "If so, type it like this: ")}`);
     const name = word?.toLowerCase() ?? "";
-    if (has && !p.to && /^[a-z0-9_]{3,20}$/.test(name) && !ORDINARY.has(name) && !symbolOf(name)) return error(`Did you mean @${name}? Nothing was prepared. If so, type it like this: ${sentence(cmd, { ...p, to: { id: name } })}`);
-    if (i >= 0 && has) return error(`I need to know exactly who it is for: one @name${cmd === "gift" ? " or Stackday ID" : ", Stackday ID or address"}. Nothing was prepared. Type it like this: ${sentence(cmd, p)}`);
+    if (has && !p.to && /^[a-z0-9_]{3,20}$/.test(name) && !ORDINARY.has(name) && !symbolOf(name)) return error(`Did you mean @${name}? Nothing was prepared. ${like(cmd, { ...p, to: { id: name } }, "If so, type it like this: ")}`);
+    if (i >= 0 && has) return error(`I need to know exactly who it is for: one @name${cmd === "gift" ? " or Stackday ID" : ", Stackday ID or address"}. Nothing was prepared. ${like(cmd, p)}`);
     if (t[0]?.code === "me" && t.some((x) => x.amount)) return no("A send goes to someone else.", cmd, tokens);
   }
   const word = unknownWord(t);
@@ -708,9 +725,12 @@ function answer(d: Draft, s: string, st: State): Interpreted {
   }
   // One amount of a kind this command does not take ("all" for a buy).
   if (t.length === 1 && /^[NKPL]$/.test(t[0].code) && missing("amount") && DEFS[cmd].needs.includes("amount") && !readShape(cmd, t)) return again(d, st, t[0].bad?.message ?? (t[0].code === "K" ? "That works in dollars only." : "That works with an exact amount only."));
-  // One word that is no piece, no small word and no correction: perhaps a name. The order stays as it is.
   if (YES.test(body)) return again(d, st, "Nothing is ready to confirm yet.");
-  if (t.length === 1 && loneWord(t[0])) return again(d, st, !had.to && (cmd === "send" || cmd === "gift") && filled(cmd, had, "asset") && had.amount && /^[a-z0-9_]{3,20}$/.test(t[0].code) && !ORDINARY.has(t[0].code) ? `I did not understand "${t[0].raw}". If that is a name, type @${t[0].code}.` : `I did not understand "${t[0].raw}".`);
+  // Any other word that is no piece drops the order ("chodo", "nicht", "scam" may mean "no"). A possible name is told how to type it.
+  if (t.length === 1 && loneWord(t[0])) {
+    const name = !had.to && (cmd === "send" || cmd === "gift") && filled(cmd, had, "asset") && !!had.amount && /^[a-z0-9_]{3,20}$/.test(t[0].code) && !ORDINARY.has(t[0].code);
+    return name ? { result: note(`${DROPPED} If "${t[0].raw}" is a name, type the whole order again with @${t[0].code} in it.`), draft: null } : drop();
+  }
   const r = readShape(cmd, t);
   if (!r || !r.found.length || t.some((x) => /^(?:money|plan|buy|me)$/.test(x.code))) return drop();
   const p = r.p;
@@ -839,7 +859,7 @@ function run(s: string, d: Draft | null, st: State): Interpreted {
     const tokens = tokenize("send", body);
     if (tokens.filter((x) => x.code === "R").length === 1 && /^(?:to )?R$/.test(codesOf(tokens)) && tokens.every((x) => !x.bad)) return finish("send", { to: tokens.find((x) => x.to)!.to }, st);
     const read = readShape("send", tokens);
-    if (read?.p.to && read.p.amount) return { result: error(`Start with the word "send" if you want to send it. Nothing was prepared. Type it like this: ${sentence("send", read.p)}`), draft: null };
+    if (read?.p.to && read.p.amount) return { result: error(`Start with the word "send" if you want to send it. Nothing was prepared. ${like("send", read.p)}`), draft: null };
   }
   return { result: null, draft: null };
 }
@@ -856,7 +876,35 @@ export function interpret(text: string, draft: Draft | null, ctx: CommandContext
   if (!s) return { result: null, draft: d };
   const out = run(s, d, st);
   if (out.result === null && holdsRecipient(s) && ACTION_WORD.test(s)) return { result: error(twoRecipients(s) ?? EXPLAIN), draft: out.draft };
-  return out;
+  return out.result && (out.result.kind === "error" || out.result.kind === "note") ? { ...out, result: { ...out.result, message: ownExample(out.result.message, s) } } : out;
+}
+
+const LIKE_THIS = /type it like this: /i;
+/** Numbers in an example that are amounts (not "12 weeks"). */
+const amountsIn = (t: string) => (t.match(/(?<![\w.@-])\d+(?:[.,]\d+)*(?![\w])(?! weeks?)/g) ?? []).map((n) => n.replace(/,/g, ""));
+/**
+ * An example ("Type it like this: ...") never shows an amount or a person other than the ones typed: if it
+ * would (the typed amount could not be used, so a stand-in took its place), the example is left out.
+ */
+export function ownExample(message: string, typed: string): string {
+  const at = message.search(LIKE_THIS);
+  if (at < 0) return message;
+  const example = message.slice(at).replace(LIKE_THIS, "");
+  const low = typed.toLowerCase();
+  const typedNumbers = new Set(amountsIn(low.replace(/0x[0-9a-f]+|sd-?[0-9a-z]{8}/gi, " ")));
+  const wrongAmount = typedNumbers.size > 0 && amountsIn(example).some((n) => !typedNumbers.has(n));
+  const wrongPerson = (example.match(/@[a-z0-9_]+|SD-[0-9A-Z]{8}|0x[0-9a-f]{40}|0x[0-9a-f]{4}\.\.\.[0-9a-f]{4}/gi) ?? []).some((r) => {
+    const x = r.toLowerCase();
+    if (x === "@name") return false;
+    if (x.startsWith("@")) return !new RegExp(`(?:^|[^a-z0-9_])${x.slice(1)}(?![a-z0-9_])`).test(low);
+    if (x.startsWith("sd-")) return !low.replace(/[\s_-]/g, "").includes(x.slice(3));
+    const [head, tail] = x.split("...");
+    return tail === undefined ? !low.includes(x) : !new RegExp(`${head}[0-9a-f]{32}${tail}`).test(low);
+  });
+  if (!wrongAmount && !wrongPerson) return message;
+  // Cut from the start of the sentence that holds the example.
+  const start = Math.max(message.lastIndexOf(". ", at), message.lastIndexOf("? ", at));
+  return `${message.slice(0, start < 0 ? 0 : start + 1).trimEnd()} Type /help to see how to write each order.`.trimStart();
 }
 
 // ---- Suggestions ----------------------------------------------------------------------------------

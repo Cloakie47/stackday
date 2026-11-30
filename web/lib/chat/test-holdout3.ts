@@ -65,8 +65,8 @@ add("NEG ", [
   ["please ok yes buy 5$ nvda", "none"],
   ["can you buy 5$ nvda? no", "none"],
 ]);
-chat("", ["send 4$ gold", "ask recipient"], ["lena", "error"], ["user @lena", "card send mPAXG 4$ >lena"]);
-chat("", ["buy 9$", "ask asset"], ["pepe", "error"], ["meta shares", "card buy mMETA 9$"]);
+chat("", ["send 4$ gold", "ask recipient"], ["lena", "local"], ["user @lena", "ask asset"]);
+chat("", ["buy 9$", "ask asset"], ["pepe", "local"], ["meta shares", "AI"]);
 chat("", ["unlock all", "ask asset"], ["apple", "card unlock mAAPL 100%"]);
 chat("NEG ", ["send 4$ gold", "ask recipient"], ["lenna @lena", "none"]);
 chat("NEG ", ["send gold to @lena", "ask amount"], ["4$ to @joe_99", "none"]);
