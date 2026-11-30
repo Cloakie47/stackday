@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
 import { Badge, Button, Card, Field, FillAmount, InfoTip, LabelTip, Notice, Row, Spinner } from "@/components/ui";
 import { addPrivateRecord, fmt6, isCents, readyToReceive, recordPaidWithoutHash, recordsCsv, replaceRecordTx, setRecordStatus, toCents, useLastPrivateStepAt, usePrivatePay, usePrivateRecords, type PrivateRecord, type PrivateStatus } from "@/lib/confidential";
-import { alreadyPaid, clearAsked, decideMode, feeOutcome, feeUnknown, hashUnknown, isWalletRejection, itemOf, loadOrStartPayday, loadPayday, markAsking, markOutcome, markSent, paydayComplete, resolveAsked, resolveFeeAsked, savePayday, setFee, storageWorks, unknownPayments, type Payday } from "@/lib/payday";
+import { alreadyPaid, clearAsked, decideMode, feeOutcome, feeUnknown, hashUnknown, isWalletRejection, itemOf, loadOrStartPayday, loadPayday, markAsking, markOutcome, markSent, newAttemptId, paydayComplete, resolveAsked, resolveFeeAsked, savePayday, setFee, storageWorks, unknownPayments, type Payday } from "@/lib/payday";
 import { carriedTotal, carry, feeDue, feeSettled as feeIsSettled, feeToCarry, loadCarried, payrollFee, privatePaid, privatePartDone, saveCarried } from "@/lib/payrollFee";
 import { fmtUsdc, parseUsdc, shortAddr } from "@/lib/format";
 
@@ -354,7 +354,7 @@ export function PayNow({
     setProgress({ done: 0, note: "Paying Stackday's 0.1% private payroll fee" });
     try {
       await pp.payFee(amount, {
-        onAsking: () => updatePayday((p) => setFee(p, { ...(p.fee ?? { amount: amount.toString(), carried: list.map((f) => f.paydayId), txs: [] }), status: "sent", asking: true, attempt: (p.fee?.attempt ?? 0) + 1 })),
+        onAsking: () => updatePayday((p) => setFee(p, { ...(p.fee ?? { amount: amount.toString(), carried: list.map((f) => f.paydayId), txs: [] }), status: "sent", asking: true, attempt: newAttemptId() })),
         onSent: (hash) => updatePayday((p) => setFee(p, { ...(p.fee ?? { amount: amount.toString(), carried: [], txs: [] }), status: "sent", asking: false, txs: [...(p.fee?.txs ?? []), hash] })),
         onConfirmed: (hash) => feeSettledAs("confirmed", hash, true),
         onNoHash: (rejected) => {
@@ -386,7 +386,7 @@ export function PayNow({
   }
 
   /** Only after the employer confirms their wallet shows it cancelled or failed: lets the person be paid again. */
-  function markNotPaid(wallet: string, name: string, hash: string, attempt: number | undefined) {
+  function markNotPaid(wallet: string, name: string, hash: string, attempt: string | undefined) {
     const which = hash ? `The chain does not know transaction ${hash.slice(0, 10)}… right now.` : "The wallet returned no transaction for it.";
     const ok = window.confirm(
       `Mark the payment to ${name} as not paid?\n\nOnly do this if your wallet shows it as cancelled, failed or never sent. ${which} If it went through after all, ${name} would be paid twice.`,
@@ -398,7 +398,7 @@ export function PayNow({
   }
 
   /** The employer saw a hashless payment go through (in the wallet or the explorer): record it as paid. */
-  function markPaidAnyway(wallet: string, name: string, attempt: number | undefined) {
+  function markPaidAnyway(wallet: string, name: string, attempt: string | undefined) {
     const ok = window.confirm(`Mark the payment to ${name} as paid?\n\nOnly do this if your wallet or the explorer shows it went through. It will not be paid again in this payday.`);
     if (!ok || !address) return;
     const before = loadPayday(address);

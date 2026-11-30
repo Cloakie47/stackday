@@ -28,8 +28,8 @@ export type PaydayItem = {
    * mark this attempt failed.
    */
   asking?: boolean;
-  /** Number of the current attempt (1, 2, 3...), so an answer about one attempt never lands on another. */
-  attempt?: number;
+  /** Unique id of the current attempt (never reused, even after a refusal or in a new payday), so an answer about one attempt never lands on another. */
+  attempt?: string;
 };
 
 /** The private payroll fee of this payday (lib/payrollFee.ts): one confidential transfer after the salaries. */
@@ -42,8 +42,8 @@ export type PaydayFee = {
   txs: string[];
   /** True while the current fee attempt was handed to the wallet and no hash has come back yet. */
   asking?: boolean;
-  /** Number of the current fee attempt, kept across attempts. */
-  attempt?: number;
+  /** Unique id of the current fee attempt. */
+  attempt?: string;
 };
 
 export type Payday = { id: number; employer: string; items: Record<string, PaydayItem>; fee?: PaydayFee };
@@ -53,6 +53,12 @@ export type Member = { wallet: string; name: string; salary: string };
 const key = (w: string) => w.toLowerCase();
 
 export const newPayday = (employer: string, now: number): Payday => ({ id: now, employer: key(employer), items: {} });
+
+/** A fresh, never-repeating attempt id (random, so it differs across tabs, refusals and paydays). */
+export function newAttemptId(): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  return c?.randomUUID ? c.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
 
 /** The open payday from this browser, or a new one starting now. */
 export const loadOrStartPayday = (employer: string): Payday => loadPayday(employer) ?? newPayday(employer, Date.now());
@@ -91,7 +97,7 @@ export function markSent(p: Payday, m: { wallet: string; name?: string }, amount
 export function markAsking(p: Payday, m: { wallet: string; name?: string }, amount: bigint, mode: PayMode): Payday {
   const prev = p.items[key(m.wallet)];
   const txs = prev?.txs ?? [];
-  const attempt = (prev?.attempt ?? 0) + 1;
+  const attempt = newAttemptId();
   return { ...p, items: { ...p.items, [key(m.wallet)]: { wallet: key(m.wallet), name: m.name, amount: amount.toString(), mode, status: "sent", txs, asking: true, attempt } } };
 }
 
@@ -137,7 +143,7 @@ export function markOutcome(p: Payday, wallet: string, hash: string, status: Pay
  * or "paid" (confirmed: they saw it go through). Applied only while that same attempt (its number)
  * is still asking, so a stale click from another tab never touches a newer attempt.
  */
-export function resolveAsked(p: Payday, wallet: string, attempt: number | undefined, paid: boolean): Payday {
+export function resolveAsked(p: Payday, wallet: string, attempt: string | undefined, paid: boolean): Payday {
   const it = p.items[key(wallet)];
   if (!it || it.status !== "sent" || !hashUnknown(it) || it.attempt !== attempt) return p;
   return { ...p, items: { ...p.items, [key(wallet)]: { ...it, status: paid ? "confirmed" : "failed", asking: false } } };
@@ -151,7 +157,7 @@ export function feeOutcome(p: Payday, hash: string, status: "confirmed" | "faile
 }
 
 /** The employer's answer for a fee attempt that returned no hash; only while that same attempt (its number) is still asking. */
-export function resolveFeeAsked(p: Payday, attempt: number | undefined, paid: boolean): Payday {
+export function resolveFeeAsked(p: Payday, attempt: string | undefined, paid: boolean): Payday {
   const fee = p.fee;
   if (!fee || fee.status !== "sent" || !fee.asking || fee.attempt !== attempt) return p;
   return { ...p, fee: { ...fee, status: paid ? "confirmed" : "failed", asking: false } };
