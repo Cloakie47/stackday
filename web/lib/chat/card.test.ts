@@ -21,7 +21,7 @@ const world = {
   connected: ME as string | undefined,
   chainId: 84532 as number | undefined,
   runs: 0,
-  run: async (..._a: unknown[]): Promise<unknown> => H("a"),
+  run: (async () => H("a")) as (...a: unknown[]) => Promise<unknown>,
   last: { maybeSent: false, lost: false, hashes: [] as `0x${string}`[] },
   receipt: async (): Promise<{ status: string }> => Promise.reject(new Error("none yet")),
   timers: [] as (() => void)[],

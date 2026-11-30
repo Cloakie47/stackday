@@ -25,7 +25,7 @@ import { vaultBatch } from "../batch.ts";
 import { BRAND } from "../brand.ts";
 import deployment from "../deployment.json" with { type: "json" };
 import { ADDR, ASSETS, BORROW_FEE_BPS, EARN_FEE_BPS, GIFT_BOX, MAX_UINT, SIP_FEE_BPS, ZERO, type Address, type Asset } from "../contracts.ts";
-import { assetForUsdc, assetValue, fmtAsset, fmtAssetExact, fmtHealth, fmtPct, fmtPrice, fmtUsdc, parseAmount, parseUsdc, shortAddr, WAD } from "../format.ts";
+import { assetForUsdc, assetValue, fmtAssetExact, fmtHealth, fmtPct, fmtPrice, fmtUsdc, parseAmount, parseUsdc, shortAddr, WAD } from "../format.ts";
 import { buildCreateCalls } from "../gifts/calls.ts";
 import { amountProblem, expiryFrom, oneStockMix, ratiosToBps, type MixLeg } from "../gifts/mix.ts";
 import { DEFAULT_SLOT, nextSlot, slotLabel } from "../slots.ts";
