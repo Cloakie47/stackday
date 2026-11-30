@@ -26,6 +26,9 @@ const WENT_OUT = "reached the wallet";
 /** The result of a run that should end at once, or WENT_OUT if it is waiting on the wallet instead. */
 const atOnce = (p: Promise<unknown>) => Promise.race([p, ticks().then(() => WENT_OUT)]);
 
+/** What a wallet answers when the person says no. viem wraps it, so the code sits on a cause. */
+const rejected = () => Object.assign(new Error("The request failed."), { cause: Object.assign(new Error("User rejected the request."), { code: 4001 }) });
+
 /** What the hook sees, and what it did. */
 const world = {
   address: A as string | undefined,
@@ -34,6 +37,12 @@ const world = {
   capabilities: undefined as Promise<unknown> | undefined,
   write: undefined as (() => Promise<string>) | undefined,
   batchStatus: "success",
+  statusCode: undefined as number | undefined,
+  sendCalls: undefined as (() => Promise<{ id: string }>) | undefined,
+  simulate: undefined as (() => Promise<unknown>) | undefined,
+  receipt: undefined as (() => Promise<{ status: string }>) | undefined,
+  refresh: undefined as Promise<unknown> | undefined,
+  asked: [] as { account?: string }[],
   slots: [] as unknown[],
   cursor: 0,
 };
@@ -50,16 +59,17 @@ const world = {
     return world.slots[i];
   },
   useCallback: (f: unknown) => f,
-  useQueryClient: () => ({ invalidateQueries: async () => {}, refetchQueries: async () => {} }),
+  useQueryClient: () => ({ invalidateQueries: () => world.refresh ?? Promise.resolve(), refetchQueries: async () => {} }),
   useAccount: () => ({ address: world.address, chainId: 84532 }),
   usePublicClient: () => ({
-    simulateContract: async () => ({}),
+    simulateContract: async () => world.simulate?.() ?? {},
     estimateContractGas: async () => 100n,
-    waitForTransactionReceipt: async () => ({ status: "success" }),
+    waitForTransactionReceipt: async () => (world.receipt ? world.receipt() : { status: "success" }),
   }),
   useWriteContract: () => ({
-    writeContractAsync: async () => {
+    writeContractAsync: async (p: { account?: string }) => {
       world.sends++;
+      world.asked.push(p);
       return world.write ? world.write() : hash("a");
     },
   }),
@@ -69,11 +79,12 @@ const world = {
       getCapabilities: () => world.capabilities ?? Promise.reject(new Error("unsupported")),
       sendCalls: async () => {
         world.batches++;
+        if (world.sendCalls) return world.sendCalls();
         return { id: "1" };
       },
       waitForCallsStatus: async () => {
         if (world.batchStatus === "timeout") throw new Error("timed out");
-        return { status: world.batchStatus, receipts: [{ transactionHash: hash("b") }] };
+        return { status: world.batchStatus, statusCode: world.statusCode, receipts: [{ transactionHash: hash("b") }] };
       },
     },
   }),
@@ -112,7 +123,7 @@ function component() {
 }
 
 beforeEach(() => {
-  Object.assign(world, { address: A, sends: 0, batches: 0, capabilities: undefined, write: undefined, batchStatus: "success" });
+  Object.assign(world, { address: A, sends: 0, batches: 0, capabilities: undefined, write: undefined, batchStatus: "success", statusCode: undefined, sendCalls: undefined, simulate: undefined, receipt: undefined, refresh: undefined, asked: [] });
 });
 
 test("two calls in one tick send once", async () => {
@@ -193,7 +204,7 @@ test("another wallet is not held up", async () => {
 
 test("the lock opens again after a rejection, a missing wallet and a success", async () => {
   const c = component();
-  world.write = () => Promise.reject(new Error("User rejected the request."));
+  world.write = () => Promise.reject(rejected());
   assert.equal(await c.render().run([call()]), false);
   world.write = undefined;
   assert.ok(await c.render().run([call()]));
@@ -206,12 +217,12 @@ test("the lock opens again after a rejection, a missing wallet and a success", a
 
 test("maybeSent tells a rejection (nothing left the wallet) from something that went out", async () => {
   const c = component();
-  world.write = () => Promise.reject(new Error("User rejected the request."));
+  world.write = () => Promise.reject(rejected());
   await c.render().run([call()]);
   assert.equal(c.render().maybeSent(), false);
   // The approval went out, the second step was rejected.
   let n = 0;
-  world.write = () => (++n === 1 ? Promise.resolve(hash("1")) : Promise.reject(new Error("User rejected the request.")));
+  world.write = () => (++n === 1 ? Promise.resolve(hash("1")) : Promise.reject(rejected()));
   await c.render().run([call("Approve"), call("Buy")]);
   assert.equal(c.render().maybeSent(), true);
   // A batch was signed, but its result never came back.
@@ -223,4 +234,93 @@ test("maybeSent tells a rejection (nothing left the wallet) from something that 
   world.batchStatus = "failure";
   await c.render().run([call("Approve"), call("Buy")]);
   assert.equal(c.render().maybeSent(), false);
+});
+
+test("a wallet that fails after it broadcast: it may have gone out, and the error says to check", async () => {
+  for (const e of [new Error("connection lost after the wallet broadcast it"), Object.assign(new Error("Request expired"), { code: -32000 }), "odd"]) {
+    const c = component();
+    world.write = () => Promise.reject(e);
+    assert.equal(await c.render().run([call()]), false);
+    assert.deepEqual(c.render().lastRun(), { maybeSent: true, lost: true, hashes: [] });
+    assert.match(c.render().state.error ?? "", /may have gone through\. Check your wallet's activity/);
+  }
+  world.capabilities = Promise.resolve({ atomic: { status: "supported" } });
+  world.sendCalls = () => Promise.reject(new Error("session expired"));
+  const c = component();
+  await c.render().run([call("Approve"), call("Buy")]);
+  assert.deepEqual(c.render().lastRun(), { maybeSent: true, lost: true, hashes: [] });
+});
+
+test("only a clear no, or a wallet that was never asked, counts as nothing sent", async () => {
+  for (const e of [rejected(), Object.assign(new Error("x"), { code: 5000 }), Object.assign(new Error("x"), { name: "UserRejectedRequestError" }), Object.assign(new Error("x"), { name: "ConnectorAccountNotFoundError" })]) {
+    const c = component();
+    world.write = () => Promise.reject(e);
+    await c.render().run([call()]);
+    assert.deepEqual(c.render().lastRun(), { maybeSent: false, lost: false, hashes: [] });
+    assert.doesNotMatch(c.render().state.error ?? "", /may have gone through/);
+  }
+  // Its own words are not enough.
+  world.write = () => Promise.reject(new Error("User rejected the request."));
+  const c = component();
+  await c.render().run([call()]);
+  assert.equal(c.render().maybeSent(), true);
+  // A failed simulation never reached the wallet.
+  world.simulate = () => Promise.reject(new Error("would revert"));
+  await c.render().run([call()]);
+  assert.deepEqual([c.render().lastRun().maybeSent, world.sends > 0], [false, true], "the earlier run's answer is gone");
+});
+
+test("a receipt that does not come keeps the hash and says to check", async () => {
+  world.receipt = () => Promise.reject(new Error("Timed out"));
+  const c = component();
+  assert.equal(await c.render().run([call()]), false);
+  assert.deepEqual(c.render().lastRun(), { maybeSent: true, lost: false, hashes: [hash("a")] });
+  assert.match(c.render().state.error ?? "", /^Timed out\. This may have gone through/);
+  // A transaction that failed on chain is known: nothing to check.
+  world.receipt = async () => ({ status: "reverted" });
+  await c.render().run([call()]);
+  assert.doesNotMatch(c.render().state.error ?? "", /may have gone through/);
+});
+
+test("a batch that was applied in part is not nothing", async () => {
+  world.capabilities = Promise.resolve({ atomic: { status: "supported" } });
+  world.batchStatus = "failure";
+  world.statusCode = 600;
+  const c = component();
+  await c.render().run([call("Approve"), call("Buy")]);
+  assert.deepEqual(c.render().lastRun(), { maybeSent: true, lost: true, hashes: [hash("b")] });
+  assert.match(c.render().state.error ?? "", /part of the batch/);
+  world.batchStatus = "pending";
+  world.statusCode = 100;
+  await c.render().run([call("Approve"), call("Buy")]);
+  assert.equal(c.render().maybeSent(), true, "still pending is not a failure");
+});
+
+test("every step names the account it was prepared for", async () => {
+  await component().render().run([call("Approve"), call("Buy")]);
+  assert.deepEqual(world.asked.map((p) => p.account), [A, A]);
+});
+
+test("a refetch that hangs does not hold up the other buttons of the wallet", async () => {
+  world.refresh = new Promise(() => {});
+  const first = component().render().run([call()]);
+  await ticks(60);
+  assert.equal(world.sends, 1);
+  world.refresh = undefined;
+  assert.ok(await component().render().run([call()]), "another button sends while the first one still refetches");
+  world.refresh = undefined;
+  assert.ok(await first);
+});
+
+test("a second click leaves the running one's state alone", async () => {
+  const open = deferred<string>();
+  world.write = () => open.promise;
+  const c = component();
+  const first = c.render().run([call()]);
+  await ticks();
+  await atOnce(c.render().run([call()]));
+  assert.equal(c.render().state.busy, true);
+  assert.equal(c.render().state.error, undefined);
+  open.resolve(hash("c"));
+  await first;
 });

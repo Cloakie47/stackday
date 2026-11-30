@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { erc20Abi, type Abi, type WalletClient } from "viem";
 import { useAccount, usePublicClient, useWalletClient, useWriteContract } from "wagmi";
 import { CHAIN_ID, type Address } from "./contracts";
+import { refreshAll } from "./refresh";
 import { explainTxError } from "./txError";
 
 export type Call = {
@@ -52,8 +53,33 @@ export async function canBatchAtomically(
  * Wallets with a run in progress, shared by every useTx on the page (lower case). Two cards, or a page
  * and the chat, can never ask the same wallet to send at the same time. Taken before the first await
  * and released in finally, so a double click cannot slip past it and an error cannot leave it locked.
+ * The lock is per browser tab: another tab, another device and the private payments of
+ * lib/confidential.ts (which sign with ethers) are not covered by it.
  */
 const sending = new Set<string>();
+
+/** What the last run may have left on the chain. */
+export type LastRun = {
+  /** Something may have reached the chain, so sending again could repeat it. */
+  maybeSent: boolean;
+  /** The wallet was asked and did not say what became of it (or only part of a batch went through). */
+  lost: boolean;
+  hashes: `0x${string}`[];
+};
+
+/** Errors thrown before the wallet is asked anything. */
+const NOT_ASKED = new Set(["ConnectorNotConnectedError", "ConnectorAccountNotFoundError", "ConnectorChainMismatchError", "ConnectorUnavailableReconnectingError", "AccountNotFoundError", "ChainMismatchError"]);
+
+/** True only when it is certain that nothing left the wallet: the person said no, or it was never asked. */
+export function certainlyNotSent(e: unknown): boolean {
+  for (let x = e as { name?: string; code?: unknown; cause?: unknown } | undefined, n = 0; x && typeof x === "object" && n < 10; x = x.cause as typeof x, n++) {
+    if (x.code === 4001 || x.code === 5000 || x.name === "UserRejectedRequestError" || (x.name && NOT_ASKED.has(x.name))) return true;
+  }
+  return false;
+}
+
+/** Added to the error when the outcome of a transaction is not known. */
+export const CHECK_FIRST = "This may have gone through. Check your wallet's activity before you send it again.";
 
 export function useTx() {
   const { address } = useAccount();
@@ -68,6 +94,10 @@ export function useTx() {
   const running = useRef(false);
   // The last run may have put something on the chain (a step went out, or a batch was signed).
   const sent = useRef(false);
+  // The wallet was asked for the last step and its outcome is not known.
+  const unknown = useRef(false);
+  // ...and not even its hash is.
+  const lost = useRef(false);
 
   const run = useCallback(
     async (calls: Call[], doneMessage = "Done.") => {
@@ -77,6 +107,10 @@ export function useTx() {
       }
       // A second click on the same button: ignored, the first one is still going.
       if (running.current) return false;
+      sent.current = false;
+      unknown.current = false;
+      lost.current = false;
+      lastHashes.current = [];
       const key = address.toLowerCase();
       if (sending.has(key)) {
         setState({ busy: false, error: "Another transaction is waiting in your wallet. Finish or reject it first. If your wallet shows nothing, refresh the page." });
@@ -84,25 +118,47 @@ export function useTx() {
       }
       running.current = true;
       sending.add(key);
-      sent.current = false;
+      let locked = true;
+      const unlock = () => {
+        if (locked) sending.delete(key);
+        locked = false;
+      };
+      /** Asks the wallet. From here on it may have gone out, unless the answer says for certain that it did not. */
+      const ask = async <T,>(request: () => Promise<T>): Promise<T> => {
+        const before = sent.current;
+        sent.current = unknown.current = lost.current = true;
+        try {
+          return await request();
+        } catch (e) {
+          if (certainlyNotSent(e)) {
+            sent.current = before;
+            unknown.current = lost.current = false;
+          }
+          throw e;
+        }
+      };
       let hash: `0x${string}` | undefined;
       const hashes: `0x${string}`[] = [];
       lastHashes.current = hashes;
       try {
         if (calls.length > 1 && walletClient && (await canBatchAtomically(walletClient, address))) {
           setState({ busy: true, step: `${calls.length} steps in one signature` });
-          const { id } = await walletClient.sendCalls({
+          const { id } = await ask(() => walletClient.sendCalls({
             account: address,
             forceAtomic: true,
             calls: calls.map((c) => ({ to: c.address, abi: c.abi as Abi, functionName: c.functionName, args: c.args ?? [] })),
-          });
-          sent.current = true;
+          }));
           const result = await walletClient.waitForCallsStatus({ id, timeout: 180_000 });
           hash = result.receipts?.at(-1)?.transactionHash;
           for (const r of result.receipts ?? []) if (r.transactionHash && !hashes.includes(r.transactionHash)) hashes.push(r.transactionHash);
-          if (result.status === "failure") sent.current = false; // all or nothing: nothing was applied
-          if (result.status !== "success") throw new Error("The batch failed on-chain. Nothing in it was applied.");
-          await queryClient.invalidateQueries();
+          // 600: the wallet broke its promise and only part of the batch went through.
+          if (result.status === "failure" && result.statusCode === 600) throw new Error("Only a part of the batch went through.");
+          if (result.status === "failure") sent.current = unknown.current = lost.current = false; // all or nothing: nothing was applied
+          if (result.status !== "success") throw new Error(result.status === "failure" ? "The batch failed on-chain. Nothing in it was applied." : "The wallet has not finished the batch.");
+          unknown.current = lost.current = false;
+          // Nothing is waiting in the wallet any more: a slow refetch must not hold up the other buttons.
+          unlock();
+          await refreshAll(queryClient);
           setState({ busy: false, hash, hashes, done: doneMessage });
           return hash ?? true;
         }
@@ -117,26 +173,31 @@ export function useTx() {
           };
           await publicClient.simulateContract(request);
           const gas = await publicClient.estimateContractGas(request);
-          hash = await writeContractAsync({
+          // The account is named, so a wallet that switched accounts meanwhile cannot sign with the other one.
+          hash = await ask(() => writeContractAsync({
+            account: address,
             address: request.address,
             abi: request.abi,
             functionName: request.functionName,
             args: request.args,
             gas: (gas * 16n) / 10n,
-          });
-          sent.current = true;
+          }));
+          lost.current = false;
           hashes.push(hash);
           const receipt = await publicClient.waitForTransactionReceipt({ hash });
+          unknown.current = false;
           if (receipt.status !== "success") throw new Error(`"${call.label}" failed on-chain.`);
         }
-        await queryClient.invalidateQueries();
+        unlock();
+        await refreshAll(queryClient);
         setState({ busy: false, hash, hashes, done: doneMessage });
         return hash ?? true;
       } catch (e) {
-        setState({ busy: false, error: explainTxError(e), hash, hashes });
+        const text = explainTxError(e);
+        setState({ busy: false, error: unknown.current ? `${text}${/[.!?]$/.test(text) ? "" : "."} ${CHECK_FIRST}` : text, hash, hashes });
         return false;
       } finally {
-        sending.delete(key);
+        unlock();
         running.current = false;
       }
     },
@@ -164,5 +225,6 @@ export function useTx() {
   const hashesOfLastRun = useCallback(() => [...lastHashes.current], []);
   /** After a failed run: true when something may have reached the chain, so sending again could repeat it. */
   const maybeSent = useCallback(() => sent.current, []);
-  return { state, run, withApproval, reset, hashesOfLastRun, maybeSent };
+  const lastRun = useCallback((): LastRun => ({ maybeSent: sent.current, lost: lost.current, hashes: [...lastHashes.current] }), []);
+  return { state, run, withApproval, reset, hashesOfLastRun, maybeSent, lastRun };
 }
