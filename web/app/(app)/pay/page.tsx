@@ -12,6 +12,7 @@ import {
   Empty,
   Field,
   InfoTip,
+  LoadError,
   Money,
   Notice,
   PageHeader,
@@ -23,7 +24,7 @@ import {
 } from "@/components/ui";
 import { payrollAbi } from "@/lib/abis";
 import { ADDR, ASSETS, SIP_FEE_BPS, assetByToken } from "@/lib/contracts";
-import { assetForUsdc, fmtAsset, fmtHealth, fmtPct, fmtUsdc, intervalLabel, until } from "@/lib/format";
+import { NOT_LOADED, assetForUsdc, fmtAsset, fmtHealth, fmtPct, fmtUsdc, intervalLabel, until } from "@/lib/format";
 import { useNames } from "@/lib/useAccount";
 import { usePortfolio } from "@/lib/usePortfolio";
 import { useTx, type Call } from "@/lib/useTx";
@@ -141,6 +142,9 @@ export default function PayPage() {
     );
 
   const ruleAsset = assetByToken(p.emergencyRule?.asset);
+  // Issue #108: a claim's minimum outputs come from prices, the saved plan and the emergency rule. All must
+  // be read first; a failed read is not "no plan" or "no rule".
+  const claimReady = !me || (p.known.claims && p.known.positions && p.known.sipPlan && p.known.emergency);
 
   return (
     <>
@@ -151,6 +155,7 @@ export default function PayPage() {
       />
 
       {!me && <Notice>Connect a wallet to see your salary.</Notice>}
+      <LoadError show={!!me && p.failed} onRetry={p.retry} what="your salary, plan or prices" />
 
       {due.map((s) => (
         <div
@@ -173,7 +178,9 @@ export default function PayPage() {
       ))}
 
       <Card title="Claim your salary">
-        {p.claims.length === 0 ? (
+        {me && !p.known.claims ? (
+          <Empty>{p.loading ? "Loading your salary…" : `Could not load your salary (${NOT_LOADED}).`}</Empty>
+        ) : p.claims.length === 0 ? (
           <Empty>
             {me
               ? "Nothing to claim yet."
@@ -273,7 +280,7 @@ export default function PayPage() {
                 </Notice>
               ))}
 
-            <Button size="lg" className="w-full sm:w-auto" disabled={!viewer.canAct || tx.state.busy || !isAddress(to)} onClick={submit}>
+            <Button size="lg" className="w-full sm:w-auto" disabled={!viewer.canAct || !claimReady || tx.state.busy || !isAddress(to)} onClick={submit}>
               Claim {fmtUsdc(amount)} USDC
             </Button>
           </div>
@@ -282,7 +289,9 @@ export default function PayPage() {
       </Card>
 
       <Card title="Your payday plan">
-        {p.sipPlan.length === 0 ? (
+        {me && !p.known.sipPlan ? (
+          <Empty>{p.loading ? "Loading your payday plan…" : `Could not load your payday plan (${NOT_LOADED}).`}</Empty>
+        ) : p.sipPlan.length === 0 ? (
           <Empty>No payday plan yet. Choose &quot;Every payday&quot; when you claim to set one.</Empty>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-4">

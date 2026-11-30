@@ -114,7 +114,10 @@ export default function RiskPage() {
         <p className="text-[13px] text-muted">
           {hasLoan
             ? `Showing your real position: ${fmtAsset(pos.collateral, asset.decimals)} ${asset.symbol} locked as collateral.`
-            : `You have no loan against ${asset.name}. The numbers below use the example you type in.`}
+            : p.user && !pos.known
+              ? // Issue #108: a failed read is not "no loan".
+                `Could not load your ${asset.name} position${p.loading ? " yet" : ""}, so this is not your loan. The numbers below use the example you type in.`
+              : `You have no loan against ${asset.name}. The numbers below use the example you type in.`}
         </p>
         {!hasLoan && (
           <div className="mt-4 grid gap-4 sm:grid-cols-2">

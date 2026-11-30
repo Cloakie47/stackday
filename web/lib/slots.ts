@@ -48,6 +48,9 @@ function tzOffset(ms: number, tz: string): number {
 }
 
 /** Unix seconds of the next `day` (1 = Monday) at `time` ("HH:MM") New York time, strictly after `nowSec`. */
+/** The next slot counted from the current clock. For click handlers, so components stay pure. */
+export const nextSlotFromNow = (day: number, time: string) => nextSlot(day, time, Math.floor(Date.now() / 1000));
+
 export function nextSlot(day: number, time: string, nowSec: number, tz: string = MARKET_TZ): number {
   const [hh, mm] = time.split(":").map(Number);
   for (let i = 0; i <= 8; i++) {

@@ -321,7 +321,7 @@ function ChatPanel({ onClose }: { onClose: () => void }) {
       setChips([]);
 
       // Commands are answered in code first: no network call, no model.
-      const ctx = { held: heldSymbols(p.positions), info: me && !p.loading ? infoContext(p, me) : undefined };
+      const ctx = { held: heldSymbols(p.positions), info: me && !p.loading && !p.failed ? infoContext(p, me) : undefined }; // never answer with zeros from failed reads (issue #108)
       const open = draft.current;
       draft.current = null;
       let r: CommandResult = open ? completeDraft(open, userText, ctx) : null;

@@ -80,6 +80,8 @@ export function weeksLeft(allowance: bigint, plans: readonly ActivePlan[]): bigi
 export type AllowanceChange =
   /** Start or replace the plan for `key`; every active plan then runs `weeks` more weeks. */
   | { kind: "set"; key: string; usdcPerBuy: bigint; interval: number; weeks: number }
+  /** Start or replace several plans at once (a theme split); every active plan then runs `weeks` more weeks. */
+  | { kind: "setMany"; plans: readonly ActivePlan[]; weeks: number }
   /** Keep the plans as they are and give all of them `weeks` more weeks (extend, or limit an old unlimited approval). */
   | { kind: "renew"; weeks: number }
   /** Cancel the plan for `key`. */
@@ -94,8 +96,11 @@ export type AllowanceChange =
  */
 export function nextRouterAllowance(allowance: bigint, plans: readonly ActivePlan[], change: AllowanceChange): bigint {
   switch (change.kind) {
-    case "set": {
-      const after = [...plans.filter((p) => p.key !== change.key), { key: change.key, usdcPerBuy: change.usdcPerBuy, interval: change.interval }];
+    case "set":
+      return nextRouterAllowance(allowance, plans, { kind: "setMany", plans: [{ key: change.key, usdcPerBuy: change.usdcPerBuy, interval: change.interval }], weeks: change.weeks });
+    case "setMany": {
+      const keys = new Set(change.plans.map((p) => p.key));
+      const after = [...plans.filter((p) => !keys.has(p.key)), ...change.plans];
       return needFor(after, clampWeeks(change.weeks));
     }
     case "renew":

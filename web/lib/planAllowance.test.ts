@@ -90,6 +90,15 @@ test("saving a plan gives every plan the chosen length, capped at one year", () 
   assert.equal(nextRouterAllowance(usd(3), plans, { kind: "renew", weeks: 4 }), usd(20));
 });
 
+test("several plans at once (a theme split) replace their own old plans and keep one shared end date", () => {
+  const plans = [plan("mAAPL", 5), plan("mNVDA", 10)];
+  const theme = { kind: "setMany" as const, plans: [plan("mNVDA", 2), plan("mMETA", 3)], weeks: 12 };
+  // AAPL stays (5), NVDA is replaced by 2, META is new (3): 10 a week for 12 weeks.
+  assert.equal(nextRouterAllowance(usd(500), plans, theme), usd(120));
+  // Saving the same split again does not stack.
+  assert.equal(nextRouterAllowance(usd(120), [plan("mAAPL", 5), plan("mNVDA", 2), plan("mMETA", 3)], theme), usd(120));
+});
+
 test("an old unlimited approval is replaced by a finite one on every change", () => {
   const plans = [plan("mAAPL", 5), plan("mNVDA", 10)];
   assert.ok(isUnlimited(MAX));

@@ -9,7 +9,7 @@ import { useViewer } from "@/components/providers";
 import { AddressLink, AssetIcon, Badge, Button, Card, Field, MockBadge, Notice, PageHeader, Row, TxStatus } from "@/components/ui";
 import { mockFeedAbi, mockStockAbi, mockSwapAbi, payrollAbi } from "@/lib/abis";
 import { ADDR, ASSETS } from "@/lib/contracts";
-import { fmtPrice, fmtUsdc, parseUsdc } from "@/lib/format";
+import { fmtPrice, fmtUsdc, parseUsdc, usdcOr } from "@/lib/format";
 import { usePortfolio } from "@/lib/usePortfolio";
 import { useTx, type Call } from "@/lib/useTx";
 import { BRAND } from "@/lib/brand";
@@ -200,11 +200,11 @@ export default function DemoPage() {
       <Card title="Quick payday" tip="Pays the connected wallet from its own test USDC.">
         <div className="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
           <Field label="Salary" inputMode="decimal" suffix="USDC" value={payday} onChange={(e) => setPayday(e.target.value)} />
-          <Button disabled={!viewer.canAct || tx.state.busy || parseUsdc(payday) === 0n || parseUsdc(payday) > p.walletUsdc} onClick={runPayday}>
+          <Button disabled={!viewer.canAct || tx.state.busy || !p.known.wallet || parseUsdc(payday) === 0n || parseUsdc(payday) > p.walletUsdc} onClick={runPayday}>
             Create payday
           </Button>
         </div>
-        <p className="mt-1.5 text-xs text-muted">Wallet: {fmtUsdc(p.walletUsdc)} USDC</p>
+        <p className="mt-1.5 text-xs text-muted">Wallet: {usdcOr(p.known.wallet, p.walletUsdc)} USDC</p>
       </Card>
 
       <Card title="Housekeeping" badge={<MockBadge />}>

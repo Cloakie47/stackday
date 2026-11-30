@@ -3,20 +3,20 @@
 import { PriceChart } from "@/components/price-chart";
 import { AssetSelect } from "@/components/asset-select";
 import { useEffect, useState } from "react";
-import { erc20Abi } from "viem";
-import { usePublicClient, useReadContracts } from "wagmi";
+import { useReadContracts } from "wagmi";
 import { useViewer } from "@/components/providers";
 import { AssetIcon, Badge, Button, Card, Empty, Field, FillAmount, InfoTip, LabelTip, LoadError, MockBadge, Notice, PageHeader, Select, Stat, TxStatus } from "@/components/ui";
 import { factoryAbi, mockSwapAbi, routerAbi, vaultAbi } from "@/lib/abis";
-import { MAX_BUY_SLIPPAGE_BPS, PLAN_SLIPPAGE_BPS, activePlans, buysFor as plannedBuys, cancelPlanCall, investCall, minOutAfterSlippage, routerApprovalCalls, routerApproveCall, setPlanCall } from "@/lib/actions";
+import { MAX_BUY_SLIPPAGE_BPS, PLAN_SLIPPAGE_BPS, activePlans, buysFor as plannedBuys, cancelPlanCall, investCall, minOutAfterSlippage, routerApproveCall, setPlanCall } from "@/lib/actions";
+import { useRouterApproval } from "@/lib/useRouterApproval";
 import { ADDR, ASSETS, EARN_FEE_BPS, MAX_UINT, SIP_FEE_BPS, feeLabel } from "@/lib/contracts";
-import { NOT_LOADED, assetForUsdc, assetOr, fmtPct, fmtPrice, fmtUsdc, intervalLabel, parseUsdc, until, usdcInput, usdcOr } from "@/lib/format";
+import { NOT_LOADED, assetForUsdc, assetOr, fmtAsset, fmtPct, fmtPrice, fmtUsdc, intervalLabel, parseUsdc, until, usdcInput, usdcOr } from "@/lib/format";
 import { buysLeft, isUnlimited, nextRouterAllowance, weeksLeft, type AllowanceChange } from "@/lib/planAllowance";
 import { usePortfolio, type Position } from "@/lib/usePortfolio";
 import { useTx, type Call } from "@/lib/useTx";
 import { BRAND } from "@/lib/brand";
 import { guideHref } from "@/lib/guide";
-import { DEFAULT_SLOT, SLOT_DAYS, nextSlot, slotLabel } from "@/lib/slots";
+import { DEFAULT_SLOT, SLOT_DAYS, nextSlotFromNow, slotLabel } from "@/lib/slots";
 
 function AssetPicker({ positions, value, onChange }: { positions: Position[]; value: string; onChange: (s: string) => void }) {
   return (
@@ -77,29 +77,16 @@ export default function InvestPage() {
   // ---- the USDC approval behind recurring and one-time buys (lib/planAllowance.ts, issue #108).
   // All plans share one approval, which is what ends them. It is always SET to what the plans need,
   // never added to, and computed from the allowance read again at click time, never from a failed read.
-  const publicClient = usePublicClient();
-  const [prepError, setPrepError] = useState<string>();
+  const approval = useRouterApproval(me);
+  const prepError = approval.error;
   const chainPlans = activePlans(p.positions);
   const plansReady = p.known.allowance && p.known.plans;
   const legacyUnlimited = p.known.allowance && isUnlimited(p.routerAllowance);
 
-  /** The router allowance read right now, or undefined (with a message) if it cannot be read. */
-  async function freshAllowance(): Promise<bigint | undefined> {
-    setPrepError(undefined);
-    try {
-      if (!me || !publicClient) throw new Error("no wallet");
-      return await publicClient.readContract({ address: ADDR.usdc, abi: erc20Abi, functionName: "allowance", args: [me, ADDR.router] });
-    } catch {
-      setPrepError("Could not read your current approval, so nothing was sent. Try again.");
-      return undefined;
-    }
-  }
-
-  /** Runs `actions` with the approval set for `change`. */
+  /** Runs `actions` with the approval set for `change`, from the allowance read at click time. */
   async function withPlanApproval(change: AllowanceChange, actions: Call[], done: string) {
-    const allowance = await freshAllowance();
-    if (allowance === undefined) return false;
-    return tx.run(routerApprovalCalls(allowance, chainPlans, change, actions).calls, done);
+    const calls = await approval.prepare(chainPlans, change, actions);
+    return calls ? tx.run(calls, done) : false;
   }
 
   async function buyOnce() {
@@ -109,7 +96,7 @@ export default function InvestPage() {
   }
 
   /** The first buy is the next chosen weekday at 11:00 New York time; later buys keep that slot. */
-  const firstBuyAt = () => nextSlot(Number(slotDay), DEFAULT_SLOT.time, Math.floor(Date.now() / 1000));
+  const firstBuyAt = () => nextSlotFromNow(Number(slotDay), DEFAULT_SLOT.time);
 
   // How long plans run: the shared approval covers that many weeks of every plan, then buys stop on
   // their own (the next buy cannot take the USDC). There is no open-ended option any more.
