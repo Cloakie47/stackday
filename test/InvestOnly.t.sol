@@ -34,7 +34,7 @@ contract InvestOnlyTest is BaseTest {
         ChainlinkPriceAdapter prices = new ChainlinkPriceAdapter(tokens, feeds);
         f2 = new VaultFactory(tokens, adapters, address(yieldAdapter), address(0), 0, 0);
         swap2 = new MockSwapAdapter(IERC20(address(usdc)), IPriceAdapter(address(prices)), demoAdmin);
-        p2 = new Payroll(IERC20(address(usdc)), f2, swap2, address(0), 0, 1 days);
+        p2 = new Payroll(IERC20(address(usdc)), f2, swap2, address(0), 0, 1 days, IPriceAdapter(address(0)), 0, 0);
         r2 = new SipRouter(IERC20(address(usdc)), f2, swap2, IPriceAdapter(address(prices)), address(0), 0, 0);
         vm.stopPrank();
         vm.startPrank(demoAdmin);

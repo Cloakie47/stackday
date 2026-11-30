@@ -61,6 +61,8 @@ contract DeployMainnet is Script {
     /// than this, so buys are refused over the weekend. No pilot contract reads it on-chain (Payroll has no price
     /// check): the deploy refuses a stale feed, and the app refuses to prepare a buy with an older price.
     uint32 public constant MAX_PRICE_AGE = 26 hours;
+    /// Issue #117: Payroll refuses a buy more than 1% below the oracle amount, whatever minOut the caller sent.
+    uint16 public constant MAX_BUY_SLIPPAGE_BPS = 100;
 
     string public constant DEFAULT_FILE = "deployments/base-mainnet.json";
     string public constant DRY_RUN_FILE = "deployments/base-mainnet.DRY-RUN.json";
@@ -129,7 +131,17 @@ contract DeployMainnet is Script {
         VaultFactory factory = new VaultFactory(stocks, one, address(0), feeWallet, BORROW_FEE_BPS, EARN_FEE_BPS);
         d.factory = address(factory);
         d.payroll = address(
-            new Payroll(IERC20(USDC), factory, SlipstreamSwapAdapter(d.swapAdapter), feeWallet, SIP_FEE_BPS, MIN_SCHEDULE_INTERVAL)
+            new Payroll(
+                IERC20(USDC),
+                factory,
+                SlipstreamSwapAdapter(d.swapAdapter),
+                feeWallet,
+                SIP_FEE_BPS,
+                MIN_SCHEDULE_INTERVAL,
+                ChainlinkPriceAdapter(d.priceAdapter),
+                MAX_PRICE_AGE,
+                MAX_BUY_SLIPPAGE_BPS
+            )
         );
         d.oracle = params.oracle;
         d.irm = params.irm;
