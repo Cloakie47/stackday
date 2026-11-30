@@ -110,7 +110,8 @@ export const NETWORKS: Record<NetworkKey, Network> = {
     // from Friday evening to Monday (and on US holidays) buys are refused and the salary is paid in USDC.
     maxPriceAgeS: 26 * 3600,
     features: PILOT,
-    pilot: pilotLimits({
+    // Read only for a mainnet build, so a stray pilot variable can never stop a Base Sepolia build.
+    pilot: pilotLimits(networkKey(process.env.NEXT_PUBLIC_NETWORK) !== "base" ? {} : {
       paused: process.env.NEXT_PUBLIC_PILOT_PAUSED,
       walletCapUsdc: process.env.NEXT_PUBLIC_PILOT_WALLET_BORROW_CAP_USDC,
       maxCapBps: process.env.NEXT_PUBLIC_PILOT_MAX_CAP_BPS,

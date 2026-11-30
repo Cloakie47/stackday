@@ -75,24 +75,16 @@ export function pilotBorrowRoom(legs: PilotLeg[], vaultCapBps: bigint, nowS: num
 /** Health a loan would have at a share of the liquidation line (WAD): 50% of the line is health 2.0. */
 export const healthAtCapBps = (capBps: bigint) => (10_000n * WAD) / capBps;
 
-/** Contract functions that add new money or risk. Refused while the pilot kill switch is on. */
-const NEW_RISK = new Set([
-  "deposit",
-  "depositAndCreateRun",
-  "createRun",
-  "createSchedule",
-  "borrow",
-  "addCollateral",
-  "depositStock",
-  "depositStockAsCollateral",
-  "setBorrowCapBps",
-  "setSipPlan",
-  "setSipPlanMany",
-  "setEmergencyRule",
-  "earn",
-  "invest",
-  "setPlan",
-]);
+/**
+ * Contract functions that add new money or risk. Refused while the pilot kill switch is on. Not listed, so always
+ * allowed: claim, repay, withdraw, removeCollateral, withdrawUnallocated, and what makes a loan safer (adding
+ * collateral, lowering the borrow cap, setting or turning off the emergency rule). Releasing a due payday of an
+ * existing schedule (runSchedule) stays allowed too: it pays salary already funded in the treasury.
+ */
+const NEW_RISK = new Set(["deposit", "depositAndCreateRun", "createRun", "createSchedule", "borrow", "earn", "invest", "setPlan"]);
+/** A payday plan is new risk only when it is switched on (an empty plan or 0 bps turns it off). */
+const isPlanOn = (name: string, args: readonly unknown[]) =>
+  (name === "setSipPlanMany" && Array.isArray(args[0]) && args[0].length > 0) || (name === "setSipPlan" && BigInt((args[1] as number | bigint) ?? 0) > 0n);
 
 type CallLike = { functionName: string; args?: readonly unknown[]; abi?: Abi | readonly unknown[] };
 
@@ -121,9 +113,9 @@ export function pilotRefusal(calls: CallLike[], net: Network = NETWORK): string 
   for (const c of calls) {
     for (const { name, args } of innerNames(c)) {
       if (name === "unknown") return "This batch could not be checked against the pilot rules.";
-      if (name === "setBorrowCapBps" && BigInt(args[0] as number | bigint) > pilot.maxCapBps)
+      if (name === "setBorrowCapBps" && (args[0] === undefined || BigInt(args[0] as number | bigint) > pilot.maxCapBps))
         return `This pilot keeps loans at or below ${Number(pilot.maxCapBps) / 100}% of the liquidation line.`;
-      if (pilot.paused && NEW_RISK.has(name)) return "New deposits, borrows and buys are paused on this pilot. Claim, repay and withdraw still work.";
+      if (pilot.paused && (NEW_RISK.has(name) || isPlanOn(name, args))) return "New deposits, borrows and buys are paused on this pilot. Claim, repay and withdraw still work.";
     }
   }
   return null;
