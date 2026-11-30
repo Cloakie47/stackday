@@ -5,8 +5,8 @@ import {
   LEVELS,
   MAX_BUY_SLIPPAGE_BPS,
   PLAN_SLIPPAGE_BPS,
+  activePlans,
   approvalIfNeeded,
-  approveMoreCall,
   borrowCalls,
   buysFor,
   cancelPlanCall,
@@ -17,9 +17,11 @@ import {
   minOutAfterSlippage,
   repayApprovalAmount,
   repayCalls,
+  routerApprovalCalls,
   setPlanCall,
   withdrawCall,
 } from "../actions.ts";
+import { isUnlimited } from "../planAllowance.ts";
 import { splitRepay } from "../basket.ts";
 import { vaultBatch } from "../batch.ts";
 import { BRAND } from "../brand.ts";
@@ -272,13 +274,12 @@ function buy(params: { asset: string; usdc: string }, ctx: BuildContext): BuildR
   const quote = ctx.quotes.oracleOut;
   if (!quote || quote <= 0n) return refuse(`There is no oracle price for ${a.name} right now. Try again later.`);
   const minOut = minOutAfterSlippage(quote, MAX_BUY_SLIPPAGE_BPS);
-  // Recurring plans spend the same router allowance, so a one-time buy adds its amount on top instead
-  // of setting the allowance to the buy amount (which would cut the plans short).
-  const hasPlans = ctx.positions.some((p) => p.recurring);
-  const unlimited = ctx.routerAllowance > 2n ** 200n;
-  const label = `Allow ${BRAND.name} to take the USDC`;
-  const approve = unlimited ? [] : hasPlans ? [approveMoreCall(ctx.routerAllowance, usdc, label)] : approvalIfNeeded(ADDR.usdc, ADDR.router, usdc, ctx.routerAllowance, label);
-  const calls = [...approve, investCall(a, usdc, minOut)];
+  // Same rule as the Invest page (lib/planAllowance.ts): with plans running, the approval adds this buy
+  // on top of what they need and the buy spends it at once; with no plan, it is exactly this buy.
+  const plans = activePlans(ctx.positions);
+  const hasPlans = plans.length > 0;
+  const unlimited = isUnlimited(ctx.routerAllowance);
+  const { calls } = routerApprovalCalls(ctx.routerAllowance, plans, { kind: "buyOnce", usdc }, [investCall(a, usdc, minOut)], `Allow ${BRAND.name} to take the USDC`);
   const price = perToken(usdc, quote, a);
   return finish(
     {
@@ -323,7 +324,15 @@ function recurring(params: { asset: string; usdc: string; every: keyof typeof IN
   const feePerBuy = (perBuy * SIP_FEE_BPS) / 10_000n;
   const first = nextSlot(DEFAULT_SLOT.day, DEFAULT_SLOT.time, ctx.nowSec);
   const pos = ctx.positions.find((p) => p.asset.symbol === a.symbol);
-  const calls = [approveMoreCall(ctx.routerAllowance, total, `Allow ${count} recurring buys`), setPlanCall(a, perBuy, days * 86400, PLAN_SLIPPAGE_BPS, first)];
+  // The approval is SET to what every plan needs for these weeks, never added (issue #108).
+  const plans = activePlans(ctx.positions);
+  const others = plans.filter((p) => p.key !== a.symbol).length;
+  const { calls, next: approved } = routerApprovalCalls(
+    ctx.routerAllowance,
+    plans,
+    { kind: "set", key: a.symbol, usdcPerBuy: perBuy, interval: days * 86400, weeks: params.weeks },
+    [setPlanCall(a, perBuy, days * 86400, PLAN_SLIPPAGE_BPS, first)],
+  );
   return finish(
     {
       action: "recurring_buy",
@@ -340,7 +349,9 @@ function recurring(params: { asset: string; usdc: string; every: keyof typeof IN
       receiverLabel: "Each buy goes into your own vault, controlled only by your wallet",
       notes: [
         ...(pos?.recurring ? [`This replaces your current ${a.name} plan.`] : []),
-        "The approval covers exactly these buys. You can cancel any time.",
+        others > 0
+          ? `Your plans share one approval, so your ${others === 1 ? "other plan also runs" : `${others} other plans also run`} ${params.weeks} more weeks: the approval for all recurring buys is set to ${usd(approved)}. You can cancel any time.`
+          : "The approval is set to exactly these buys. You can cancel any time.",
       ],
       calls,
       usdcValue: total,
@@ -365,8 +376,9 @@ function cancel(params: { asset: string }, ctx: BuildContext): BuildResult {
       rows: [{ label: "Plan", value: `${usd(pos.recurring.usdcPerBuy)} per buy into ${a.name}` }],
       fee: "None.",
       receiverLabel: "Nothing is sent anywhere",
-      notes: ["No more buys run for this plan. What you already bought stays in your vault."],
-      calls: [cancelPlanCall(a)],
+      notes: ["No more buys run for this plan. What you already bought stays in your vault.", "The recurring buy approval is lowered by this plan's part first."],
+      // Lower the shared approval by this plan's part (to 0 for the last plan) before cancelling.
+      calls: routerApprovalCalls(ctx.routerAllowance, activePlans(ctx.positions), { kind: "cancel", key: a.symbol }, [cancelPlanCall(a)]).calls,
       usdcValue: 0n,
       doneMessage: "Recurring plan cancelled.",
     },
