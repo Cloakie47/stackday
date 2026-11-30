@@ -32,7 +32,8 @@ import {
 } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import { apyPpm, summarize } from "@/lib/basket";
-import { BORROW_FEE_BPS, assetByToken, type Asset } from "@/lib/contracts";
+import { assetByToken, type Asset } from "@/lib/contracts";
+import { useFees } from "@/lib/useFees";
 import { fmtAsset, fmtHealth, fmtPct, fmtPrice, fmtUsdc, intervalLabel, until } from "@/lib/format";
 import { answerInvite, saveUsername, useAccountState, useAttendance, useLastDays, useNames } from "@/lib/useAccount";
 import { usePortfolio, type Portfolio } from "@/lib/usePortfolio";
@@ -399,6 +400,7 @@ function RecurringCard({ p, now }: { p: Portfolio; now: number }) {
 }
 
 function LoanCard({ p, health, available, rate }: { p: Portfolio; health: number | undefined; available: bigint; rate: number }) {
+  const { borrow: BORROW_FEE_BPS } = useFees();
   const loans = p.positions.filter((x) => x.debt > 0n).sort((a, b) => (b.debt > a.debt ? 1 : -1));
   const backing = p.positions.filter((x) => x.collateral > 0n).sort((a, b) => (b.value > a.value ? 1 : -1));
   return (
@@ -456,6 +458,7 @@ function LoanCard({ p, health, available, rate }: { p: Portfolio; health: number
 }
 
 export default function DashboardPage() {
+  const { borrow: BORROW_FEE_BPS } = useFees();
   // Business team members see this page as Holdings; Personal users as Home.
   const { mode } = useAccountState();
   const businessMode = mode !== "personal";

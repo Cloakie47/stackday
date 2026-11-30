@@ -27,7 +27,9 @@ contract SepoliaDeployRehearsalTest is Test {
         string memory json = vm.readFile("deployments/rehearsal.json");
         Payroll payroll = Payroll(vm.parseJsonAddress(json, ".payroll"));
         VaultFactory factory = VaultFactory(vm.parseJsonAddress(json, ".vaultFactory"));
-        assertEq(payroll.sipFeeBps(), 15);
+        assertEq(payroll.sipFeeBps(), 10, "0.1% on recurring buys (Nov 30, 2026)");
+        assertEq(factory.borrowFeeBps(), 0, "no borrowing fee");
+        assertEq(factory.earnFeeBps(), 0, "no fee on idle USDC earning");
         assertEq(factory.stockCount(), 15);
         assertEq(USDC.balanceOf(me), 12e6, "2 USDC lent into each of the nine markets");
         // S&P 500 fund token is borrowable at 77% (issue #65); Treasuries stay invest only.

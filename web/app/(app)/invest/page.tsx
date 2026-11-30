@@ -8,7 +8,8 @@ import { useViewer } from "@/components/providers";
 import { AssetIcon, Badge, Button, Card, Empty, Field, FillAmount, InfoTip, LabelTip, MockBadge, Notice, PageHeader, Select, Stat, TxStatus } from "@/components/ui";
 import { factoryAbi, mockSwapAbi, routerAbi, vaultAbi } from "@/lib/abis";
 import { MAX_APPROVAL, MAX_BUY_SLIPPAGE_BPS, PLAN_SLIPPAGE_BPS, approveMoreCall, buysFor as plannedBuys, cancelPlanCall, investCall, minOutAfterSlippage, setPlanCall } from "@/lib/actions";
-import { ADDR, ASSETS, EARN_FEE_BPS, MAX_UINT, SIP_FEE_BPS, feeLabel } from "@/lib/contracts";
+import { ADDR, ASSETS, MAX_UINT, feeLabel } from "@/lib/contracts";
+import { useFees } from "@/lib/useFees";
 import { assetForUsdc, fmtAsset, fmtPct, fmtPrice, fmtUsdc, intervalLabel, parseUsdc, until, usdcInput } from "@/lib/format";
 import { usePortfolio, type Position } from "@/lib/usePortfolio";
 import { useTx, type Call } from "@/lib/useTx";
@@ -29,6 +30,7 @@ function AssetPicker({ positions, value, onChange }: { positions: Position[]; va
 }
 
 export default function InvestPage() {
+  const { sip: SIP_FEE_BPS, earn: EARN_FEE_BPS } = useFees();
   const viewer = useViewer();
   const p = usePortfolio(viewer.address);
   const tx = useTx();

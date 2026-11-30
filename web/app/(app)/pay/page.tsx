@@ -22,7 +22,8 @@ import {
   splitColor,
 } from "@/components/ui";
 import { payrollAbi } from "@/lib/abis";
-import { ADDR, ASSETS, SIP_FEE_BPS, assetByToken } from "@/lib/contracts";
+import { ADDR, ASSETS, assetByToken } from "@/lib/contracts";
+import { useFees } from "@/lib/useFees";
 import { assetForUsdc, fmtAsset, fmtHealth, fmtPct, fmtUsdc, intervalLabel, until } from "@/lib/format";
 import { useNames } from "@/lib/useAccount";
 import { usePortfolio } from "@/lib/usePortfolio";
@@ -34,16 +35,17 @@ import { splitToBps, type Split } from "@/lib/split";
 
 
 /** The fee only applies to the "every payday" plan; a one-time choice is free (Payroll.sol). */
-const feeOn = (usdc: bigint, recurring: boolean) => (recurring ? (usdc * SIP_FEE_BPS) / 10_000n : 0n);
+const feeOn = (usdc: bigint, recurring: boolean, sipBps: bigint) => (recurring ? (usdc * sipBps) / 10_000n : 0n);
 
 /** Least amount to accept for a SIP line: the reference price minus any fee, with 1% room. */
-function minOut(usdc: bigint, price: bigint | undefined, decimals: number, recurring: boolean) {
+function minOut(usdc: bigint, price: bigint | undefined, decimals: number, recurring: boolean, sipBps: bigint) {
   if (!price) return 0n;
-  const net = usdc - feeOn(usdc, recurring);
+  const net = usdc - feeOn(usdc, recurring, sipBps);
   return (assetForUsdc(net, price, decimals) * 99n) / 100n;
 }
 
 export default function PayPage() {
+  const { sip: SIP_FEE_BPS } = useFees();
   const viewer = useViewer();
   const p = usePortfolio(viewer.address);
   const tx = useTx();
@@ -76,7 +78,7 @@ export default function PayPage() {
         .filter((l) => !!l.pos)
         .map((l) => {
           const usdc = (amount * BigInt(l.bps)) / 10_000n;
-          const fee = feeOn(usdc, frequency === "always");
+          const fee = feeOn(usdc, frequency === "always", SIP_FEE_BPS);
           return {
             ...l,
             usdc,
@@ -94,13 +96,13 @@ export default function PayPage() {
     if (!claim) return;
     const tokens = legs.map((l) => l.pos.asset.token);
     const bps = legs.map((l) => l.bps);
-    let mins = legs.map((l) => minOut(l.usdc, l.pos.price, l.pos.asset.decimals, frequency === "always"));
+    let mins = legs.map((l) => minOut(l.usdc, l.pos.price, l.pos.asset.decimals, frequency === "always", SIP_FEE_BPS));
     if (p.emergencyActive && p.emergencyRule) {
       // The contract sends the whole SIP share to the loan's asset, so only that minimum applies.
       const rule = p.emergencyRule;
       const pos = p.positions.find((x) => x.asset.token.toLowerCase() === rule.asset.toLowerCase());
       const share = BigInt(Math.round(total * 100)) > rule.bps ? BigInt(Math.round(total * 100)) : rule.bps;
-      mins = [pos ? minOut((amount * share) / 10_000n, pos.price, pos.asset.decimals, frequency === "always") : 0n];
+      mins = [pos ? minOut((amount * share) / 10_000n, pos.price, pos.asset.decimals, frequency === "always", SIP_FEE_BPS) : 0n];
     }
     const calls: Call[] = [];
     if (frequency === "always") {

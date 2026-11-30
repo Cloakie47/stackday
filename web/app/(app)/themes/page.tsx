@@ -8,7 +8,8 @@ import { BRAND } from "@/lib/brand";
 import { guideHref } from "@/lib/guide";
 import { ResearchTabs } from "@/components/research/bits";
 import { payrollAbi, routerAbi } from "@/lib/abis";
-import { ADDR, ASSETS, CHAIN_ID, SIP_FEE_BPS, type Asset } from "@/lib/contracts";
+import { ADDR, ASSETS, CHAIN_ID, type Asset } from "@/lib/contracts";
+import { useFees } from "@/lib/useFees";
 import { assetForUsdc, fmtPct, fmtUsdc, parseUsdc } from "@/lib/format";
 import {
   assetOf,
@@ -174,6 +175,7 @@ function overTarget(holdingsUsd: Record<string, number>, risk: RiskLevel) {
 }
 
 function RebalanceCard({ plan, p, share, risk }: { plan: Plan; p: Portfolio; share: number; risk: RiskLevel }) {
+  const { sip: SIP_FEE_BPS } = useFees();
   const viewer = useViewer();
   const tx = useTx();
   const [amt, setAmt] = useState("");
@@ -446,6 +448,7 @@ function PlanView({ plan }: { plan: Plan }) {
 }
 
 export default function ThemesPage() {
+  const { sip: SIP_FEE_BPS } = useFees();
   const viewer = useViewer();
   const p = usePortfolio(viewer.address);
   const tx = useTx();

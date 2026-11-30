@@ -26,9 +26,12 @@ contract Deploy is Script {
     /// The real GOOGLc and PAXG (gold) markets on Morpho (Base mainnet) liquidate at 77%; AAPLc, NVDAc,
     /// METAc and SPCXc at 62.5%; cbBTC and WETH at 86%.
     uint256 internal constant LLTV_77 = 0.77e18;
-    uint16 internal constant SIP_FEE_BPS = 15; // 0.15% on recurring buys
-    uint16 internal constant BORROW_FEE_BPS = 10; // 0.1% of borrowed USDC, once
-    uint16 internal constant EARN_FEE_BPS = 10; // 0.1% a year, only out of interest
+    // Revenue model (founder decision, November 30, 2026): 0.1% on recurring buys, no borrowing or
+    // lending fees. The contracts still accept these fees (capped at 0.2%); this deployment sets them.
+    // The 0.1% private payroll fee is collected by the app (web/lib/payrollFee.ts), not by a contract.
+    uint16 internal constant SIP_FEE_BPS = 10; // 0.1% on recurring buys
+    uint16 internal constant BORROW_FEE_BPS = 0; // no borrowing fee
+    uint16 internal constant EARN_FEE_BPS = 0; // no fee on idle USDC earning interest
     /// Off on testnet: the mock price feed is only updated when the demo operator changes it.
     /// On mainnet this must be about 26 hours (the real feeds update at least every 24 hours while markets are open).
     uint32 internal constant MAX_PRICE_AGE = 0;

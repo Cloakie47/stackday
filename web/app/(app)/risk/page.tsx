@@ -23,7 +23,8 @@ import {
   cx,
 } from "@/components/ui";
 import { apyPpm } from "@/lib/basket";
-import { ADDR, BORROWABLE, BORROW_FEE_BPS, EXPLORER, SIP_FEE_BPS, feeLabel } from "@/lib/contracts";
+import { ADDR, BORROWABLE, EXPLORER, feeLabel } from "@/lib/contracts";
+import { useFees } from "@/lib/useFees";
 import { WAD, ago, assetValue, fmtAsset, fmtPct, fmtPrice, fmtUsdc, parseUsdc } from "@/lib/format";
 import { usePortfolio } from "@/lib/usePortfolio";
 import { BRAND } from "@/lib/brand";
@@ -41,6 +42,7 @@ function status(health: number) {
 const usd2 = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default function RiskPage() {
+  const { sip: SIP_FEE_BPS, borrow: BORROW_FEE_BPS } = useFees();
   const personal = useAccountState().mode === "personal";
   const viewer = useViewer();
   const p = usePortfolio(viewer.address);
