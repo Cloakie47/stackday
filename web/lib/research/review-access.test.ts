@@ -17,6 +17,17 @@ test("review access: the connected wallet must be the signed-in one", () => {
   assert.deepEqual(reviewAccess({ address: mixedA, configured: true, loading: false, sessionAddress: A }), { kind: "signed-in", wallet: A });
 });
 
+test("review access: before hydration it is always loading, so the first render matches the server", () => {
+  // The header can fetch /api/session before this page hydrates. The server rendered "loading", so the
+  // first browser render must too, whatever the session already says (React hydration mismatch otherwise).
+  assert.deepEqual(reviewAccess({ address: A, configured: false, loading: false, sessionAddress: null, hydrated: false }), { kind: "loading" });
+  assert.deepEqual(reviewAccess({ address: A, configured: true, loading: false, sessionAddress: A, hydrated: false }), { kind: "loading" });
+  assert.deepEqual(reviewAccess({ address: undefined, configured: true, loading: false, sessionAddress: null, hydrated: false }), { kind: "loading" });
+  // Once hydrated, the answer is the real one.
+  assert.deepEqual(reviewAccess({ address: A, configured: false, loading: false, sessionAddress: null, hydrated: true }), { kind: "no-database" });
+  assert.deepEqual(reviewAccess({ address: A, configured: true, loading: false, sessionAddress: A, hydrated: true }), { kind: "signed-in", wallet: A });
+});
+
 test("grading and approving need the signed-in wallet AND the reviewer endpoint answering for it", () => {
   const signedIn = reviewAccess({ address: A, configured: true, loading: false, sessionAddress: A });
   assert.equal(canReview(signedIn, A), true);
