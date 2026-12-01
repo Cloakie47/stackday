@@ -44,7 +44,7 @@ Commit `deployments/base-sepolia-limit-orders.json` and `web/lib/deployment.json
 - **Mock sell desk reserve.** Limit sells and take profit sell through the mock sell desk, which pays from a small test USDC reserve (about 10 test USDC today). Top it up by sending test USDC to the `mockSellDesk` address, or larger sells wait.
 - **Faster trigger (optional).** `.github/workflows/keeper.yml` calls the keeper every 15 minutes once two repository secrets exist (GitHub, Settings, Secrets and variables, Actions):
   - `KEEPER_URL`: the full keeper address, for example `https://stackday-rho.vercel.app/api/keeper`
-  - `KEEPER_SECRET`: a new random value, also set as `KEEPER_SECRET` in Vercel. Do not use `CRON_SECRET` here: that one also starts the paid research runs
+  - `KEEPER_SECRET`: a new random value of at least 16 characters (a shorter one is refused with 401 on every run), also set as `KEEPER_SECRET` in Vercel. Do not use `CRON_SECRET` here: that one also starts the paid research runs
 
   Without them the workflow does nothing, and orders run on the existing weekday Vercel cron or with Run now.
 - **Mainnet.** Not for mainnet yet: there is no mainnet sell route, the price age check must be set (it is 0 on testnet), and the fixed-floor gap described in `src/LimitOrders.sol` should be closed first.

@@ -639,6 +639,9 @@ function didYouMean(body: string): CommandResult | null {
   return error(`Did you mean: ${shown}`, [commandChip(shown.replace(/0x[0-9a-f]{40}/i, (x) => `${x.slice(0, 6)}...${x.slice(-4)}`), text, chipKind(r.cmd, r.p))]);
 }
 
+/** Words before "to" that turn the person after it into someone to leave out, or into the source. */
+const LEAVE_OUT = new Set(["except", "excluding", "exclude", "not", "never", "nor", "no", "but", "rather", "instead", "without", "from", "minus", "unless", "other", "besides"]);
+
 /** The answer in code to a message that starts like an order and is none. Null when it does not start like one. */
 function explain(body: string): CommandResult | null {
   const spoken = recipientFirst(body).replace(/^([a-z]+)[;,.!-]+\s*/i, "$1 ");
@@ -671,7 +674,10 @@ function explain(body: string): CommandResult | null {
     const i = t.findIndex((x, k) => x.code === "to" && t[k + 1] && t[k + 1].code !== "R");
     const p = loosePieces(tokens);
     const has = !!(p.amount || p.asset);
-    const word = i >= 0 && i === t.length - 2 ? t[i + 1].raw : undefined;
+    // A name after "except to", "not to", "from to", "rather than to"... is someone to leave out or
+    // the source, never a person to suggest paying (final release audit, #123 / #108).
+    const leftOut = i >= 0 && (namedAsSource(t) || t.slice(0, i).some((x) => LEAVE_OUT.has(x.raw.toLowerCase().replace(/[,.;:!]+$/, ""))));
+    const word = i >= 0 && i === t.length - 2 && !leftOut ? t[i + 1].raw : undefined;
     const id = word && /^sd[_ ]?([2-9a-hj-np-z]{8})$/i.exec(word)?.[1].toUpperCase();
     if (id && has && !p.to) return error(`Did you mean SD-${id}? Nothing was prepared. ${like(cmd, { ...p, to: { id: `SD-${id}` } }, "If so, type it like this: ")}`);
     const name = word?.toLowerCase() ?? "";

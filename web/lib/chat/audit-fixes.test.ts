@@ -184,15 +184,21 @@ test("a gift to an address gets no button, because gifts never go to an address"
 });
 
 test("an example never names a person the message left out, took back, or only named as the source", () => {
-  for (const m of ["transfer except @maria 5$ btc", "send 5$ from @maria", "can you send $ 9 from SD-ABCD2345", "send 5$ nvda to everyone but @maria", "send 5 usdc not to @maria", "don't send 5 usdc to @maria", "send 5$ without @maria", `pay except 9 $ from ${X}`, "send 5 usdc instead of @maria", "send 5 usdc never to @maria", "send 5$ nahi @maria", "send 5$ nvda to @maria mat", "send 5$ nvda to @maria no", "send 5$ request from @maria", "gift 5$ nvda except @maria"]) {
+  for (const m of ["transfer except @maria 5$ btc", "send 5$ from @maria", "can you send $ 9 from SD-ABCD2345", "send 5$ nvda to everyone but @maria", "send 5 usdc not to @maria", "don't send 5 usdc to @maria", "send 5$ without @maria", `pay except 9 $ from ${X}`, "send 5 usdc instead of @maria", "send 5 usdc never to @maria", "send 5$ nahi @maria", "send 5$ nvda to @maria mat", "send 5$ nvda to @maria no", "send 5$ request from @maria", "gift 5$ nvda except @maria",
+    // Found by the independent audit of ed396f9: a bare name or ID after "except to", "not to"... (#108).
+    "send 5$ nvda except to maria", "gift 5$ nvda not to sdabcd2345", "send 5$ nvda never to maria", "transfer 5$ nvda but not to Maria", "pay 5$ nvda rather than to maria", "send 5$ nvda instead of to maria", "send 5$ nvda from to maria", "gift 5$ nvda nor to sd_abcd2345"]) {
     const r = interpret(m, null, CTX).result;
     const text = r && "message" in r ? r.message : "";
     assert.doesNotMatch(text, /type it like this:[^]*(@maria|SD-ABCD2345|0x582f)/i, `${m} => ${text}`);
+    assert.doesNotMatch(text, /did you mean (@maria|SD-ABCD2345)/i, `${m} => ${text}`);
     assert.equal(r && "chips" in r ? (r.chips ?? []).length : 0, 0, m);
   }
   // A slip in the order's own words still gets the corrected order for the same person.
   const ok = interpret("sned 5$ nvda to @maria", null, CTX).result;
   assert.ok(ok && ok.kind === "error" && /send 5\$ of NVDA to @maria/.test(ok.message));
+  // A bare name with nothing left out is still suggested.
+  const plain = interpret("send 5$ nvda to maria", null, CTX).result;
+  assert.ok(plain && "message" in plain && /did you mean @maria/i.test(plain.message), JSON.stringify(plain));
 });
 
 test("a person named after from is never the one to pay, unless a to comes between", () => {
