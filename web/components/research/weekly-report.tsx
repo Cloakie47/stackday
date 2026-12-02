@@ -232,7 +232,8 @@ function Report({ r, sample }: { r: WeeklyReport; sample: boolean }) {
     <>
       {!r.review.approved && (
         <Notice tone="warn">
-          <Badge tone="warn">Not published</Badge> This report is waiting for review. Only reviewers can see it until it is approved.
+          <Badge tone="warn">Not published</Badge> This report is waiting for review. Only reviewers can see it until it is approved.{" "}
+          <Link href="/research/review" className="font-medium underline underline-offset-2">Review and approve it here</Link>
         </Notice>
       )}
 
