@@ -27,5 +27,7 @@ export async function GET(request: Request) {
     },
     paidCheck: researchFlags().paywallEnabled && Boolean(wallet),
   });
-  return json(reply.body, reply.status, reply.publicCache ? { "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600" } : {});
+  // Never cached on the CDN: the answer depends on the sign-in cookie, and the CDN keys only on the URL,
+  // so a cached copy made for a visitor was served to reviewers (no Approve button, Dec 2, 2026).
+  return json(reply.body, reply.status);
 }
