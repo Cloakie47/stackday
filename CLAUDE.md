@@ -1,6 +1,6 @@
 # Stackday
 
-Payroll and investing on Base: payday turns into tokenized stock investing, with borrowing against the holdings. Hackathon entry for Base "Stocks Maxxing", Track 3, idea 3.3 (stock-backed loans). Deadline December 5, 2026. Full brief: docs/BRIEF.md. Plan: docs/PLAN.md.
+Payroll and investing on Base: payday turns into tokenized stock investing, with borrowing against the holdings. Hackathon entry for Base "Stocks Maxxing", Track 3, idea 3.3 (stock-backed loans). Deadline December 12, 2026 (official page, checked December 2; it first said December 5). Full brief: docs/BRIEF.md. Plan: docs/PLAN.md.
 
 ## Core idea (the anchor, approved by the founder on November 15, 2026, do not drift from it)
 

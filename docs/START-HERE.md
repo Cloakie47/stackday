@@ -9,7 +9,7 @@ Stackday is a payroll and investing app on Base. A business pays its team in USD
 
 It is our entry for the Base "Stocks Maxxing" competition, Track 3 (Programmable Stock Markets), aimed at the stock-backed loans idea.
 
-- Deadline: December 5, 2026. Submission is a public X post with a video demo tagging @buildonbase, plus a form.
+- Deadline: December 12, 2026 (moved from December 5; see base.org/stocksmaxxing). Submission is a public X post with a video demo tagging @buildonbase, plus a form.
 - Live site: https://stackday-rho.vercel.app (testnet demo)
 - Code: https://github.com/Cloakie47/stackday (private)
 - Network: Base Sepolia (testnet). Nothing is on Base mainnet.
