@@ -1,0 +1,10 @@
+{
+  "chainId": 84532,
+  "limitOrders": "0x13813A504c1861D2c8ca23Df2ed31083902073FC",
+  "limitOrdersMaxPriceAge": 0,
+  "mockSellDesk": "0x4118Cdd7aC0Ea1f24cF611b888D980f520c0Cba2",
+  "mockSwapAdapter": "0x551CcBb51D5f0155db23220783bb8D7c175fB088",
+  "priceAdapter": "0x66F3c08113a6bc276645bF1531E0AA75333899f5",
+  "usdc": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+  "vaultFactory": "0x645C715945f2152dc0F360Fe3C8deAE10Dc461d7"
+}
