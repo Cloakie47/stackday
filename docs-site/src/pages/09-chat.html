@@ -25,7 +25,7 @@
     <thead><tr><th>Card</th><th>What you sign</th></tr></thead>
     <tbody>
       <tr><td>Buy</td><td>A one-time buy into your vault. No fee.</td></tr>
-      <tr><td>Recurring buy</td><td>An approval and a plan (weekly, every 2 or 4 weeks, for 4, 12, 26 or 52 weeks). The recurring buy fee the contracts charge (0.1% from the next deployment, 0.15% on the live testnet until then) is shown per buy and in total.</td></tr>
+      <tr><td>Recurring buy</td><td>An approval and a plan (weekly, every 2 or 4 weeks, for 4, 12, 26 or 52 weeks). The recurring buy fee the contracts charge (0.1%) is shown per buy and in total.</td></tr>
       <tr><td>Stop a plan</td><td>Cancels that asset's recurring buy.</td></tr>
       <tr><td>Sell</td><td>Withdraws from your vault, then sells to the testnet mock sell desk for test USDC. The card says "You could borrow against it instead".</td></tr>
       <tr><td>Withdraw</td><td>Assets from your vault to your connected wallet.</td></tr>
@@ -128,7 +128,7 @@
 
   <h2>Edge cases and limits</h2>
   <ul>
-    <li><strong>Small testnet pools.</strong> Each Morpho market holds about 4 test USDC to lend and the sell desk holds about 5 test USDC, so larger borrows and sells are refused until the founder tops them up.</li>
+    <li><strong>Small testnet pools.</strong> Each Morpho market holds about 2 test USDC to lend and the sell desk holds about 10 test USDC, so larger borrows and sells are refused until the founder tops them up.</li>
     <li><strong>Selling is testnet only.</strong> On mainnet a sell needs a sell adapter (issue #35), planned after the deadline.</li>
     <li><strong>A lost answer.</strong> If your wallet does not answer, or a transaction takes too long, the order may have gone through. The app remembers it for a day on this device and does not let the same order be confirmed again until the chain says what became of it, or you say it did not go out.</li>
     <li><strong>Wrong network or account.</strong> Confirm is off unless your wallet is on Base Sepolia, and the wallet is asked again for its network and account right before every step.</li>

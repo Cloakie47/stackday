@@ -11,7 +11,7 @@
   <h2>The pieces and how they talk</h2>
   <figure class="diagram">
     <div class="diagram-frame wide">
-      <svg viewBox="0 0 680 440" width="680" role="img" aria-label="Architecture. Your browser runs the Next.js app, which talks to Vercel server routes over HTTPS and asks your wallet extension to sign. The wallet sends transactions to the Stackday contracts on Base Sepolia. Server routes use Supabase with the service role key, the Anthropic API for chat and research models, and public market data sources. The trigger bot runs on a Vercel cron and sends due paydays, recurring buys and gift refunds to the contracts, paying gas only. Contracts reach Morpho, USDC and the testnet mocks through adapters.">
+      <svg viewBox="0 0 680 440" width="680" role="img" aria-label="Architecture. Your browser runs the Next.js app, which talks to Vercel server routes over HTTPS and asks your wallet extension to sign. The wallet sends transactions to the Stackday contracts on Base Sepolia. Server routes use Supabase with the service role key, the Anthropic API for chat and research models, and public market data sources. The trigger bot runs on a Vercel cron and a GitHub Actions trigger every 15 minutes and sends due paydays, recurring buys, limit orders and gift refunds to the contracts, paying gas only. Contracts reach Morpho, USDC and the testnet mocks through adapters.">
         <rect class="d-box accent" x="16" y="40" width="180" height="80" rx="10"/>
         <text class="d-t acc" x="106" y="72" text-anchor="middle">Your browser</text>
         <text class="d-s" x="106" y="91" text-anchor="middle">Next.js app, wagmi, viem</text>
@@ -33,7 +33,7 @@
         <text class="d-s" x="365" y="178" text-anchor="middle">crons: daily and Monday</text>
         <rect class="d-box" x="262" y="196" width="206" height="40" rx="8"/>
         <text class="d-t" x="365" y="213" text-anchor="middle">Trigger bot</text>
-        <text class="d-s" x="365" y="228" text-anchor="middle">cron, weekdays 16:00 UTC</text>
+        <text class="d-s" x="365" y="228" text-anchor="middle">every 15 min, plus weekday cron</text>
 
         <rect class="d-box" x="530" y="40" width="134" height="64" rx="10"/>
         <text class="d-t" x="597" y="66" text-anchor="middle">Supabase</text>

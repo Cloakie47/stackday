@@ -28,7 +28,7 @@
   <p>No. New buys always land free. You lock them yourself. The only automatic lock is the optional emergency rule, and only when a payday is claimed.</p>
 
   <h2>What does it cost?</h2>
-  <p>One-time buys, gifts, private deposits, withdrawals and collecting your pay are free. Recurring buys cost 0.1%. A business that pays salaries privately pays 0.1% of that private payroll on top, so employees receive their full pay. There is no Stackday fee on borrowing or earning. These fees apply from the next deployment: until then the live testnet charges 0.15% on recurring buys, 0.1% a year on loans and 0.1% a year on earning. See <a href="#fees">Fees</a>.</p>
+  <p>One-time buys, gifts, private deposits, withdrawals and collecting your pay are free. Recurring buys cost 0.1%. A business that pays salaries privately pays 0.1% of that private payroll on top, so employees receive their full pay. There is no Stackday fee on borrowing or earning. These are the fees the live testnet charges. See <a href="#fees">Fees</a>.</p>
 
   <h2>Is the research investment advice?</h2>
   <p>No. It is general research for every reader, with sources for every number and a public scorecard that keeps wrong calls. It never tells a person what to buy or sell. See <a href="#research">Research</a>.</p>
@@ -40,13 +40,13 @@
   <p>The contracts can only buy today. On testnet the chat can sell through a mock sell desk. Selling on mainnet needs a sell adapter (issue #35), planned after the deadline.</p>
 
   <h2>What happens to a gift nobody opens?</h2>
-  <p>After it expires (7, 30 or 90 days), anyone can trigger the refund, and the trigger bot does it on its weekday run. The USDC goes back to the sender only. See <a href="#gifts">Gift boxes</a>.</p>
+  <p>After it expires (7, 30 or 90 days), anyone can trigger the refund, and the trigger bot does it on its next run. The USDC goes back to the sender only. See <a href="#gifts">Gift boxes</a>.</p>
 
   <h2>Why did my recurring buy not run?</h2>
-  <p>Common reasons: it was not due yet, your wallet did not have enough USDC that day, or the approval you gave is used up (the plan finished; use Extend). The trigger bot runs on weekdays at 16:00 UTC, and you can press Run now when a buy is due.</p>
+  <p>Common reasons: it was not due yet, your wallet did not have enough USDC that day, or the approval you gave is used up (the plan finished; use Extend). The trigger bot runs every 15 minutes and on weekdays at 16:00 UTC, and you can press Run now when a buy is due.</p>
 
   <h2>Why is my borrow refused?</h2>
-  <p>On testnet each Morpho market holds only about 4 test USDC to lend, so larger loans are refused until the founder tops them up. A borrow is also refused if it would put your loan below the risk level you chose, or above your vault's safety cap.</p>
+  <p>On testnet each Morpho market holds only about 2 test USDC to lend, so larger loans are refused until the founder tops them up. A borrow is also refused if it would put your loan below the risk level you chose, or above your vault's safety cap.</p>
 
   <h2>Who can use tokenized stocks?</h2>
   <p>Coinbase's tokenized stocks are for eligible people outside the United States and carry no voting rights.</p>
