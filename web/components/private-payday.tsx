@@ -258,8 +258,10 @@ export function PayNow({
           : 0n;
   const covered = treasuryShort === 0n && privateShort === 0n;
   const canPay = covered && blockedReasons.length === 0 && unknown.length === 0 && !feeUnknown(payday) && remaining.length > 0;
-  // Normal pay is one transaction. Fairblock takes one private payment at a time, each signed.
-  const signatures = (normalList.length > 0 ? 1 : 0) + privateList.length;
+  // Normal pay is one transaction. Fairblock takes one private payment at a time, each signed, then one for the fee.
+  const signatures = (normalList.length > 0 ? 1 : 0) + privateList.length + (privateList.length > 0 && feeProjected > 0n ? 1 : 0);
+  // Only the people this press will actually pay (a blocked person is not counted, as their salary is not in the total).
+  const toPay = normalList.length + privateList.length;
 
   function reasonFor(d: (typeof decisions)[number]): string {
     const it = itemOf(payday, d.m.wallet);
@@ -749,11 +751,11 @@ export function PayNow({
       {!complete && (
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <Button size="lg" disabled={busy || !canPay} onClick={payAll}>
-            {paidCount > 0 ? `Pay the remaining ${remaining.length}` : `Pay all ${remaining.length}`} · ${fmtUsdc(normalTotal + privateTotal + (privateList.length > 0 ? feeProjected : 0n))}
+            {paidCount > 0 ? `Pay the remaining ${toPay}` : `Pay all ${toPay}`} · ${fmtUsdc(normalTotal + privateTotal + (privateList.length > 0 ? feeProjected : 0n))}
           </Button>
           <span className="inline-flex items-center gap-1 text-xs text-muted">
             About {signatures} {signatures === 1 ? "signature" : "signatures"}
-            {privateList.length > 0 && <InfoTip label="Signatures">Fairblock sends one private payment at a time, each signed.</InfoTip>}
+            {privateList.length > 0 && <InfoTip label="Signatures">Fairblock sends one private payment at a time, each signed, then one more for Stackday&apos;s fee.</InfoTip>}
           </span>
         </div>
       )}

@@ -459,13 +459,13 @@ export function FactLine({ fact }: { fact: Fact }) {
           href={httpsUrl(fact.source.url)}
           target="_blank"
           rel="noreferrer"
-          className="underline decoration-line underline-offset-2 hover:text-ink hover:decoration-ink"
+          className="underline decoration-line underline-offset-2 [overflow-wrap:anywhere] hover:text-ink hover:decoration-ink"
         >
           {fact.source.name}
           <span className="sr-only"> (opens in a new tab)</span>
         </a>
       ) : (
-        <span>{fact.source.name}</span>
+        <span className="[overflow-wrap:anywhere]">{fact.source.name}</span>
       )}
       <span aria-hidden>·</span>
       <time dateTime={fact.asOf}>{fmtTime(fact.asOf)}</time>
