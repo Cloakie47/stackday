@@ -2,7 +2,7 @@ name: keeper trigger
 
 # Calls the trigger bot (/api/keeper) every 15 minutes, so limit orders, take profits, recurring buys,
 # paydays and gift refunds run within minutes instead of once a weekday (the Vercel cron in web/vercel.json).
-# It does nothing until the founder adds two repository secrets (Settings, Secrets and variables, Actions):
+# It needs two repository secrets (Settings, Secrets and variables, Actions), both set since December 2, 2026:
 #   KEEPER_URL   the full keeper address, for example https://stackday-rho.vercel.app/api/keeper
 #   KEEPER_SECRET  the same value as KEEPER_SECRET in Vercel (never Vercel's cron secret)
 # GitHub may start scheduled runs a few minutes late, and only runs them from the default branch.
