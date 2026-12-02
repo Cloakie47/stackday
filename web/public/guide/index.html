@@ -155,7 +155,7 @@
       <tr><td>Borrowing on Morpho, collateral basket, emergency rule</td><td><span class="pill live">Live on testnet</span> Aave not built</td></tr>
       <tr><td>Themes and the weekly research report</td><td><span class="pill live">Partly built</span> beta, free preview</td></tr>
       <tr><td>Chat assistant with signed action cards</td><td><span class="pill live">Built</span> Base Sepolia only, checked on a copy of the testnet</td></tr>
-      <tr><td>Gift boxes</td><td><span class="pill live">Live on testnet</span> GiftBox deployed on Base Sepolia</td></tr>
+      <tr><td>Gift boxes</td><td><span class="pill live">Built and merged</span> contract deployed on Base Sepolia</td></tr>
       <tr><td>Private (confidential) pay with Fairblock</td><td><span class="pill live">Phase 1 on testnet</span> real, runs beside Payroll; 0.1% fee paid by the business</td></tr>
       <tr><td>Fees: 0.1% recurring buys, 0.1% private payroll, no borrow or earn fee</td><td><span class="pill live">Live on testnet</span> since the fourteenth deployment, December 2, 2026</td></tr>
       <tr><td>Limit buys, limit sells and take profit</td><td><span class="pill live">Live on testnet</span> deployed December 2, 2026; testnet sells use the mock sell desk</td></tr>
@@ -957,7 +957,7 @@
 
   <h2>What it can read</h2>
   <ul>
-    <li><strong>Your portfolio</strong>: wallet USDC, each asset in your vault (free and locked) with its value, loans, the fee owed, health and running plans. The server reads this from the chain for your signed-in wallet.</li>
+    <li><strong>Your portfolio</strong>: wallet USDC, each asset in your vault (free and locked) with its value, loans (with any Stackday fee owed), health and running plans. The server reads this from the chain for your signed-in wallet.</li>
     <li><strong>A loan</strong>: amount owed, Stackday fee, health, the price fall it survives, share of the limit used and the liquidation price.</li>
     <li><strong>Prices</strong>: the testnet price feeds, with their update time.</li>
     <li><strong>The weekly research</strong>: the latest approved report only, with its date and the disclaimer.</li>
@@ -1142,7 +1142,7 @@
     <li>Team members turn on private pay from the team invite. On Payroll, Pay the team (Once, now) lists everyone with a <strong>Private</strong> tick box: ticked for people who are ready, locked to normal pay for anyone not set up.</li>
     <li>A private payroll balance with Unlock, Top up and Withdraw leftover, so it can be funded before payday, and an estimate of how many signatures a payday needs.</li>
     <li>A payday log on the device: one entry per payday that opens to show every payment, private or normal, with its transaction, and a CSV export for an accountant or auditor.</li>
-    <li><strong>Stackday fee, 0.1% of private payroll.</strong> Paid by the business on top of salaries, so employees receive their full pay. It is 0.1% of what the payday actually paid privately, rounded up to the next whole cent, sent as one encrypted transfer after the salaries to Stackday's own Fairblock account, so the amount stays private. The line shows on Pay the team when your own private pay is on and at least one person is ticked Private. The app collects it (paying through Fairblock directly avoids it). No fee on adding money to the private balance, withdrawing, collecting or normal pay. If the fee cannot be paid yet, it is kept as unpaid and collected with a later payday; it never blocks or undoes pay.</li>
+    <li><strong>Stackday fee, 0.1% of private payroll.</strong> Paid by the business on top of salaries, so employees receive their full pay. It is 0.1% of what the payday actually paid privately, rounded up to the next whole cent, sent as one encrypted transfer after the salaries to Stackday's own Fairblock account, so the amount stays private. The line shows on Pay the team when your own private pay is on and at least one person is ticked Private. The app collects it (paying through Fairblock directly avoids it). No fee on adding money to the private balance, withdrawing, collecting or normal pay. If the fee cannot be paid yet, it is kept as unpaid and collected with a later payday; it never blocks or undoes pay. On testnet the fee wallet (the demo wallet) has a Fairblock account, so the fee can be received.</li>
   </ul>
   <h3>Pay all is safe to press again</h3>
   <ul>
@@ -1355,7 +1355,7 @@
         <text class="d-s" x="365" y="178" text-anchor="middle">crons: daily and Monday</text>
         <rect class="d-box" x="262" y="196" width="206" height="40" rx="8"/>
         <text class="d-t" x="365" y="213" text-anchor="middle">Trigger bot</text>
-        <text class="d-s" x="365" y="228" text-anchor="middle">every 15 min, plus weekday cron</text>
+        <text class="d-s" x="365" y="228" text-anchor="middle">every 15 min, weekday cron</text>
 
         <rect class="d-box" x="530" y="40" width="134" height="64" rx="10"/>
         <text class="d-t" x="597" y="66" text-anchor="middle">Supabase</text>

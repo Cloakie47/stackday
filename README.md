@@ -206,7 +206,7 @@ Numbers in the results use raw units: the stock token has 8 decimals, and loan h
 
 ### Recurring payroll on testnet (November 14, 2026)
 
-The employer funds the treasury once, starts a schedule, and two paydays are released a minute apart. Raw output: deployments/schedule-demo.txt.
+The employer funds the treasury once, starts a schedule, and two paydays are released a minute apart. Run on an earlier deployment that is now retired, so the transactions point to old contracts. Raw output: deployments/schedule-demo.txt.
 
 | Step | Transaction |
 |---|---|
