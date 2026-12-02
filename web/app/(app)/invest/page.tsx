@@ -448,7 +448,16 @@ export default function InvestPage() {
             suffix="USDC"
             value={earnAmt}
             onChange={(e) => setEarnAmt(e.target.value)}
-            hint={
+            aria-describedby="earn-hint"
+          />
+          <Button disabled={!viewer.canAct || !earnKnown || earn === 0n || fromWallet > p.walletUsdc || tx.state.busy} onClick={startEarning}>
+            Start earning
+          </Button>
+          <Button variant="secondary" disabled={!viewer.canAct || !p.known.vault || p.earning === 0n || tx.state.busy} onClick={stopEarning}>
+            Take it all back
+          </Button>
+        </div>
+        <p id="earn-hint" className="mt-1.5 text-xs leading-relaxed text-muted">
               <>
                 {!earnKnown
                   ? "Vault and wallet balances: could not load"
@@ -466,15 +475,7 @@ export default function InvestPage() {
                     </>
                   )}
               </>
-            }
-          />
-          <Button disabled={!viewer.canAct || !earnKnown || earn === 0n || fromWallet > p.walletUsdc || tx.state.busy} onClick={startEarning}>
-            Start earning
-          </Button>
-          <Button variant="secondary" disabled={!viewer.canAct || !p.known.vault || p.earning === 0n || tx.state.busy} onClick={stopEarning}>
-            Take it all back
-          </Button>
-        </div>
+        </p>
         {txFor === "earn" && <TxStatus state={tx.state} />}
       </Card>
     </>

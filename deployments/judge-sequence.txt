@@ -1,22 +1,22 @@
-0. Employee sets emergency rule (health <= 1.5 -> 50% of salary) | 0x3ed88dce81554f7b49fcf12aa6d5e4462805457b6a0dc532c651ea1ecf8df82d 0x1
-1a. Employer approves USDC | 0x40170f5032c6a6c7309f1d338fe754186e569005e59cdfb8e4486246049a81bd 0x1
-1b. Employer runs payroll (5 USDC salary) | 0x2bc49b6158be97588680b88c19b45ac9ec7c47c1902faa66ab8a3440ecaec43a 0x1
-2. DEPOSIT: employee claims, 40% SIP buys mAAPL into the vault | 0xccf036fcbed94c6331c2f52c1b5f3db4a626d563d8957eeaa59775c6b7a0cfba 0x1
-   -> vault 0x04e2a64Ce433d7242c13BBd392EBE96E55a6b7b0 holds 558823 mAAPL (8 decimals)
-3. BORROW: vault posts the stock and borrows 0.60 USDC from Morpho | 0xc73e7de9aefa784ab635e26bc290bcadca27963672354edd79134d006a4fedc7 0x1
-   -> loan health 2078121666666666666 (1e18 = liquidation line)
-4a. STRESS: overnight gap, mock price drops 30% (357 -> 249.90) | 0xe75f7636f95a3fcf8f839330e584a68ea1b82666080531b16f7fd2e96ecb1936 0x1
-   -> loan health after the gap 1454685000000000000, emergency rule active: true
-4b. Employer runs the next payroll (4 USDC) | 0x701e31ab58815e6068ad504386ae0a24558d09f3b05f87c5ec31eba895a7710a 0x1
-4c. EMERGENCY RULE: payday while the loan is risky, 50% of salary buys stock for collateral | 0x4c69be3ddfb9bc8e9a4ea39d0dbab46a80b8a678582f8ec96fb7b7a35d2fdda6 0x1
-   -> collateral went from 558823 to 1357142, loan health now 3532808333333333333
-4d. STRESS: transfers of the mock stock are paused | 0x5602000a8833f7bebe2024c184020b9bc50f4e52d59ccb07662fbc4ad0af9762 0x1
-4e. Approve USDC for repaying | 0x63c0a725f22e5db32c5e1541ba2d76fa5dc07c5d1ac0b3e6e7ed6941cd44b8de 0x1
-4f. REPAY during the pause still works (0.20 USDC) | 0x4f9298b0eb3ea5a608c4317dda39df6f0c4e27173d6c38f413514e7605de7935 0x1
+0. Employee sets emergency rule (health <= 1.5 -> 50% of salary) | 0x76854ca69ae15605cb4a973d55f8f218e0c46dc57383f6b15e4950bc713a7cf4 0x1
+1a. Employer approves USDC | 0xb04a8930d91256abae6d423787b1eca0d1afab33ebc5c4599879023c0320b6d3 0x1
+1b. Employer runs payroll (5 USDC salary) | 0xe1ab8d779ce38959bae37b532eb39f8ce6d9bfbd931976cf594fdc8f0eaf82c5 0x1
+2. DEPOSIT: employee claims, 40% SIP buys mAAPL into the vault | 0xc34e213b069a204ad439abc2b8da9eff1781573a72e8d4c65a5e59eb8297e734 0x1
+   -> vault 0x4693Ad18d85b9CEf0A7BF951d98B2D5DF6718771 holds 560224 mAAPL (8 decimals)
+3. BORROW: vault posts the stock and borrows 0.60 USDC from Morpho | 0xa54e2a8f38af0445f61556a839b8d2a88404456076ca1e336d86ecc85ab4fc9a 0x1
+   -> loan health 2083331666666666666 (1e18 = liquidation line)
+4a. STRESS: overnight gap, mock price drops 30% (357 -> 249.90) | 0x3108ca2ae24e63192427a821d36855187d67849a0773b1ac47fb1f4167287c5d 0x1
+   -> loan health after the gap 1458331666666666666, emergency rule active: true
+4b. Employer runs the next payroll (4 USDC) | 0x269b8857b1bcd505bf4f358e552ba791313d10273120bfd7d4e47ba88592cb55 0x1
+4c. EMERGENCY RULE: payday while the loan is risky, 50% of salary buys stock for collateral | 0xeee2b5038526180a4aaf4dd2f31f365b9c80f839b10ac95a33937832bb416499 0x1
+   -> collateral went from 560224 to 1359743, loan health now 3539580000000000000
+4d. STRESS: transfers of the mock stock are paused | 0xdf4cb679609fb9315de0a876e2d0dcd2a0f9eab9517f217c80f23dccad97ac48 0x1
+4e. Approve USDC for repaying | 0xff629b55ed1cfc4e2a517a7e72f46983af18b64955c29419880ce8d706983065 0x1
+4f. REPAY during the pause still works (0.20 USDC) | 0x4eb34a9d8f46d7e94fc7b6d17e3754fc093bf3d569813f6b37fe2bf6fbc02205 0x1
    -> checked: taking collateral out during the pause is refused
-4g. Transfers resume | 0x3686781887d7fbe78d1aa3e2693665789407cc714692f313b5954257776b0454 0x1
-4h. Price recovers to 357 | 0x9763837de2d61477ad547526f396ceeea8bd2e0ca8538948ede0aa798901648e 0x1
-5. REPAY: the whole loan | 0x782db8aa87d0afae19de2081f9d5a7b6f1a2710efbdf7dc5abfcc0165c895b66 0x1
-5b. Remove the USDC allowance | 0x95c5e699cae3a5797a7643bf2b62dc7d4ba26a828ee4084e055df7b3de50d6a6 0x1
-6. WITHDRAW: all stock back to the wallet | 0xd1f0fcdc68bbdd7d00c88703e4169ed3a3ad684385cdcde9a5db4a46dae4fb8f 0x1
-   -> final: debt 0, collateral 0, wallet mAAPL 1357142
+4g. Transfers resume | 0x0944a499e0ea728ef3177fff98fee2c86d26881e890d596eed5d37184dd76f54 0x1
+4h. Price recovers to 357 | 0xd7731da8446b978412dabe73c79315d2865d18c91472d9e8b5598fdbf5b2f6f8 0x1
+5. REPAY: the whole loan | 0x7cbf594f248ef20b3df0dcf061e79de2534bbdabcd2fce6c9eecaa9a3375b3a1 0x1
+5b. Remove the USDC allowance | 0xaf77a725128b916fb8855fffc08022fa3a4d94ca73c377b6fcb3c7fbec69bc76 0x1
+6. WITHDRAW: all stock back to the wallet | 0x3492a54ec7f62673f1a3deb6309a6f43c8938462d97fc97eacf1491d81eadd8c 0x1
+   -> final: debt 0, collateral 0, wallet mAAPL 1359743
