@@ -13,9 +13,9 @@ Sources:
 
 | Topic | What the rules say |
 |---|---|
-| Deadline | December 5, 2026, 23:59 UTC. All times in the rules are UTC |
+| Deadline | December 12, 2026 (base.org/stocksmaxxing, checked December 2, 2026: "Dec 12: Submit your project"). The rules first said December 5, 2026, 23:59 UTC. All times in the rules are UTC |
 | Submission | A public X post with a video demo that explains the project, tagging @buildonbase, plus the official submission form. The video is the main judged artifact. A repo, deck or live URL is not required |
-| Judging criteria | Not published. The rules say criteria are weighted equally unless the quest page says otherwise. Judges' decisions are final |
+| Judging criteria | Traction 50% (real usage, verified onchain), product 25%, building in public 25%, as reported in launch coverage (December 2, 2026); confirm on the official rules. Judges' decisions are final |
 | Testnet | Allowed. "Testnet Submissions will not be judged less favorably" |
 | Pre-existing code | Allowed, but the form must clearly describe what was built during the quest period |
 | Team | Up to 5 people, all 18 or over, none in an OFAC-sanctioned region. Winners must pass KYC and tax forms, with 7 days to reply |
