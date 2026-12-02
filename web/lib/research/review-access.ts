@@ -14,8 +14,19 @@ export type ReviewAccess =
   | { kind: "sign-in"; connected: string; signedInAs: string | null }
   | { kind: "signed-in"; wallet: string };
 
-export function reviewAccess(s: { address?: string | null; configured: boolean; loading: boolean; sessionAddress: string | null }): ReviewAccess {
-  if (s.loading) return { kind: "loading" };
+/**
+ * `hydrated` is false for the browser's first render. The server always renders "loading", and the
+ * header can already have the session answer by the time this page hydrates, so until then the
+ * answer stays "loading" or React reports a hydration mismatch.
+ */
+export function reviewAccess(s: {
+  address?: string | null;
+  configured: boolean;
+  loading: boolean;
+  sessionAddress: string | null;
+  hydrated?: boolean;
+}): ReviewAccess {
+  if (s.hydrated === false || s.loading) return { kind: "loading" };
   if (!s.configured) return { kind: "no-database" };
   if (!s.address) return { kind: "connect" };
   const connected = s.address.toLowerCase();

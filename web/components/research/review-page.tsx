@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useAccount } from "wagmi";
 import { Badge, Button, Card, Field, Notice, PageHeader, Skeleton, cx } from "@/components/ui";
 import { shortAddr } from "@/lib/format";
@@ -456,10 +456,14 @@ function DailyNotes({ reviewing, desk }: { reviewing: boolean; desk: Desk }) {
   );
 }
 
+const noSubscribe = () => () => {};
+
 export function ReviewPage() {
   const { address } = useAccount();
   const session = useSession();
-  const access = reviewAccess({ address, configured: session.configured, loading: session.loading, sessionAddress: session.sessionAddress });
+  // False while hydrating (the server snapshot), true after: the first render matches the server's "loading".
+  const hydrated = useSyncExternalStore(noSubscribe, () => true, () => false);
+  const access = reviewAccess({ address, configured: session.configured, loading: session.loading, sessionAddress: session.sessionAddress, hydrated });
   const wallet = access.kind === "signed-in" ? access.wallet : null;
   // Set after mount: the current date must not be read while the page is prerendered.
   const [weekOf, setWeekOf] = useState("");
