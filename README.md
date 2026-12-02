@@ -22,19 +22,19 @@ Status: contracts are deployed on Base Sepolia (testnet) and the web app is live
 - Private pay: a business can pay salaries with Fairblock confidential transfers, so the amounts are encrypted on chain (real, not mocked, on Base Sepolia; the keys stay in each person's browser).
 - Gift boxes: send test USDC as a box of one stock, your own mix, a surprise mix or a research pick, opened into the recipient's own vault.
 - A weekly research report and a Themes tab that suggests a split of assets by theme (information, not advice).
-- Limit buys, limit sells and take profit (built in this release candidate, not deployed on the testnet yet: it deploys with the next redeploy). No fee; USDC and holdings stay in your wallet until the order runs, and every fill lands in your own vault. On testnet, sells go to the mock sell desk.
+- Limit buys, limit sells and take profit (live on the testnet since the fourteenth deployment, December 2, 2026; the trigger bot is asked to check for due orders every 15 minutes, best effort, see Known limitations). No fee; USDC and holdings stay in your wallet until the order runs, and every fill lands in your own vault. On testnet, sells go to the mock sell desk.
 - A chat assistant, on Base Sepolia only, that answers questions about your own balances, loans and the research, and turns an order you type into a card you check and sign in your own wallet. The AI only reads and explains; the cards are built in code.
 - Optional account database (Supabase): a unique name per wallet, saved team lists, and a daily attendance check-in.
 
 ## Revenue model
 
-Status: founder decision November 30, 2026 (issue #108, PR #106): 0.1 percent on recurring buys, 0.1 percent on private payroll paid by the business, and no borrow or earn fee from the next deployment. The live testnet charges 0.15 percent on recurring buys, 0.1 percent a year on loans and 0.1 percent a year on earning until then (plan: docs/REDEPLOY-PLAN.md). The screens read the fees from the deployed contracts (web/lib/useFees.ts), so they always show what is really charged. The figures below are illustrations to show the size of each stream, not forecasts.
+Status: founder decision November 30, 2026 (issue #108, PR #106), live on the testnet since the fourteenth deployment (December 2, 2026): 0.1 percent on recurring buys, 0.1 percent on private payroll paid by the business, and no borrow or earn fee. The screens read the fees from the deployed contracts (web/lib/useFees.ts), so they always show what is really charged. The figures below are illustrations to show the size of each stream, not forecasts.
 
 | Stream | Who pays | How it works | Status |
 |---|---|---|---|
-| 1. Recurring buy fee | The person investing | 0.1 percent of the USDC that a recurring plan puts into assets (an every payday plan, or a recurring buy). One-time buys, limit orders and take profit are free. Fixed in the contract, cannot be changed, never charged on salary paid out | Built. The live testnet still charges 0.15 percent until the next redeploy, which sets 0.1 percent. The app reads the fee from the contracts |
-| 2. Private payroll fee | The business | 0.1 percent of what a business actually pays privately in a payday, on top of salaries. Employees receive their full pay. Paid as one confidential (Fairblock) transfer per payday after the salaries, so the fee amount is encrypted too, and rounded up to the next whole cent (web/lib/payrollFee.ts). No fee on adding money to a private balance, withdrawing, collecting or any private transfer outside payroll. Collected by the app, not on chain: paying through Fairblock directly avoids it | Built. Shown on Pay the team as "Stackday fee, 0.1% of private payroll". A fee that cannot be paid yet is kept as unpaid and collected with a later payday; it never blocks pay |
-| No borrow or earn fee | Nobody | From the next deployment, borrowing against holdings and earning interest on idle USDC carry no Stackday fee. The contracts can still hold such a fee (capped at 0.2 percent); the next deployment sets both to 0 (script/Deploy.s.sol) | Until the redeploy the live testnet charges 0.1 percent a year on loans and 0.1 percent a year of the amount earning, taken only from interest |
+| 1. Recurring buy fee | The person investing | 0.1 percent of the USDC that a recurring plan puts into assets (an every payday plan, or a recurring buy). One-time buys, limit orders and take profit are free. Fixed in the contract, cannot be changed, never charged on salary paid out | Built and live: the testnet contracts charge 0.1 percent (10 bps, read on chain from Payroll and SipRouter). The app reads the fee from the contracts |
+| 2. Private payroll fee | The business | 0.1 percent of what a business actually pays privately in a payday, on top of salaries. Employees receive their full pay. Paid as one confidential (Fairblock) transfer per payday after the salaries, so the fee amount is encrypted too, and rounded up to the next whole cent (web/lib/payrollFee.ts). No fee on adding money to a private balance, withdrawing, collecting or any private transfer outside payroll. Collected by the app, not on chain: paying through Fairblock directly avoids it | Built. Shown on Pay the team as "Stackday fee, 0.1% of private payroll". A fee that cannot be paid yet is kept as unpaid and collected with a later payday; it never blocks pay. The testnet fee wallet (the demo wallet) has a Fairblock account, so the fee can be received |
+| No borrow or earn fee | Nobody | Borrowing against holdings and earning interest on idle USDC carry no Stackday fee. The contracts can hold such a fee (capped at 0.2 percent); the deploy script sets both to 0 (script/Deploy.s.sol) | Live: the testnet contracts charge 0 on both (read on chain) |
 | Later ideas | | A business subscription, a Stackday-curated Morpho lending vault, a Themes plan | Not built, after the competition |
 
 Rough sizes. Take a business with 20 employees paid 3,000 USDC a month, each investing 15 percent:
@@ -68,45 +68,46 @@ Test files sit next to the code they test, named `*.test.ts`, and import it with
 
 Everything in src/mocks/Mocks.sol is a mock for testnet and tests only: the asset tokens (MockStockToken, testnet stand-ins for the Coinbase tokenized stocks, the fund tokens, gold, cbBTC and WETH), their prices (MockPriceFeed, set by the demo wallet, not live), the exchange for buys (MockSwapAdapter, which trades at the feed price; the real SlipstreamSwapAdapter is for Base mainnet only), the sell desk (MockSellDesk, buys mock assets back for test USDC so the chat can demo selling), the interest venue (MockYieldVault) and USDC (MockUSDC, local tests only).
 
-Real on testnet: the Morpho markets (Morpho's own contract on Base Sepolia, with markets Stackday created and funded with test USDC), Circle test USDC, Fairblock confidential transfers for private pay, GiftBox and the rest of Stackday's own contracts. The mocks have an owner so stress scenarios can be triggered. Payroll, SipRouter, GiftBox, VaultFactory, EmployeeVault and the adapters have no owner. The mock tokens pay no dividends.
+Real on testnet: the Morpho markets (Morpho's own contract on Base Sepolia, with markets Stackday created and funded with test USDC), Circle test USDC, Fairblock confidential transfers for private pay, GiftBox, LimitOrders and the rest of Stackday's own contracts. The mocks have an owner so stress scenarios can be triggered. Payroll, SipRouter, GiftBox, LimitOrders, VaultFactory, EmployeeVault and the adapters have no owner. The mock tokens pay no dividends.
 
 Price charts (Invest page and Holdings) show REAL market prices of the real assets (for example Apple on Nasdaq, BTC/USD on Coinbase), drawn by TradingView's free widgets. They are for reference only: buys, loans and health on testnet use the mock price feeds above, and the page says so next to every chart.
 
 ## Live on Base Sepolia (testnet)
 
-Deployed November 19, 2026 (thirteenth deployment: the S&P 500 fund token can now be borrowed against at 77 percent, issue #65; 15 assets, 9 of them can be borrowed against). Machine-readable copy: deployments/base-sepolia.json. Earlier deployments are retired and kept in deployments/base-sepolia-v1-retired.json to deployments/base-sepolia-v12-retired.json.
+Deployed December 2, 2026 (fourteenth deployment: new fees 0.1 percent on recurring buys and none on borrowing or earning, GiftBox, mock sell desk and LimitOrders; PR #128; 15 assets, 9 of them can be borrowed against). Machine-readable copy: deployments/base-sepolia.json, plus deployments/base-sepolia-limit-orders.json for LimitOrders. Earlier deployments are retired and kept in deployments/base-sepolia-v1-retired.json to deployments/base-sepolia-v13-retired.json.
 
-Source code of every contract below is verified on Sourcify: https://repo.sourcify.dev/84532/ADDRESS
+Source code can be checked on Sourcify once each contract is verified (the founder verifies every deployment): https://repo.sourcify.dev/84532/ADDRESS
 
 Stackday contracts (real, no owner):
 
 | Contract | Address |
 |---|---|
-| Payroll | 0x775d1C133ef6883B36F2A33A89fa0a72f2DC097a |
-| SipRouter | 0xec1BEDf89991b53E2F08B2835CF5C14cE6335586 |
-| GiftBox (added November 25, 2026, issue #77) | 0x190A4F54AAC173F4386823AC5709b8689849C8E1 |
-| VaultFactory | 0x70dceeAe63FFae58D5BDCF8Bd8002bd3c38aa7CC |
-| EmployeeVault (code every vault uses) | 0x1f9A84A7f9B0bCb90fE9eFED36d0a29301842F35 |
-| Price adapter | 0xCfC6d5232870408F89D04a15Eb8Fa08C3f0332a9 |
-| Interest adapter (ERC-4626) | 0x81Aa043a62716B9F0248F02247cCB7B6307607D5 |
-| Morpho lending adapter, mAAPL | 0xF4B614bB43807C55a060Eb0Aa22b16A6946bc853 |
-| Morpho lending adapter, mNVDA | 0xAC4e19c5E67b9869c22337AeE8b03178F8D21c7c |
-| Morpho lending adapter, mcbBTC | 0x7Ed1237762f618290baaaa43912A920712a8b01E |
-| Morpho lending adapter, mWETH | 0x59E15768B832ea06F2cA49d53472adDe11433502 |
-| Morpho lending adapter, mGOOGL | 0x8B6A4d7dA7777C3E4E4b7b22C05256A03eAd7614 |
-| Morpho lending adapter, mMETA | 0x42bA2eC843415039f97aE79fECF167d3f42604E3 |
-| Morpho lending adapter, mSPCX | 0x7FC4a2F3F11639c6634d1D6e26F2970A04b01260 |
-| Morpho lending adapter, mPAXG | 0x1fAF039C52e6f2C135b5fEE0dcCF154a58928269 |
-| Morpho lending adapter, mSPX | 0xF4E4b19472BBA61cAee4232E7cf8cDd3447b57f1 |
-| Price oracle for Morpho, mAAPL | 0x9883bd4f6902EfeBb31bA52D02FD50f5E19dA13a |
-| Price oracle for Morpho, mNVDA | 0x90f68dAcE49166237d1f722268F7570d75dBDDc3 |
-| Price oracle for Morpho, mcbBTC | 0xF81368237FC39ed3566A4f319e315991b5005e46 |
-| Price oracle for Morpho, mWETH | 0xC10f3248C8Db864B19358B3E1a59447BaCe0bdea |
-| Price oracle for Morpho, mGOOGL | 0xDCCA0eaAA8218a6a8f859D3131eC5EaFbc8fB245 |
-| Price oracle for Morpho, mMETA | 0xDc7E7dC2134350890095d79Eb7766FC2fd638816 |
-| Price oracle for Morpho, mSPCX | 0x15725147d11F0053984e840cFC122be439702E92 |
-| Price oracle for Morpho, mPAXG | 0xCB5b1E9573b0314B5f79BFfA05465a9B4c4BdaBB |
-| Price oracle for Morpho, mSPX | 0xF35Dc525174f7ED53Fcb2AD5f8C3eFBF7103907C |
+| Payroll | 0x9765224CD72EE2a859333aD84CBF1Bf4893f0208 |
+| SipRouter | 0xcB510fD1f5d4994551C47362950277117De99035 |
+| GiftBox (issue #77) | 0xB86Bad866cd566a3F687c6F2fc8cb57b62C5Ed54 |
+| LimitOrders (limit buys, limit sells, take profit; issue #109) | 0x13813A504c1861D2c8ca23Df2ed31083902073FC |
+| VaultFactory | 0x645C715945f2152dc0F360Fe3C8deAE10Dc461d7 |
+| EmployeeVault (code every vault uses) | 0x258d7BAFDD1db21AC458f700624C8B8cd3272827 |
+| Price adapter | 0x66F3c08113a6bc276645bF1531E0AA75333899f5 |
+| Interest adapter (ERC-4626) | 0x13483E1742d11a13B9744F861b31B2a66C30100e |
+| Morpho lending adapter, mAAPL | 0x6dBc03f96B4f0D74c27d83C74De68D796df0E1C3 |
+| Morpho lending adapter, mNVDA | 0x1525C86dd7c0993f84C6ff3e69e83362E3429ADC |
+| Morpho lending adapter, mcbBTC | 0xb99D4aB39fb5d7D29a3d01d661050fE8503b250f |
+| Morpho lending adapter, mWETH | 0xE56EAd2Cc48a0bC1a27f07c4A3a698900CaD4605 |
+| Morpho lending adapter, mGOOGL | 0x99CdeaeD51B38893cFeC17E14023741dAD080964 |
+| Morpho lending adapter, mMETA | 0xe3C57B4233cDE5C734f5Ea5b831B64C741444567 |
+| Morpho lending adapter, mSPCX | 0xC8758C5e06FEB5187e2DAdc889B83031B242929B |
+| Morpho lending adapter, mPAXG | 0xB16245E4F9061B9BB5065ec611d095BC242a4D19 |
+| Morpho lending adapter, mSPX | 0x449F661FaAE8b42D9935114195fDAD16C1c031F6 |
+| Price oracle for Morpho, mAAPL | 0x4561B0fbfA491ca35fd59FB151833A641BC6f604 |
+| Price oracle for Morpho, mNVDA | 0x0a898E668ABac0bdF647F16fD6C1221DC905b023 |
+| Price oracle for Morpho, mcbBTC | 0x0776bF96d199a12d15a71ecC531BEe5461E79941 |
+| Price oracle for Morpho, mWETH | 0x9A8c1FA8B17D203D09953218f7AfAED90b2269a9 |
+| Price oracle for Morpho, mGOOGL | 0x6540d351A066a802db2f380e4c867571Ac5a21Ec |
+| Price oracle for Morpho, mMETA | 0x075e1E6B6F67Ae3daB0594Bce9879Fa4c297b533 |
+| Price oracle for Morpho, mSPCX | 0x2809e11D8568A866D4217bd15a40817F991c93D0 |
+| Price oracle for Morpho, mPAXG | 0x0D6AF0C5888882d7b9B2F19f37dD38937153d2c2 |
+| Price oracle for Morpho, mSPX | 0x3b5253925a07a552911775d710C07E120Ab3080c |
 
 Existing protocols used as they are (real):
 
@@ -116,96 +117,96 @@ Existing protocols used as they are (real):
 | Morpho interest rate model | 0x46415998764C29aB2a25CbeA6254146D50D22687 |
 | USDC (Circle test USDC) | 0x036CbD53842c5426634e7929541eC2318f3dCF7e |
 
-The exact lending markets (Morpho, USDC loan, created by the Stackday deploy script, funded with 4 test USDC each). The liquidation limits match the main real markets on Base for each kind of asset:
+The exact lending markets (Morpho, USDC loan, created by the Stackday deploy script, funded with 2 test USDC each). The liquidation limits match the main real markets on Base for each kind of asset:
 
 | Market | Liquidation limit | Morpho market id |
 |---|---|---|
-| mAAPL / USDC | 62.5% | 0xd8388681e7c23ca9d20308e39226dda114aeecffb926be5227d8102fa0862590 |
-| mNVDA / USDC | 62.5% | 0x9efbf11ff71a1d8534d34b006584cc120f12df77af1029e9f4df5c927d9eb3ed |
-| mcbBTC / USDC | 86.0% | 0xe46c8729f8c5d99b11e77e483edb6265a08cf4706243ff98b4d8bc6b238c50b4 |
-| mWETH / USDC | 86.0% | 0x539430e60b478f86bfa3cc997585ac36b8a039c11a5d6217298cab6b318b0e9a |
-| mGOOGL / USDC | 77.0% | 0x2b16dcacee5579abdfcaa7fb99624a2a90cb697e66be7a2bf37e21876f6b52ea |
-| mMETA / USDC | 62.5% | 0xa495c26e1e46e20bf14f1cd2ac5f37a9e95466a6105ec6930d2b70e439fa0c45 |
-| mSPCX / USDC | 62.5% | 0x5cd4eba0cc50e3f97ff4d9d4e58bd0e936201042dafbdab114bf5aa2495c9d4e |
-| mPAXG / USDC | 77.0% | 0x88ada20402168a923e743611d7f6b4f4aa675e82f8a9db198b3e5324ee17af2a |
-| mSPX / USDC | 77.0% | 0xdeda227fdcfbdb602b63f87ef60e85703b59783d370277e3655ed549170ac393 |
+| mAAPL / USDC | 62.5% | 0x9bc833822dd87f2b357daed46cf3033f7c9b47d2d5062a34e1d45aeb351631bd |
+| mNVDA / USDC | 62.5% | 0x1bc3ed4e1905d559f032363fd939c03ddc75a2d02f7c4038a46321871715b23f |
+| mcbBTC / USDC | 86.0% | 0x603821bc4164089c6e8e3088aee50173147eeaded85203523f0258123946aafb |
+| mWETH / USDC | 86.0% | 0xea27158c849e7363d86f68cd65eccd53be30816ad5779807df3d61ae04dc3340 |
+| mGOOGL / USDC | 77.0% | 0xedebcf318c4e5d79fcf012dfed0bfb127313c42cdbace059e9ffa33535203baf |
+| mMETA / USDC | 62.5% | 0xaae68c9d57387db7886a271cf34c4f7ebda64cdf0489063139d25b6415d0de25 |
+| mSPCX / USDC | 62.5% | 0x2a77e7d499b399431276788a2651610b98f7a805953c427460133fff1be50373 |
+| mPAXG / USDC | 77.0% | 0xb9b283df62e68aaf9238fdb924cffedee7965fd1db65d1c2f6802a19e6162158 |
+| mSPX / USDC | 77.0% | 0x689dd5cbd3bdf1c233cfc3228b1e2cb70cc62e664978df44caa73e2725608993 |
 
 MOCKS (testnet stand-ins, owned by the demo wallet so stress scenarios can be triggered):
 
 | Mock | Address |
 |---|---|
-| mAAPL mock token, stands in for AAPLc (Apple stock) | 0x033BF490C18977bC8a36Bebc84973641888C1F7b |
-| mAAPL mock price feed | 0x56A29FD3C62e60F84c3514DbC9EA4C58eD857256 |
-| mNVDA mock token, stands in for NVDAc (NVIDIA stock) | 0x6da36D1b444210439cDE57fe9a796fCd5cD311A5 |
-| mNVDA mock price feed | 0x6A462aec293D9E4a3021a40d5cB9399367Bc7a0a |
-| mcbBTC mock token, stands in for cbBTC (Coinbase Wrapped BTC) | 0xB8e674589afDD5F594a2e4905d9c8eA018E901A8 |
-| mcbBTC mock price feed | 0x64C228BA4d64F0Bb028f1e43fD19E26e52Ad8Ce6 |
-| mWETH mock token, stands in for WETH (Ether) | 0x02486aaD379C84731995cB4ccCd20F435a5c81A8 |
-| mWETH mock price feed | 0x0Aa577AEe324CdB6f6e7dAd62AffE651476D93e7 |
-| mGOOGL mock token, stands in for GOOGLc (Alphabet stock) | 0x67af381BB44e824adfa860896f32db8444119DfA |
-| mGOOGL mock price feed | 0x86319B7a35BdA627936fc07D6e4f7AAA34060Edf |
-| mMETA mock token, stands in for METAc (Meta stock) | 0xEc956405f92F3FA9b186Eab152dD554cb7dC0E72 |
-| mMETA mock price feed | 0x4935cf833C3D29a22F00eFF411BAF014F6ACEd86 |
-| mSPCX mock token, stands in for SPCXc (SpaceX tokenized share) | 0xfc4c6dd6147aA9fbF3E916429dDC1A9048eb4D0a |
-| mSPCX mock price feed | 0x56f0dF4C5C24f7BebB1309A3b4C3171D3D718888 |
-| mPAXG mock token, stands in for PAXG (PAX Gold, one troy ounce) | 0xB7E64bbB7312588f391029296d10fCA184AD2b8E |
-| mPAXG mock price feed | 0x5Fa15b92D2e312C8b411A7234167141e04fCc247 |
-| mTSLA mock token, stands in for TSLAc (Tesla stock), invest only | 0x16098F270B5e3cD914c92b4F21F5886071ccA9E2 |
-| mTSLA mock price feed | 0xF7002A7e38F6037526f93A4ef617154BA4773C3D |
-| mAMZN mock token, stands in for AMZNc (Amazon stock), invest only | 0x1F60CD64539EC0565e4b5297c9ca3E885da5B8C8 |
-| mAMZN mock price feed | 0xeE68A689bfF1158d3810e0B8aA3aED8eC469038c |
-| mMSFT mock token, stands in for MSFTc (Microsoft stock), invest only | 0x53ca113f49861749B139F12569a8a54ce670B1Fc |
-| mMSFT mock price feed | 0xB4B62cB1615B667A1408F44280a438297dea3551 |
-| mMSTR mock token, stands in for MSTRc (Strategy stock), invest only | 0xa00cCC215A39b32c1Ee59Fd0A84476322e358D1f |
-| mMSTR mock price feed | 0x6D228E74Bab12CB775ef7fA2932c20342eeAd3C6 |
-| mAMD mock token, stands in for AMDc (AMD stock), invest only | 0x13b4a95A9697BdD33F78ccb758C895B64B19E245 |
-| mAMD mock price feed | 0xEa3877a6f06E46E5b3a62521cB58f3432D7941fa |
-| mSPX mock token, stands in for deSPXA (S&P 500 fund token) | 0xc556dfeeE6249632899CA9d9A5E9144f48e26C76 |
-| mSPX mock price feed | 0x3a3F65a17be17e20AaDc28a27D0f731dBa7eeedd |
-| mSGOV mock token, stands in for wtSGOV (0-3 month US Treasuries), invest only | 0x9220a5479374F66554dAda74b36c3B947A8948D1 |
-| mSGOV mock price feed | 0xF51f978F6F2a44e53196B16286b866C770FcA4FD |
-| Mock exchange | 0x1361D307e06c3bAfc800727059F8AA02a45830fC |
-| Mock sell desk (buys mock assets back for test USDC) | 0xcDa9B568358c442FBB1Acf653Db19880a300dE87 |
-| Mock interest vault | 0x0541efCf235dF6e8d501B8FeF47b30721e242adb |
+| mAAPL mock token, stands in for AAPLc (Apple stock) | 0x563f78B55f7542A0F27BcEe2d0Db97B235cb4A0c |
+| mAAPL mock price feed | 0x0081778dD5FB920bdb804574DC698a83fae93c68 |
+| mNVDA mock token, stands in for NVDAc (NVIDIA stock) | 0x1Ac3d9feA0f157f1ba3757F9AE0f5C3802604e8f |
+| mNVDA mock price feed | 0x49a01173545C2F825b698747FeB4253Ae86C0605 |
+| mcbBTC mock token, stands in for cbBTC (Coinbase Wrapped BTC) | 0x6A2232651A1ad99b9533D37B883bfb6dad5a5867 |
+| mcbBTC mock price feed | 0xE1Ca16B1aB73CF31CCD50ffDCcE6a6369e0c1480 |
+| mWETH mock token, stands in for WETH (Ether) | 0xD0D4B84dfb9c3f027743361795925C0709568B65 |
+| mWETH mock price feed | 0xf2cA1c84cD5f13023424D4BA7974931313A6899B |
+| mGOOGL mock token, stands in for GOOGLc (Alphabet stock) | 0xEF8d8F3a1DB307068919271b3b93a00CAB09eD89 |
+| mGOOGL mock price feed | 0x287121e08AC9FEaff8BbD313F608C56939d60205 |
+| mMETA mock token, stands in for METAc (Meta stock) | 0xD4305d9bD2E8bEce0CC65d84EA5CBBD4ff890565 |
+| mMETA mock price feed | 0x4a88609e9dB4fD51D787e2de6B6b0B8Bd88E684A |
+| mSPCX mock token, stands in for SPCXc (SpaceX tokenized share) | 0x55d9D0f95ae080E8B37DBE0A022C0858117de0ed |
+| mSPCX mock price feed | 0xc08fd0EDD83299dE0737Be3CEf8EcDCDA0e74E66 |
+| mPAXG mock token, stands in for PAXG (PAX Gold, one troy ounce) | 0x6CaC1bF8f039287C902F61CadBA383045DB5f66E |
+| mPAXG mock price feed | 0x752b607Fdb5e1adF668FDE7FafbA5c2f11891799 |
+| mTSLA mock token, stands in for TSLAc (Tesla stock), invest only | 0x5AC71595667b8f256d500a8A9Af81d1D1d964942 |
+| mTSLA mock price feed | 0xB33867d7416887C1d3Ec3EbDA8b9088A5FFB7C51 |
+| mAMZN mock token, stands in for AMZNc (Amazon stock), invest only | 0xAb170e80738c89675a707eDE7d6A5836ad3c2072 |
+| mAMZN mock price feed | 0x8c7019CcDeCA2e60Cd390A2CBf9Eb4f489710510 |
+| mMSFT mock token, stands in for MSFTc (Microsoft stock), invest only | 0x03a96C0D9440A3b274d90133Bf859740785e3FE2 |
+| mMSFT mock price feed | 0x08bfeD39Ae8d6872689C06eA17938B3106c59DB4 |
+| mMSTR mock token, stands in for MSTRc (Strategy stock), invest only | 0x2031568E68EC88653EFeE11095F2be02127B49B1 |
+| mMSTR mock price feed | 0x7C65ee865ad3C9Fa233C594C81dAc3bf63692Df0 |
+| mAMD mock token, stands in for AMDc (AMD stock), invest only | 0x7b1FA3EC4927426f0A696Aa0deaEb5057BC6940E |
+| mAMD mock price feed | 0xCA98350b3ECc0552713880Cecb4DDF0D9cBe5fc0 |
+| mSPX mock token, stands in for deSPXA (S&P 500 fund token) | 0xb69D3f9c140439AC2A4E69944636fd4CA26E0B03 |
+| mSPX mock price feed | 0xB5AB9D28588d7c23a014598618AC54f59c3381c2 |
+| mSGOV mock token, stands in for wtSGOV (0-3 month US Treasuries), invest only | 0xF36e571290B9Aa019d388013da2a373537E80Df3 |
+| mSGOV mock price feed | 0xED87Ee4eA81C7ab42Ffc5497Ea58f4AC634001E6 |
+| Mock exchange | 0x551CcBb51D5f0155db23220783bb8D7c175fB088 |
+| Mock sell desk (buys mock assets back for test USDC, 10 test USDC reserve) | 0x4118Cdd7aC0Ea1f24cF611b888D980f520c0Cba2 |
+| Mock interest vault | 0xa854B8872512FA930860A9A9B15FD336745c0922 |
 
-Fees, fixed at deployment: the live testnet contracts charge 0.15 percent on recurring buys (one-time buys are free), 0.1 percent a year on the outstanding loan and 0.1 percent a year of the amount earning, taken only from interest. The next deployment sets 0.1 percent on recurring buys and 0 on borrowing and earning (founder decision November 30, 2026; plan in docs/REDEPLOY-PLAN.md). The 0.1 percent private payroll fee is collected by the app, paid by the business on top of salaries (employees receive their full pay). Fee wallet on testnet: the demo wallet 0xC0F2c3CDd7D11FC9eC388ff2B2F57d81A38190df. Shortest payroll rhythm on testnet: 60 seconds (so a schedule can be shown in a demo). On mainnet it would be 1 day.
+Fees, fixed at deployment: the live testnet contracts charge 0.1 percent (10 bps) on recurring buys and 0 on borrowing and earning (founder decision November 30, 2026). One-time buys, limit orders, take profit, gifts and withdrawals are free. On-chain fees cannot be changed and are capped in code at 0.2 percent. The 0.1 percent private payroll fee is collected by the app, paid by the business on top of salaries as one confidential Fairblock transfer per payday (employees receive their full pay). Fee wallet on testnet: the demo wallet 0xC0F2c3CDd7D11FC9eC388ff2B2F57d81A38190df, which has a Fairblock account so private payroll fees can be received. LimitOrders runs with no price age limit on testnet (limitOrdersMaxPriceAge 0), because the mock feeds only move when the demo wallet changes them. Shortest payroll rhythm on testnet: 60 seconds (so a schedule can be shown in a demo). On mainnet it would be 1 day.
 
-### The judges' sequence on testnet (November 14, 2026)
+### The judges' sequence on testnet (December 2, 2026)
 
-Run on the previous (third) deployment, addresses in deployments/base-sepolia-v3-retired.json. The contracts were redeployed on November 16 (more assets, then manual locking), and the end to end script (payday, claim into mAAPL, borrow from Morpho, repay, withdraw) passed again on the new deployment.
+Run on the current (fourteenth) deployment, addresses above. It first ran on November 14, 2026 on the third deployment (deployments/base-sepolia-v3-retired.json); the table below is the run on the current contracts.
 
 Deposit, borrow, repay, withdraw, with a stress scenario, in the mAAPL / USDC market on Morpho. One test wallet played employer, employee and demo operator. Raw output: deployments/judge-sequence.txt.
 
 | Step | Transaction |
 |---|---|
-| 0. Employee sets emergency rule (health <= 1.5 -> 50% of salary) | https://sepolia.basescan.org/tx/0x3ed88dce81554f7b49fcf12aa6d5e4462805457b6a0dc532c651ea1ecf8df82d |
-| 1a. Employer approves USDC | https://sepolia.basescan.org/tx/0x40170f5032c6a6c7309f1d338fe754186e569005e59cdfb8e4486246049a81bd |
-| 1b. Employer runs payroll (5 USDC salary) | https://sepolia.basescan.org/tx/0x2bc49b6158be97588680b88c19b45ac9ec7c47c1902faa66ab8a3440ecaec43a |
-| 2. DEPOSIT: employee claims, 40% SIP buys mAAPL into the vault | https://sepolia.basescan.org/tx/0xccf036fcbed94c6331c2f52c1b5f3db4a626d563d8957eeaa59775c6b7a0cfba |
-|  | Result: vault 0x04e2a64Ce433d7242c13BBd392EBE96E55a6b7b0 holds 558823 mAAPL (8 decimals) |
-| 3. BORROW: vault posts the stock and borrows 0.60 USDC from Morpho | https://sepolia.basescan.org/tx/0xc73e7de9aefa784ab635e26bc290bcadca27963672354edd79134d006a4fedc7 |
-|  | Result: loan health 2078121666666666666 (1e18 = liquidation line) |
-| 4a. STRESS: overnight gap, mock price drops 30% (357 -> 249.90) | https://sepolia.basescan.org/tx/0xe75f7636f95a3fcf8f839330e584a68ea1b82666080531b16f7fd2e96ecb1936 |
-|  | Result: loan health after the gap 1454685000000000000, emergency rule active: true |
-| 4b. Employer runs the next payroll (4 USDC) | https://sepolia.basescan.org/tx/0x701e31ab58815e6068ad504386ae0a24558d09f3b05f87c5ec31eba895a7710a |
-| 4c. EMERGENCY RULE: payday while the loan is risky, 50% of salary buys stock for collateral | https://sepolia.basescan.org/tx/0x4c69be3ddfb9bc8e9a4ea39d0dbab46a80b8a678582f8ec96fb7b7a35d2fdda6 |
-|  | Result: collateral went from 558823 to 1357142, loan health now 3532808333333333333 |
-| 4d. STRESS: transfers of the mock stock are paused | https://sepolia.basescan.org/tx/0x5602000a8833f7bebe2024c184020b9bc50f4e52d59ccb07662fbc4ad0af9762 |
-| 4e. Approve USDC for repaying | https://sepolia.basescan.org/tx/0x63c0a725f22e5db32c5e1541ba2d76fa5dc07c5d1ac0b3e6e7ed6941cd44b8de |
-| 4f. REPAY during the pause still works (0.20 USDC) | https://sepolia.basescan.org/tx/0x4f9298b0eb3ea5a608c4317dda39df6f0c4e27173d6c38f413514e7605de7935 |
+| 0. Employee sets emergency rule (health <= 1.5 -> 50% of salary) | https://sepolia.basescan.org/tx/0x76854ca69ae15605cb4a973d55f8f218e0c46dc57383f6b15e4950bc713a7cf4 |
+| 1a. Employer approves USDC | https://sepolia.basescan.org/tx/0xb04a8930d91256abae6d423787b1eca0d1afab33ebc5c4599879023c0320b6d3 |
+| 1b. Employer runs payroll (5 USDC salary) | https://sepolia.basescan.org/tx/0xe1ab8d779ce38959bae37b532eb39f8ce6d9bfbd931976cf594fdc8f0eaf82c5 |
+| 2. DEPOSIT: employee claims, 40% SIP buys mAAPL into the vault | https://sepolia.basescan.org/tx/0xc34e213b069a204ad439abc2b8da9eff1781573a72e8d4c65a5e59eb8297e734 |
+|  | Result: vault 0x4693Ad18d85b9CEf0A7BF951d98B2D5DF6718771 holds 560224 mAAPL (8 decimals) |
+| 3. BORROW: vault posts the stock and borrows 0.60 USDC from Morpho | https://sepolia.basescan.org/tx/0xa54e2a8f38af0445f61556a839b8d2a88404456076ca1e336d86ecc85ab4fc9a |
+|  | Result: loan health 2083331666666666666 (1e18 = liquidation line) |
+| 4a. STRESS: overnight gap, mock price drops 30% (357 -> 249.90) | https://sepolia.basescan.org/tx/0x3108ca2ae24e63192427a821d36855187d67849a0773b1ac47fb1f4167287c5d |
+|  | Result: loan health after the gap 1458331666666666666, emergency rule active: true |
+| 4b. Employer runs the next payroll (4 USDC) | https://sepolia.basescan.org/tx/0x269b8857b1bcd505bf4f358e552ba791313d10273120bfd7d4e47ba88592cb55 |
+| 4c. EMERGENCY RULE: payday while the loan is risky, 50% of salary buys stock for collateral | https://sepolia.basescan.org/tx/0xeee2b5038526180a4aaf4dd2f31f365b9c80f839b10ac95a33937832bb416499 |
+|  | Result: collateral went from 560224 to 1359743, loan health now 3539580000000000000 |
+| 4d. STRESS: transfers of the mock stock are paused | https://sepolia.basescan.org/tx/0xdf4cb679609fb9315de0a876e2d0dcd2a0f9eab9517f217c80f23dccad97ac48 |
+| 4e. Approve USDC for repaying | https://sepolia.basescan.org/tx/0xff629b55ed1cfc4e2a517a7e72f46983af18b64955c29419880ce8d706983065 |
+| 4f. REPAY during the pause still works (0.20 USDC) | https://sepolia.basescan.org/tx/0x4eb34a9d8f46d7e94fc7b6d17e3754fc093bf3d569813f6b37fe2bf6fbc02205 |
 |  | Result: checked: taking collateral out during the pause is refused |
-| 4g. Transfers resume | https://sepolia.basescan.org/tx/0x3686781887d7fbe78d1aa3e2693665789407cc714692f313b5954257776b0454 |
-| 4h. Price recovers to 357 | https://sepolia.basescan.org/tx/0x9763837de2d61477ad547526f396ceeea8bd2e0ca8538948ede0aa798901648e |
-| 5. REPAY: the whole loan | https://sepolia.basescan.org/tx/0x782db8aa87d0afae19de2081f9d5a7b6f1a2710efbdf7dc5abfcc0165c895b66 |
-| 5b. Remove the USDC allowance | https://sepolia.basescan.org/tx/0x95c5e699cae3a5797a7643bf2b62dc7d4ba26a828ee4084e055df7b3de50d6a6 |
-| 6. WITHDRAW: all stock back to the wallet | https://sepolia.basescan.org/tx/0xd1f0fcdc68bbdd7d00c88703e4169ed3a3ad684385cdcde9a5db4a46dae4fb8f |
-|  | Result: final: debt 0, collateral 0, wallet mAAPL 1357142 |
+| 4g. Transfers resume | https://sepolia.basescan.org/tx/0x0944a499e0ea728ef3177fff98fee2c86d26881e890d596eed5d37184dd76f54 |
+| 4h. Price recovers to 357 | https://sepolia.basescan.org/tx/0xd7731da8446b978412dabe73c79315d2865d18c91472d9e8b5598fdbf5b2f6f8 |
+| 5. REPAY: the whole loan | https://sepolia.basescan.org/tx/0x7cbf594f248ef20b3df0dcf061e79de2534bbdabcd2fce6c9eecaa9a3375b3a1 |
+| 5b. Remove the USDC allowance | https://sepolia.basescan.org/tx/0xaf77a725128b916fb8855fffc08022fa3a4d94ca73c377b6fcb3c7fbec69bc76 |
+| 6. WITHDRAW: all stock back to the wallet | https://sepolia.basescan.org/tx/0x3492a54ec7f62673f1a3deb6309a6f43c8938462d97fc97eacf1491d81eadd8c |
+|  | Result: final: debt 0, collateral 0, wallet mAAPL 1359743 |
 
 Numbers in the results use raw units: the stock token has 8 decimals, and loan health is scaled so that 1000000000000000000 is the liquidation line.
 
 ### Recurring payroll on testnet (November 14, 2026)
 
-The employer funds the treasury once, starts a schedule, and two paydays are released a minute apart. Raw output: deployments/schedule-demo.txt.
+The employer funds the treasury once, starts a schedule, and two paydays are released a minute apart. Run on an earlier deployment that is now retired, so the transactions point to old contracts. Raw output: deployments/schedule-demo.txt.
 
 | Step | Transaction |
 |---|---|
@@ -349,7 +350,7 @@ Not fixed, known limitations:
 
 - No independent audit. Do not use with real money.
 - A stranger can send tiny "paydays" to an address. They cannot take or block anything, but they add entries to that address's payday list. The app looks at the latest 60 entries, so heavy spam could hide an older unclaimed salary from the screen (it stays claimable).
-- A recurring payroll does not pay itself. Someone has to press the button when a payday is due: the employer, the employee, or the app's trigger bot (/api/keeper, a Vercel cron on weekdays at 16:00 UTC, which needs CRON_SECRET and KEEPER_PRIVATE_KEY set in Vercel; a GitHub Actions trigger can call it every 15 minutes once the founder adds the KEEPER_URL and KEEPER_SECRET repository secrets). Until someone does, the payday waits.
+- A recurring payroll does not pay itself. Someone has to press the button when a payday is due: the employer, the employee, or the app's trigger bot (/api/keeper, called by a Vercel cron on weekdays at 16:00 UTC and by a GitHub Actions trigger, .github/workflows/keeper.yml, every 15 minutes; both are on). GitHub runs scheduled jobs on a best-effort basis, so a run can start late or be skipped; the weekday Vercel cron and Run now are the fallback. Between runs, a due payday waits.
 - If the treasury is short, a due payday waits. Employees are not guaranteed future paydays: nothing is locked in advance.
 - The emergency rule only acts when a salary is claimed. It is not automatic protection between paydays.
 - The mainnet exchange adapter buys from a single Aerodrome pool and has only been tested with a stock token. BTC and ETH on mainnet would need their own pools configured.
@@ -358,5 +359,5 @@ Not fixed, known limitations:
 - Morpho, the interest venue, USDC and the price feeds are outside code that Stackday depends on.
 - The 180-day take-back lets an employer recover a salary that was never claimed.
 - The account database is a normal web service. Names, team lists (including salaries the employer typed in) and attendance stored there are only as private as that database and its keys.
-- Limit orders (src/LimitOrders.sol, not deployed yet): each order's price floor is fixed when it is placed. On testnet the routes are mocks at the feed price, so nothing can be taken. On mainnet, a take profit that is reached, or a limit sell triggered long after the price ran past the limit, could be sandwiched by whoever triggers it, up to the gap between the floor and the market. The floor needs tightening before any mainnet use (see the contract notes).
+- Limit orders (src/LimitOrders.sol, deployed on the testnet December 2, 2026): each order's price floor is fixed when it is placed. On testnet the routes are mocks at the feed price, so nothing can be taken. On mainnet, a take profit that is reached, or a limit sell triggered long after the price ran past the limit, could be sandwiched by whoever triggers it, up to the gap between the floor and the market. The floor needs tightening before any mainnet use (see the contract notes).
 - On testnet the demo wallet owns the mocks, so it can change prices, pause the mock tokens and mint them. That is deliberate and is not part of the real contracts.

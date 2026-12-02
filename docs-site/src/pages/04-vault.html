@@ -65,10 +65,10 @@
   <p>You can withdraw to any address at any time. If the free balance is not enough, the vault unlocks collateral automatically, as far as the loan allows. Once a loan is repaid, everything can come out.</p>
 
   <h3>Earn interest on idle USDC</h3>
-  <p>USDC sitting in your vault can be put to work in an interest vault (a standard ERC-4626 vault, such as a Morpho vault). <em>Earn</em> uses USDC already in the vault first, then takes the rest from your wallet. <em>Stop earning</em> brings it back. There is no Stackday earn fee from the next deployment. Until that redeploy the live testnet charges 0.1% a year of the amount earning, taken only out of the interest, never the deposit. On testnet the interest venue is a mock and is labelled as such; a real Morpho vault was tested on a copy of Base mainnet.</p>
+  <p>USDC sitting in your vault can be put to work in an interest vault (a standard ERC-4626 vault, such as a Morpho vault). <em>Earn</em> uses USDC already in the vault first, then takes the rest from your wallet. <em>Stop earning</em> brings it back. There is no Stackday earn fee: the live testnet contracts set it to 0. On testnet the interest venue is a mock and is labelled as such; a real Morpho vault was tested on a copy of Base mainnet.</p>
 
   <h3>What the Portfolio page shows</h3>
-  <p>Holdings (free and locked, with their value), your plans, loans and their health, and <strong>Total invested</strong>: the lifetime USDC you put in through buys and payday shares, kept on chain by SipRouter and Payroll, next to what it is worth now and the change.</p>
+  <p>Holdings (free and locked, with their value), your plans, loans and their health, and your net worth. SipRouter and Payroll still keep <strong>Total invested</strong> on chain (the lifetime USDC you put in through buys and payday shares), but the page no longer shows a "change on $X invested" line: it counted only buys and payday shares, so it was wrong after limit orders, take profit and sells.</p>
 
   <h2>Edge cases and limits</h2>
   <ul>

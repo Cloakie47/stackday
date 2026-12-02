@@ -161,9 +161,20 @@ test("chat fees come from the contracts, with the deployment file only for a rea
   const weekly = buildPlan({ action: "recurring_buy", params: { asset: "mNVDA", usdc: "10", every: "weekly", weeks: 4 } } as Intent, ctx({ fees: after })) as Plan;
   assert.match(weekly.fee, /^0\.1% on each buy: 0\.01 USDC per buy/);
   const borrow = buildPlan({ action: "borrow", params: { asset: "mNVDA", usdc: "5", risk: "mid" } } as Intent, ctx({ fees: after, positions: positions({ mNVDA: { idle: tokens(1, 8) } }) }));
-  if ("fee" in borrow) assert.match(borrow.fee, /^0% a year/);
+  // No borrow or earn fee on chain: no "0% a year" Stackday fee anywhere, just "No Stackday fee".
+  if ("fee" in borrow) assert.match(borrow.fee, /^No Stackday fee\./);
   assert.match(explanations(after).fees, /Recurring buys: 0\.1%/);
-  assert.match(explanations(after).fees, /Borrowing: 0% a year/);
+  assert.match(explanations(after).fees, /Borrowing: no Stackday fee/);
+  assert.match(explanations(after).fees, /Earning interest on idle USDC: no Stackday fee/);
+  assert.match(explanations(after).fees, /Private payroll: .*0\.1%/);
+  assert.doesNotMatch(explanations(after).fees, /0% a year|three small fees/);
+  assert.match(explanations(after).earn, /No Stackday fee\./);
+  // A deployment that does charge them still says so.
+  const charged = { sip: 10n, borrow: 10n, earn: 10n };
+  const borrowCharged = buildPlan({ action: "borrow", params: { asset: "mNVDA", usdc: "5", risk: "mid" } } as Intent, ctx({ fees: charged, positions: positions({ mNVDA: { idle: tokens(1, 8) } }) }));
+  if ("fee" in borrowCharged) assert.match(borrowCharged.fee, /^0\.1% a year on the loan/);
+  assert.match(explanations(charged).fees, /Borrowing: 0\.1% a year/);
+  assert.match(explanations(charged).earn, /0\.1% a year Stackday fee/);
 });
 
 test("a \"Did you mean\" button says exactly what it types, also for an asset that cannot be borrowed against", () => {

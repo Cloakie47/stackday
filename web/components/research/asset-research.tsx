@@ -127,7 +127,7 @@ function ChartRead({ c, facts, at }: { c: ChartReadSection; facts: Fact[]; at: s
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-ink-soft">{p.detail}</p>
-                <p className="mt-0.5 text-xs text-faint">Confirmed {fmtTime(p.asOf)}</p>
+                <p className="mt-0.5 text-xs text-muted">Confirmed {fmtTime(p.asOf)}</p>
               </li>
             ))}
           </ul>
