@@ -22,7 +22,7 @@ Status: contracts are deployed on Base Sepolia (testnet) and the web app is live
 - Private pay: a business can pay salaries with Fairblock confidential transfers, so the amounts are encrypted on chain (real, not mocked, on Base Sepolia; the keys stay in each person's browser).
 - Gift boxes: send test USDC as a box of one stock, your own mix, a surprise mix or a research pick, opened into the recipient's own vault.
 - A weekly research report and a Themes tab that suggests a split of assets by theme (information, not advice).
-- Limit buys, limit sells and take profit (live on the testnet since the fourteenth deployment, December 2, 2026; the trigger bot checks for due orders every 15 minutes). No fee; USDC and holdings stay in your wallet until the order runs, and every fill lands in your own vault. On testnet, sells go to the mock sell desk.
+- Limit buys, limit sells and take profit (live on the testnet since the fourteenth deployment, December 2, 2026; the trigger bot is asked to check for due orders every 15 minutes, best effort, see Known limitations). No fee; USDC and holdings stay in your wallet until the order runs, and every fill lands in your own vault. On testnet, sells go to the mock sell desk.
 - A chat assistant, on Base Sepolia only, that answers questions about your own balances, loans and the research, and turns an order you type into a card you check and sign in your own wallet. The AI only reads and explains; the cards are built in code.
 - Optional account database (Supabase): a unique name per wallet, saved team lists, and a daily attendance check-in.
 
@@ -350,7 +350,7 @@ Not fixed, known limitations:
 
 - No independent audit. Do not use with real money.
 - A stranger can send tiny "paydays" to an address. They cannot take or block anything, but they add entries to that address's payday list. The app looks at the latest 60 entries, so heavy spam could hide an older unclaimed salary from the screen (it stays claimable).
-- A recurring payroll does not pay itself. Someone has to press the button when a payday is due: the employer, the employee, or the app's trigger bot (/api/keeper, called by a Vercel cron on weekdays at 16:00 UTC and by a GitHub Actions trigger, .github/workflows/keeper.yml, every 15 minutes; both are on). Between runs, a due payday waits.
+- A recurring payroll does not pay itself. Someone has to press the button when a payday is due: the employer, the employee, or the app's trigger bot (/api/keeper, called by a Vercel cron on weekdays at 16:00 UTC and by a GitHub Actions trigger, .github/workflows/keeper.yml, every 15 minutes; both are on). GitHub runs scheduled jobs on a best-effort basis, so a run can start late or be skipped; the weekday Vercel cron and Run now are the fallback. Between runs, a due payday waits.
 - If the treasury is short, a due payday waits. Employees are not guaranteed future paydays: nothing is locked in advance.
 - The emergency rule only acts when a salary is claimed. It is not automatic protection between paydays.
 - The mainnet exchange adapter buys from a single Aerodrome pool and has only been tested with a stock token. BTC and ETH on mainnet would need their own pools configured.
