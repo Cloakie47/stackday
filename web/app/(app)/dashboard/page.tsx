@@ -40,8 +40,6 @@ import { useFees } from "@/lib/useFees";
 import { fmtAsset, fmtHealth, fmtPct, fmtPrice, fmtUsdc, intervalLabel, until } from "@/lib/format";
 import { answerInvite, saveUsername, useAccountState, useAttendance, useLastDays, useNames } from "@/lib/useAccount";
 import { usePortfolio, type Portfolio } from "@/lib/usePortfolio";
-import { useGifts } from "@/lib/gifts/useGifts";
-import { openedGiftUsdc } from "@/lib/gifts/status";
 
 function useNow() {
   const [now, setNow] = useState(0);
@@ -260,20 +258,6 @@ function Account({ canAct, wallet }: { canAct: boolean; wallet?: string }) {
   );
 }
 
-/** Signed dollar change and percent, for "Total invested" against what it is worth now. */
-function Change({ now, putIn }: { now: bigint; putIn: bigint }) {
-  if (putIn === 0n) return <span className="text-muted">-</span>;
-  const diff = now - putIn;
-  const pct = Number((diff * 10_000n) / putIn) / 100;
-  const up = diff >= 0n;
-  return (
-    <span className={up ? "text-grow" : "text-danger"}>
-      {up ? "+" : "−"}${fmtUsdc(up ? diff : -diff)} ({up ? "+" : "−"}
-      {Math.abs(pct).toFixed(1)}%)
-    </span>
-  );
-}
-
 /** One of the large figures across the top of the page. */
 function Figure({
   label,
@@ -464,7 +448,7 @@ function LoanCard({ p, health, available, rate, known }: { p: Portfolio; health:
             <HealthMeter health={health} />
           </div>
           <div className="mt-3">
-            <Row label="Borrow rate" tip={`Morpho interest plus the ${BRAND.name} fee of ${Number(BORROW_FEE_BPS) / 100}% a year. It moves with how much of the market is lent out.`}>
+            <Row label="Borrow rate" tip={`Morpho interest${BORROW_FEE_BPS > 0n ? ` plus the ${BRAND.name} fee of ${Number(BORROW_FEE_BPS) / 100}% a year` : ""}. It moves with how much of the market is lent out.`}>
               {rate.toFixed(2)}% a year, variable
             </Row>
             <Row label="Available to borrow">
@@ -500,10 +484,6 @@ export default function DashboardPage() {
   const cashKnown = !viewer.address || p.known.vault;
   const totalsKnown = holdingsKnown && cashKnown;
   const health = holdingsKnown ? healthNum(basket.health) : undefined;
-  // An opened gift bought stock into the vault: count it as money put in, or it would show as a gain.
-  const gifts = useGifts(viewer.address);
-  const giftsIn = openedGiftUsdc(gifts.received);
-  const putIn = p.totalPutIn + giftsIn;
   const debtSum = p.positions.reduce((a, x) => a + x.debt, 0n);
   const morpho = debtSum > 0n ? p.positions.reduce((a, x) => a + apyPpm(x.ratePerSecond) * Number(x.debt), 0) / Number(debtSum) / 10_000 : 0;
   const rate = morpho + Number(BORROW_FEE_BPS) / 100;
@@ -559,17 +539,8 @@ export default function DashboardPage() {
           label="Net worth"
           tip="Assets plus cash in your vault, minus your loan."
           value={viewer.address ? totalsKnown && !loading ? <Money value={netWorth} dimCents /> : money(netWorth, totalsKnown) : <DimCents text="$0.00" />}
-          sub={
-            holdingsKnown && !gifts.failed && !gifts.loading && putIn > 0n ? (
-              <>
-                <Change now={p.totalAssetValue} putIn={putIn} /> on{" "}
-                <LabelTip
-                  label={`$${fmtUsdc(putIn)} invested${giftsIn > 0n ? ` (incl. $${fmtUsdc(giftsIn)} of gifts)` : ""}`}
-                  tip="USDC you put in through buys and payday shares, before fees, plus gifts you opened. It never goes down, so assets you withdraw show as a loss here."
-                />
-              </>
-            ) : undefined
-          }
+          /* The "change on $X invested" line is hidden: it counted only buys and payday shares, so it was wrong
+             after limit orders, take profit and sells (proceeds land as vault cash). Founder decision, December 2, 2026. */
         />
         <Figure label="Assets" value={money(p.totalAssetValue, holdingsKnown)} sub={holdingsKnown ? `${held.length} ${held.length === 1 ? "asset" : "assets"} in your vault` : "Could not load"} />
         <Figure label="Loan" value={money(p.totalDebt, holdingsKnown)} sub={!holdingsKnown ? "Could not load" : p.totalDebt > 0n ? `USDC at ${rate.toFixed(2)}% a year` : "No loan open"} />

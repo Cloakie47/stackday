@@ -69,10 +69,13 @@ const fee = (bps: bigint) => fmtPct(bps);
  */
 export const explanations = ({ sip: SIP_FEE_BPS, borrow: BORROW_FEE_BPS, earn: EARN_FEE_BPS }: FeeBps = FILE_FEES): Record<ExplainTopic, string> => ({
   fees: [
-    "Stackday charges three small fees, each fixed when the contracts were deployed and capped in code at 0.2%. Nobody can change them.",
-    `1. Recurring buys: ${fee(SIP_FEE_BPS)} of the USDC each recurring buy or payday share puts into an asset. One-time buys are free.`,
-    `2. Borrowing: ${fee(BORROW_FEE_BPS)} a year on the amount you owe, built up by the second and paid when you repay, before the loan. You receive the full amount you borrow. If a loan is liquidated, the unpaid fee is dropped.`,
-    `3. Earning interest on idle USDC: ${fee(EARN_FEE_BPS)} a year of the amount earning, taken only out of the interest.`,
+    "Stackday's on-chain fees are fixed when the contracts are deployed and capped in code at 0.2%. Nobody can change them.",
+    `Recurring buys: ${fee(SIP_FEE_BPS)} of the USDC each recurring buy or payday share puts into an asset. One-time buys, limit orders, take profit and gifts are free.`,
+    BORROW_FEE_BPS > 0n
+      ? `Borrowing: ${fee(BORROW_FEE_BPS)} a year on the amount you owe, built up by the second and paid when you repay, before the loan. You receive the full amount you borrow. If a loan is liquidated, the unpaid fee is dropped.`
+      : "Borrowing: no Stackday fee. You receive the full amount you borrow.",
+    EARN_FEE_BPS > 0n ? `Earning interest on idle USDC: ${fee(EARN_FEE_BPS)} a year of the amount earning, taken only out of the interest.` : "Earning interest on idle USDC: no Stackday fee.",
+    "Private payroll: a business that pays salaries privately pays a 0.1% fee on top of those salaries, as one private transfer per payday. Employees receive their full pay.",
     "Stackday never charges salary paid out and never takes money from a vault or from collateral. The lending market charges its own variable interest on loans.",
   ].join("\n"),
   borrowing: [
@@ -90,7 +93,9 @@ export const explanations = ({ sip: SIP_FEE_BPS, borrow: BORROW_FEE_BPS, earn: E
   earn: [
     "Idle USDC in your own vault can earn interest. On testnet the interest venue is a MOCK standing in for a Morpho vault on mainnet.",
     "Putting USDC to work uses USDC already in your vault first, then takes the rest from your wallet. It stays in your vault's name only.",
-    `Interest is variable and not guaranteed. ${fee(EARN_FEE_BPS)} a year Stackday fee, taken only out of the interest, never from what you put in.`,
+    EARN_FEE_BPS > 0n
+      ? `Interest is variable and not guaranteed. ${fee(EARN_FEE_BPS)} a year Stackday fee, taken only out of the interest, never from what you put in.`
+      : "Interest is variable and not guaranteed. No Stackday fee.",
     "You can take it back any time: all of it with its interest, or part of it, to your wallet.",
   ].join("\n"),
   sending: `You can send USDC or an asset to another person: to their Stackday ID or username, or to a 0x address you type yourself. At most ${SEND_CAP_USDC} test USDC in value per card. Stock sent to a Stackday user goes into their own vault; stock sent to a plain address leaves Stackday. Sends cannot be undone, so check the name or the full address before you confirm.`,
