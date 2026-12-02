@@ -16,7 +16,7 @@ Confidentiality reference for the next step: https://docs.fairblock.network/ct/h
 
 ## COMPETITION
 
-Name: Stocks Maxxing (Base). Deadline: December 5, 2026. Build phase started November 13, 2026.
+Name: Stocks Maxxing (Base). Deadline: December 12, 2026 (base.org/stocksmaxxing, checked December 2, 2026; first announced as December 5). Build phase started November 13, 2026.
 Page: https://base.org/stocksmaxxing
 Rules: https://base.org/stocksmaxxing/rules
 Stock tokens on Base: https://base.org/stocks
