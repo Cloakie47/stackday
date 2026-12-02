@@ -5,14 +5,14 @@
 
   <div class="plain">
     {{PLAIN}}
-    <p>These are the exact programs Stackday runs on the Base Sepolia test network, and where to find them. Click an address to see it on the block explorer. The source code of the Stackday contracts is verified on Sourcify, so anyone can check that what runs is what is published.</p>
+    <p>These are the exact programs Stackday runs on the Base Sepolia test network, and where to find them. Click an address to see it on the block explorer. Once the founder verifies a deployment's source code on Sourcify, anyone can check that what runs is what is published.</p>
   </div>
 
   <h2>Stackday contracts (real, no owner)</h2>
   <!--@core-->
   <div class="table-wrap"><table><thead><tr><th>Contract</th><th>What it does</th><th>Address</th></tr></thead><tbody><tr><td>LimitOrders</td><td>Limit buys, limit sells and take profit; no owner, no fee, no price age limit on testnet (limitOrdersMaxPriceAge 0)</td><td><a class="addr" href="https://sepolia.basescan.org/address/0x13813A504c1861D2c8ca23Df2ed31083902073FC" rel="noopener" target="_blank">0x13813A504c1861D2c8ca23Df2ed31083902073FC</a></td></tr></tbody></table></div>
   <p>LimitOrders was deployed with <code>script/DeployLimitOrders.s.sol</code>, which writes its address to <code>deployments/base-sepolia-limit-orders.json</code>; <code>web/scripts/gen-abis.py</code> merges it into the app.</p>
-  <p>All 58 contracts of this deployment are verified on Sourcify: <code>https://repo.sourcify.dev/84532/ADDRESS</code>.</p>
+  <p>Source code can be checked on Sourcify once each contract is verified (the founder verifies every deployment): <code>https://repo.sourcify.dev/84532/ADDRESS</code>.</p>
 
   <h2>Existing protocols used as they are</h2>
   <!--@external-->

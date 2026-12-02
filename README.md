@@ -76,7 +76,7 @@ Price charts (Invest page and Holdings) show REAL market prices of the real asse
 
 Deployed December 2, 2026 (fourteenth deployment: new fees 0.1 percent on recurring buys and none on borrowing or earning, GiftBox, mock sell desk and LimitOrders; PR #128; 15 assets, 9 of them can be borrowed against). Machine-readable copy: deployments/base-sepolia.json, plus deployments/base-sepolia-limit-orders.json for LimitOrders. Earlier deployments are retired and kept in deployments/base-sepolia-v1-retired.json to deployments/base-sepolia-v13-retired.json.
 
-All 58 contracts of this deployment are verified on Sourcify: https://repo.sourcify.dev/84532/ADDRESS
+Source code can be checked on Sourcify once each contract is verified (the founder verifies every deployment): https://repo.sourcify.dev/84532/ADDRESS
 
 Stackday contracts (real, no owner):
 
