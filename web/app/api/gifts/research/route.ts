@@ -3,6 +3,7 @@ import { researchPick } from "@/lib/gifts/mix";
 import { supabaseStore } from "@/lib/research/engine/store";
 import { UNIVERSE } from "@/lib/research/universe";
 import { configured, db, json } from "@/lib/server/backend";
+import { FEATURES } from "@/lib/network";
 
 /**
  * GET /api/gifts/research -> { pick: { weekOf, source, legs: [{ assetId, weightBps }] } | null, reason? }
@@ -12,6 +13,7 @@ import { configured, db, json } from "@/lib/server/backend";
  * researched assets. Sends nothing else from the report and spends no report credit.
  */
 export async function GET() {
+  if (!FEATURES.gifts) return json({ error: "Not available on this network." }, 404);
   await connection();
   if (!configured()) return json({ pick: null, reason: "The research database is not connected here." });
   try {
