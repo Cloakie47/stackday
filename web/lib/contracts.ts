@@ -40,6 +40,13 @@ export const BORROW_FEE_BPS = BigInt((d.borrowFeeBps as number | undefined) ?? 0
 export const EARN_FEE_BPS = BigInt((d.earnFeeBps as number | undefined) ?? 0);
 /** Wallet that receives Stackday's fees, or null if the deployment file gives a bad one (lib/feeRecipient.ts). */
 export const FEE_RECIPIENT = checkFeeRecipient(d as Record<string, unknown>);
+/**
+ * Fairblock account that receives the private payroll fee. A Safe cannot hold a Fairblock account (it needs a wallet
+ * signature to create its keys), so on mainnet the deployment file names a separate Stackday wallet
+ * (privateFeeRecipient). Defaults to the fee wallet, as on testnet.
+ */
+export const PRIVATE_FEE_RECIPIENT =
+  typeof d.privateFeeRecipient === "string" ? checkFeeRecipient({ ...(d as Record<string, unknown>), feeRecipient: d.privateFeeRecipient }) : FEE_RECIPIENT;
 /** "0.15%" style label for a fee in basis points. */
 export const feeLabel = (bps: bigint) => `${Number(bps) / 100}%`;
 /** Shortest payroll schedule the contract allows on this network, in seconds. */
@@ -69,8 +76,26 @@ export type Asset = {
 };
 
 const META: Record<string, Pick<Asset, "name" | "realTicker" | "kind" | "decimals" | "startPrice" | "color" | "icon">> = {
-  // Base mainnet pilot: the real Coinbase Apple token (8 decimals, checked on a pinned fork).
+  // Base mainnet (issue #137): the real tokens, decimals checked on chain December 11, 2026.
   AAPLc: { name: "Apple", realTicker: "AAPLc", kind: "stock", decimals: 8, startPrice: 0n, color: "#111111", icon: "AAPL" },
+  NVDAc: { name: "NVIDIA", realTicker: "NVDAc", kind: "stock", decimals: 8, startPrice: 0n, color: "#76b900", icon: "NVDA" },
+  GOOGLc: { name: "Alphabet", realTicker: "GOOGLc", kind: "stock", decimals: 8, startPrice: 0n, color: "#4285f4", icon: "GOOGL" },
+  METAc: { name: "Meta", realTicker: "METAc", kind: "stock", decimals: 8, startPrice: 0n, color: "#0866ff", icon: "META" },
+  AMZNc: { name: "Amazon", realTicker: "AMZNc", kind: "stock", decimals: 8, startPrice: 0n, color: "#e47911", icon: "AMZN" },
+  MSFTc: { name: "Microsoft", realTicker: "MSFTc", kind: "stock", decimals: 8, startPrice: 0n, color: "#0067b8", icon: "MSFT" },
+  SPCXc: { name: "SpaceX", realTicker: "SPCXc", kind: "stock", decimals: 8, startPrice: 0n, color: "#005288", icon: "SPCX" },
+  cbBTC: { name: "Bitcoin (cbBTC)", realTicker: "cbBTC", kind: "crypto", decimals: 8, startPrice: 0n, color: "#f7931a", icon: "BTC" },
+  WETH: { name: "Ether", realTicker: "WETH", kind: "crypto", decimals: 18, startPrice: 0n, color: "#627eea", icon: "ETH" },
+  PAXG: { name: "Gold (PAXG)", realTicker: "PAXG", kind: "commodity", decimals: 18, startPrice: 0n, color: "#c9a227", icon: "Au" },
+  TSLAc: { name: "Tesla", realTicker: "TSLAc", kind: "stock", decimals: 8, startPrice: 0n, color: "#cc0000", icon: "TSLA" },
+  MSTRc: { name: "Strategy", realTicker: "MSTRc", kind: "stock", decimals: 8, startPrice: 0n, color: "#d9232e", icon: "MSTR" },
+  AMDc: { name: "AMD", realTicker: "AMDc", kind: "stock", decimals: 8, startPrice: 0n, color: "#111111", icon: "AMD" },
+  PLTRc: { name: "Palantir", realTicker: "PLTRc", kind: "stock", decimals: 8, startPrice: 0n, color: "#101113", icon: "PLTR" },
+  NFLXc: { name: "Netflix", realTicker: "NFLXc", kind: "stock", decimals: 8, startPrice: 0n, color: "#e50914", icon: "NFLX" },
+  CRCLc: { name: "Circle", realTicker: "CRCLc", kind: "stock", decimals: 8, startPrice: 0n, color: "#1e3a8a", icon: "CRCL" },
+  ORCLc: { name: "Oracle", realTicker: "ORCLc", kind: "stock", decimals: 8, startPrice: 0n, color: "#c74634", icon: "ORCL" },
+  SNDKc: { name: "Sandisk", realTicker: "SNDKc", kind: "stock", decimals: 8, startPrice: 0n, color: "#e1251b", icon: "SNDK" },
+  ANTc: { name: "Anthropic", realTicker: "ANTc", kind: "stock", decimals: 8, startPrice: 0n, color: "#d97757", icon: "ANT" },
   mAAPL: { name: "Apple", realTicker: "AAPLc", kind: "stock", decimals: 8, startPrice: 357n * 10n ** 8n, color: "#111111", icon: "AAPL" },
   mNVDA: { name: "NVIDIA", realTicker: "NVDAc", kind: "stock", decimals: 8, startPrice: 190n * 10n ** 8n, color: "#76b900", icon: "NVDA" },
   mcbBTC: { name: "cbBTC", realTicker: "cbBTC", kind: "crypto", decimals: 8, startPrice: 100_000n * 10n ** 8n, color: "#f7931a", icon: "BTC" },
@@ -89,7 +114,7 @@ const META: Record<string, Pick<Asset, "name" | "realTicker" | "kind" | "decimal
   mSGOV: { name: "US Treasuries 0-3M", realTicker: "wtSGOV", kind: "fund", decimals: 18, startPrice: 102n * 10n ** 8n, color: "#0f766e", icon: "T" },
 };
 
-/** Assets of this network's deployment: mock tokens on Base Sepolia, the real AAPLc on the Base mainnet pilot. */
+/** Assets of this network's deployment: mock tokens on Base Sepolia, the real tokens on Base mainnet. */
 // An asset the site has no details for yet is left out, so a newer deployment cannot break every page.
 export const ASSETS: Asset[] = (d.assetSymbols as string[]).filter((symbol) => symbol in META).map((symbol) => ({
   symbol,

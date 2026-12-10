@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { NETWORK, USDC_LABEL } from "@/lib/network";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { usePublicClient } from "wagmi";
 import { AssetIcon, Button, Notice, Spinner, cx } from "@/components/ui";
@@ -17,7 +18,7 @@ import { GiftBurst } from "./gift-burst";
 export function GiftNotices({ className = "" }: { className?: string }) {
   return (
     <ul className={cx("flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] leading-4 text-muted", className)}>
-      <li>Base Sepolia testnet, test tokens</li>
+      <li>{NETWORK.isMainnet ? "Base mainnet, real USDC and real tokens" : "Base Sepolia testnet, test tokens"}</li>
       <li>Only for people in eligible places outside the US</li>
       <li>Gifts may have tax rules where you live</li>
     </ul>
@@ -204,7 +205,7 @@ export function OpenGiftSheet({ gift, from, message, onClose }: { gift: Gift; fr
             <GiftBoxArt seed={String(gift.id)} />
           </div>
           <p className="mt-3 text-center font-display text-[28px] font-light tracking-[-0.02em]">${fmtUsdc(gift.usdc)}</p>
-          <p className="text-center text-xs text-muted">{boxTypeOf(gift)} · test USDC, bought into your own vault when opened</p>
+          <p className="text-center text-xs text-muted">{boxTypeOf(gift)} · {USDC_LABEL}, bought into your own vault when opened</p>
           {message && (
             <blockquote className="mx-auto mt-3 max-w-xs animate-[var(--animate-rise)] rounded-xl bg-press px-3.5 py-2.5 text-center text-[13px] italic text-ink-soft">
               &ldquo;{message}&rdquo;
@@ -260,7 +261,7 @@ export function OpenGiftSheet({ gift, from, message, onClose }: { gift: Gift; fr
                       <AssetIcon asset={a} size={32} />
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-medium">{a?.name ?? p.asset}</span>
-                        <span className="block text-xs text-muted">${fmtUsdc(p.usdcIn)} of test USDC</span>
+                        <span className="block text-xs text-muted">${fmtUsdc(p.usdcIn)} of {USDC_LABEL}</span>
                       </span>
                     </span>
                     <span className="text-right text-sm tabular-nums">

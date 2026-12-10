@@ -34,7 +34,7 @@ const TRUST = [
   { title: "No lending pool of ours", text: "Loans come from an existing Morpho market." },
   { title: "Tiny fees, fixed", text: "0.2% at most, set in the contracts. One-time buys are free. Never on salary." },
   NETWORK.isMainnet
-    ? { title: "Pilot, not audited", text: "Real money on Base mainnet. Use small amounts." }
+    ? { title: "Not audited yet", text: "Real money on Base mainnet. Start small." }
     : { title: "Testnet, not audited", text: "Mock tokens and prices are labelled everywhere." },
 ];
 
@@ -43,7 +43,7 @@ const STRIP = [
   { title: "One vault per person", text: "Only you can move it" },
   { title: "Borrow instead of selling", text: "Loans via existing Morpho markets" },
   NETWORK.isMainnet
-    ? { title: "Base mainnet pilot", text: "Real money, small amounts" }
+    ? { title: "Live on Base mainnet", text: "Real money, start small" }
     : { title: "Testnet only", text: "Mock tokens, not audited" },
 ];
 
@@ -191,7 +191,7 @@ export default function Home() {
               <div className="animate-[var(--animate-fade)]">
                 <span className="inline-flex h-6 items-center gap-1.5 rounded-[6px] border border-line bg-popover px-2 text-[11.5px] text-ink-soft">
                   <i className="h-1.5 w-1.5 rounded-full bg-grow" aria-hidden />
-                  {NETWORK.isMainnet ? "Pilot on Base mainnet" : "Live on Base Sepolia testnet"}
+                  {NETWORK.isMainnet ? "Live on Base mainnet" : "Live on Base Sepolia testnet"}
                 </span>
                 <h1 className="mt-6 max-w-[14ch] font-display text-[40px] font-light leading-[1.03] tracking-[-0.03em] sm:text-[54px]">
                   Turn every payday into an investment you control.
@@ -210,7 +210,7 @@ export default function Home() {
                 </div>
                 <p className="mt-5 text-xs text-muted">
                   {NETWORK.isMainnet ? (
-                    "Pilot with real money: small amounts only. Not audited by a security firm. Not investment advice."
+                    "Real money on Base mainnet. Not audited by a security firm yet, so start small. Not investment advice."
                   ) : (
                     <>
                       Testnet demo, not audited. Not investment advice. No wallet? <LearnMore href={DEMO_VIEW}>View a demo vault</LearnMore>
@@ -322,7 +322,7 @@ export default function Home() {
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-4">
               <Logo />
-              <span className="text-xs text-muted">Built on Base. {NETWORK.isMainnet ? "Mainnet pilot, not audited by a security firm." : "Testnet demo, not audited."}</span>
+              <span className="text-xs text-muted">Built on Base. {NETWORK.isMainnet ? "Base mainnet, not audited by a security firm yet." : "Testnet demo, not audited."}</span>
             </div>
             <ThemeToggle />
           </div>

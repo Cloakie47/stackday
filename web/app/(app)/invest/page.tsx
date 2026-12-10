@@ -6,7 +6,7 @@ import { OrdersSection } from "@/components/orders";
 import { useEffect, useState } from "react";
 import { useReadContracts } from "wagmi";
 import { useViewer } from "@/components/providers";
-import { AssetIcon, Badge, Button, Card, Empty, Field, FillAmount, InfoTip, LabelTip, LoadError, MockBadge, Notice, PageHeader, Select, Stat, TxStatus, NotLoaded, Known } from "@/components/ui";
+import { AssetIcon, Badge, Button, Card, Empty, Field, FillAmount, InfoTip, LabelTip, LoadError, MockBadge, RealBadge, Notice, PageHeader, Select, Stat, TxStatus, NotLoaded, Known } from "@/components/ui";
 import { factoryAbi, mockSwapAbi, routerAbi, vaultAbi } from "@/lib/abis";
 import { MAX_BUY_SLIPPAGE_BPS, MIN_RECURRING_USDC, PLAN_SLIPPAGE_BPS, activePlans, buysFor as plannedBuys, cancelPlanCall, investCall, minOutAfterSlippage, routerApproveCall, setPlanCall } from "@/lib/actions";
 import { useRouterApproval } from "@/lib/useRouterApproval";
@@ -19,14 +19,17 @@ import { useTx, type Call } from "@/lib/useTx";
 import { BRAND } from "@/lib/brand";
 import { guideHref } from "@/lib/guide";
 import { DEFAULT_SLOT, SLOT_DAYS, nextSlotFromNow, slotLabel } from "@/lib/slots";
-import { FEATURES } from "@/lib/network";
+import { FEATURES, NETWORK } from "@/lib/network";
 import { RoutePicker } from "@/components/route-picker";
 import { CowRecurring } from "@/components/cow-recurring";
+import { CowLimitSection } from "@/components/cow-limit";
 
 // Mainnet: one-time buys go through an aggregator route the person picks, recurring buys are CoW Protocol orders.
 // Testnet keeps the SipRouter buys and mocks (aggregators and CoW do not trade the test tokens).
 const AGGREGATOR = FEATURES.aggregatorBuys;
 const COW = FEATURES.cowRecurring;
+/** Mainnet: idle USDC earns in a real Morpho vault (the deployment has a yield vault). */
+const REAL_EARN = NETWORK.isMainnet && !!(NETWORK.deployment as { yieldVault?: string }).yieldVault;
 
 function AssetPicker({ positions, value, onChange }: { positions: Position[]; value: string; onChange: (s: string) => void }) {
   return (
@@ -455,11 +458,12 @@ export default function InvestPage() {
       </Card>}
 
       <OrdersSection />
+      <CowLimitSection />
 
-      {FEATURES.mocks && <Card
+      {(FEATURES.mocks || REAL_EARN) && <Card
         title="Earn interest on idle USDC"
-        tip={`Lends idle vault USDC to a mock interest venue.${EARN_FEE_BPS > 0n ? ` ${BRAND.name} fee: ${feeLabel(EARN_FEE_BPS)} a year, taken only from the interest.` : ""}`}
-        badge={<MockBadge>Mock interest venue</MockBadge>}
+        tip={`${REAL_EARN ? "Lends idle vault USDC in Gauntlet USDC Prime, the largest Morpho USDC vault on Base. Variable rate, set by Morpho borrowers." : "Lends idle vault USDC to a mock interest venue."}${EARN_FEE_BPS > 0n ? ` ${BRAND.name} fee: ${feeLabel(EARN_FEE_BPS)} a year, taken only from the interest.` : ""}`}
+        badge={REAL_EARN ? <RealBadge>Morpho</RealBadge> : <MockBadge>Mock interest venue</MockBadge>}
       >
         <p className="text-[13px] text-muted">
           Variable, not guaranteed.{EARN_FEE_BPS > 0n ? ` ${BRAND.name} fee ${feeLabel(EARN_FEE_BPS)} a year, only from interest.` : ""}

@@ -10,10 +10,11 @@ import mainnetDeployment from "./deployment.base.json" with { type: "json" };
  * Chosen at build time by NEXT_PUBLIC_NETWORK: unset (the default) means Base Sepolia, so nothing changes
  * for the testnet release. "base" means Base mainnet. Any other value stops the build.
  *
- * Base mainnet is a PILOT: USDC and Apple (AAPLc) only, payroll, claim with a buy, borrow, repay, withdraw.
- * Mock pages, wallet buys (SipRouter is not deployed there), recurring buys, gifts, private pay, the
- * keeper and the chat assistant are off. Until a real deployment file is in deployment.base.json the site
- * refuses every transaction on mainnet (`deploymentProblem`).
+ * Base mainnet (issue #137) has the testnet's workflows with real assets: payroll, claim with a buy and the "every
+ * payday" plan, borrow, repay, interest on idle USDC, gifts and Fairblock private pay. Buys from a wallet go through
+ * aggregators, recurring buys and limit orders through CoW Protocol (each behind its build switch below), because
+ * SipRouter and LimitOrders are not deployed there. Mock pages, the keeper and the chat assistant are off. Until a
+ * real deployment file is in deployment.base.json the site refuses every transaction on mainnet (`deploymentProblem`).
  */
 
 export type NetworkKey = "base-sepolia" | "base";
@@ -44,6 +45,11 @@ export type Features = {
    * CoW's own watch-tower places each buy; Stackday runs no trigger. Mainnet only.
    */
   cowRecurring: boolean;
+  /**
+   * Limit buys, limit sells and take profit as CoW Protocol limit orders from the person's own wallet (pre-signed on
+   * chain, cancel any time). Mainnet only; the testnet uses the LimitOrders contract instead.
+   */
+  cowLimits: boolean;
 };
 
 /**
@@ -89,21 +95,26 @@ export type Network = {
   pilot: PilotLimits | null;
 };
 
-const ALL_ON: Features = { mocks: true, chat: true, walletBuys: true, recurringBuys: true, gifts: true, privatePay: true, keeper: true, aggregatorBuys: false, cowRecurring: false };
-const PILOT: Features = { mocks: false, chat: false, walletBuys: false, recurringBuys: false, gifts: false, privatePay: false, keeper: false, aggregatorBuys: false, cowRecurring: false };
+const ALL_ON: Features = { mocks: true, chat: true, walletBuys: true, recurringBuys: true, gifts: true, privatePay: true, keeper: true, aggregatorBuys: false, cowRecurring: false, cowLimits: false };
+/** Base mainnet: everything the deployed contracts and Fairblock support; the CoW and aggregator paths by switch. */
+const MAINNET: Features = { mocks: false, chat: false, walletBuys: false, recurringBuys: true, gifts: true, privatePay: true, keeper: false, aggregatorBuys: false, cowRecurring: false, cowLimits: false };
 
 /**
  * Mainnet buy paths that have not yet run with a real wallet are opt-in at build time (default off), so a merge
- * alone never ships them: NEXT_PUBLIC_AGGREGATOR_BUYS=true and NEXT_PUBLIC_COW_RECURRING=true switch them on.
- * Anything but true, false or empty stops the build, so a typo never ships.
+ * alone never ships them: NEXT_PUBLIC_AGGREGATOR_BUYS=true, NEXT_PUBLIC_COW_RECURRING=true and
+ * NEXT_PUBLIC_COW_LIMITS=true switch them on. Anything but true, false or empty stops the build, so a typo never ships.
  */
-export function pilotBuyFlags(env: { aggregator?: string; cow?: string }): Pick<Features, "aggregatorBuys" | "cowRecurring"> {
+export function pilotBuyFlags(env: { aggregator?: string; cow?: string; limits?: string }): Pick<Features, "aggregatorBuys" | "cowRecurring" | "cowLimits"> {
   const flag = (raw: string | undefined, name: string) => {
     const v = (raw ?? "").trim().toLowerCase();
     if (v !== "" && v !== "true" && v !== "false") throw new Error(`${name}="${raw}" must be true or false.`);
     return v === "true";
   };
-  return { aggregatorBuys: flag(env.aggregator, "NEXT_PUBLIC_AGGREGATOR_BUYS"), cowRecurring: flag(env.cow, "NEXT_PUBLIC_COW_RECURRING") };
+  return {
+    aggregatorBuys: flag(env.aggregator, "NEXT_PUBLIC_AGGREGATOR_BUYS"),
+    cowRecurring: flag(env.cow, "NEXT_PUBLIC_COW_RECURRING"),
+    cowLimits: flag(env.limits, "NEXT_PUBLIC_COW_LIMITS"),
+  };
 }
 
 export const NETWORKS: Record<NetworkKey, Network> = {
@@ -136,10 +147,11 @@ export const NETWORKS: Record<NetworkKey, Network> = {
     maxPriceAgeS: 26 * 3600,
     // Read only for a mainnet build, so a stray variable can never change or stop a Base Sepolia build.
     features: {
-      ...PILOT,
+      ...MAINNET,
       ...pilotBuyFlags(networkKey(process.env.NEXT_PUBLIC_NETWORK) !== "base" ? {} : {
         aggregator: process.env.NEXT_PUBLIC_AGGREGATOR_BUYS,
         cow: process.env.NEXT_PUBLIC_COW_RECURRING,
+        limits: process.env.NEXT_PUBLIC_COW_LIMITS,
       }),
     },
     // Read only for a mainnet build, so a stray pilot variable can never stop a Base Sepolia build.
@@ -160,6 +172,8 @@ export function networkKey(raw: string | undefined): NetworkKey {
 }
 
 export const NETWORK: Network = NETWORKS[networkKey(process.env.NEXT_PUBLIC_NETWORK)];
+/** "USDC" on mainnet, "test USDC" on the testnet. */
+export const USDC_LABEL = NETWORK.isMainnet ? "USDC" : "test USDC";
 export const CHAIN_ID = NETWORK.chainId;
 export const CHAIN = NETWORK.chain;
 export const EXPLORER = NETWORK.explorer;
@@ -220,8 +234,8 @@ export function sendBlocked(walletChainId: number | undefined, net: Network = NE
 export function hiddenRoutes(net: Network = NETWORK): readonly string[] {
   const f = net.features;
   return [
-    // The Invest page exists when any buy path does: SipRouter (testnet) or aggregator and CoW buys (mainnet).
-    ...(f.walletBuys || f.aggregatorBuys || f.cowRecurring ? [] : ["/invest"]),
+    // The Invest page exists when any buy path does: SipRouter (testnet) or aggregator and CoW orders (mainnet).
+    ...(f.walletBuys || f.aggregatorBuys || f.cowRecurring || f.cowLimits ? [] : ["/invest"]),
     ...(f.walletBuys ? [] : ["/themes"]),
     ...(f.gifts ? [] : ["/gifts"]),
     ...(f.mocks ? [] : ["/demo"]),

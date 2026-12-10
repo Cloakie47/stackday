@@ -205,15 +205,15 @@ export function Logo({ light = false, size = 26 }: { light?: boolean; size?: num
   );
 }
 
-/** "Base Sepolia · Testnet" with an (i). Required on every screen of the testnet demo. On mainnet: "Base · Pilot". */
+/** "Base Sepolia · Testnet" with an (i). Required on every screen of the testnet demo. On mainnet: a plain "Base". */
 export function NetworkChip({ short = false }: { short?: boolean }) {
   if (NETWORK.isMainnet)
     return (
-      <span className={cx("inline-flex shrink-0 items-center gap-[7px] rounded-[10px] bg-danger-soft pl-3 pr-2 font-medium text-danger", short ? "h-7 text-[11.5px]" : "h-8 text-xs")}>
-        <i className="h-1.5 w-1.5 rounded-full bg-danger" aria-hidden />
-        {short ? "Pilot" : "Base · Pilot, real money"}
-        <InfoTip label="Base mainnet pilot" side="bottom">
-          Base mainnet. Real USDC and the real Apple token (AAPLc). Pilot scope only: payroll, claim with a buy, borrow, repay, withdraw. Not independently audited.
+      <span className={cx("inline-flex shrink-0 items-center gap-[7px] rounded-[10px] bg-surface pl-3 pr-2 font-medium text-ink ring-1 ring-line", short ? "h-7 text-[11.5px]" : "h-8 text-xs")}>
+        <i className="h-1.5 w-1.5 rounded-full bg-[#0052ff]" aria-hidden />
+        Base
+        <InfoTip label="Base mainnet" side="bottom">
+          Base mainnet. Real USDC and real tokens. Not audited by a security firm yet, so start with small amounts.
         </InfoTip>
       </span>
     );
@@ -541,7 +541,7 @@ export function ChainSwitch({ block = false, compact = false }: { block?: boolea
 
 /** One line on what network this is and whether the money is real. */
 export const NETWORK_NOTICE = NETWORK.isMainnet
-  ? "Base mainnet pilot: real USDC and the real Apple token. Use small amounts. Not audited by a security firm."
+  ? "Base mainnet: real USDC and real tokens. Not audited by a security firm yet, so start small."
   : "Testnet. Mock tokens and prices, no real money.";
 
 /** Older full-width testnet strip. Pages now show the network chip and the footer line instead. */
@@ -567,7 +567,7 @@ export function SiteNotices({ className = "" }: { className?: string }) {
         </p>
       </div>
       <p className="text-center sm:hidden">
-        {NETWORK.isMainnet ? "Mainnet pilot, real money, use small amounts." : "Testnet, mock tokens."} Not investment advice. Tokenized stocks: eligible non-US persons only, no voting rights.{" "}
+        {NETWORK.isMainnet ? "Base mainnet, real money, start small." : "Testnet, mock tokens."} Not investment advice. Tokenized stocks: eligible non-US persons only, no voting rights.{" "}
         <LearnMore href="/docs#notices">Notices</LearnMore>
       </p>
     </div>

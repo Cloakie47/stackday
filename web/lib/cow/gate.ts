@@ -14,6 +14,14 @@ export function cowClosedReason(net: Network = NETWORK): CowClosedReason | null 
   return null;
 }
 
+/** Same as cowClosedReason, for limit orders (the cowLimits switch). */
+export function cowLimitsClosedReason(net: Network = NETWORK): CowClosedReason | null {
+  if (!net.isMainnet) return "testnet";
+  if (!net.features.cowLimits) return "off";
+  if (deploymentProblem(net) !== null) return "not_deployed";
+  return null;
+}
+
 export const COW_CLOSED: Record<CowClosedReason, { status: number; error: string }> = {
   testnet: { status: 404, error: "CoW recurring buys run on Base mainnet only." },
   off: { status: 404, error: "CoW recurring buys are switched off." },
