@@ -15,13 +15,13 @@ import { useCallback, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWalletClient } from "wagmi";
 import type { ConfidentialTransferClient as Client } from "@fairblock/stabletrust";
-import { ADDR, CHAIN_ID, FEE_RECIPIENT } from "./contracts";
+import { ADDR, CHAIN_ID, PRIVATE_FEE_RECIPIENT as FEE_RECIPIENT } from "./contracts";
 import { isCall, isWalletRejection } from "./payday";
 import { signerForWallet } from "./walletChain";
-import { FEATURES } from "./network";
+import { FEATURES, NETWORK, rpcUrlsFor } from "./network";
 
-/** Fairblock state lives on the real Base Sepolia chain, so reads always go there. */
-const RPC = "https://sepolia.base.org";
+/** Fairblock state lives on this network's chain (Base Sepolia, or Base mainnet since issue #137). */
+const RPC = rpcUrlsFor()[0];
 
 let clientPromise: Promise<Client> | undefined;
 /** One shared client: it caches each wallet's keys, so people sign once per visit. */
@@ -248,7 +248,7 @@ export function useLastPrivateStepAt(address: string | undefined, enabled: boole
       try {
         // The SDK keeps Fairblock's contract address in its config (not in its type definitions).
         const contract = ((await getClient()) as unknown as { config: { contractAddress: string } }).config.contractAddress.toLowerCase();
-        const r = await fetch(`https://base-sepolia.blockscout.com/api/v2/addresses/${address}/transactions?filter=from`);
+        const r = await fetch(`${NETWORK.explorerApi}/api/v2/addresses/${address}/transactions?filter=from`);
         if (!r.ok) return null;
         const items: { to?: { hash?: string }; timestamp?: string }[] = (await r.json()).items ?? [];
         const t = items.find((i) => i.to?.hash?.toLowerCase() === contract)?.timestamp;
@@ -293,7 +293,7 @@ export function usePrivatePay(address: string | undefined) {
   // every transaction the signer sends, including each payment of a private payday.
   const signer = useCallback(async () => {
     if (!walletClient) throw new Error("Connect your wallet first.");
-    // Private pay is Base Sepolia only (lib/network.ts): every Fairblock step needs this signer.
+    // Private pay only where lib/network.ts allows it: every Fairblock step needs this signer.
     if (!FEATURES.privatePay) throw new Error("Private pay is not available on this network.");
     return signerForWallet(await import("ethers"), walletClient);
   }, [walletClient]);
@@ -308,7 +308,7 @@ export function usePrivatePay(address: string | undefined) {
     async (label: string, fn: (c: Client, s: Awaited<ReturnType<typeof signer>>) => Promise<unknown>, message: string) => {
       setError(undefined);
       setDone(undefined);
-      // Private pay is Base Sepolia only (lib/network.ts): never sign a Fairblock step on another network.
+      // Private pay only where lib/network.ts allows it: never sign a Fairblock step elsewhere.
       if (!FEATURES.privatePay) {
         setError("Private pay is not available on this network.");
         return false;

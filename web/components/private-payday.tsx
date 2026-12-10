@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
 import { Badge, Button, Card, Field, FillAmount, InfoTip, LabelTip, Notice, Row, Spinner } from "@/components/ui";
 import { addPrivateRecord, fmt6, isCents, readyToReceive, recordPaidWithoutHash, recordsCsv, replaceRecordTx, setRecordStatus, toCents, useLastPrivateStepAt, usePrivatePay, usePrivateRecords, type PrivateRecord, type PrivateStatus } from "@/lib/confidential";
-import { FEATURES } from "@/lib/network";
+import { EXPLORER, FEATURES } from "@/lib/network";
 import { alreadyPaid, clearAsked, decideMode, feeOutcome, feeUnknown, hashUnknown, isWalletRejection, itemOf, loadOrStartPayday, loadPayday, markAsking, markOutcome, markSent, newAttemptId, paydayComplete, resolveAsked, resolveFeeAsked, savePayday, setFee, storageWorks, unknownPayments, type Payday } from "@/lib/payday";
 import { carriedTotal, carry, feeDue, feeSettled as feeIsSettled, feeToCarry, loadCarried, payrollFee, privatePaid, privatePartDone, saveCarried } from "@/lib/payrollFee";
 import { fmtUsdc, parseUsdc, shortAddr } from "@/lib/format";
@@ -778,7 +778,7 @@ export function PayNow({
   );
 }
 
-const BASESCAN_TX = "https://sepolia.basescan.org/tx/";
+const BASESCAN_TX = `${EXPLORER}/tx/`;
 
 /**
  * Employer: one entry per payday, each opening to show every payment, whether it was private or

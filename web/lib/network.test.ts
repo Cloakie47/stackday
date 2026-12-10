@@ -63,23 +63,29 @@ test("an RPC override (a local fork) is used alone, never mixed with the real ne
   assert.deepEqual(rpcUrlsFor(mainnet, ""), mainnet.rpcUrls);
 });
 
-test("mainnet pilot switches everything off by default, including the opt-in aggregator and CoW buys", () => {
-  assert.deepEqual(Object.values(mainnet.features), Object.values(mainnet.features).map(() => false));
-  assert.ok(!sepolia.features.aggregatorBuys && !sepolia.features.cowRecurring, "aggregators do not trade testnet mocks");
-  const { aggregatorBuys: _a, cowRecurring: _c, ...sepoliaRest } = sepolia.features;
+test("mainnet (issue #137): payday plan, gifts and private pay on; mocks, chat, keeper and SipRouter buys off; CoW and aggregator paths opt-in", () => {
+  assert.deepEqual(mainnet.features, {
+    mocks: false, chat: false, walletBuys: false, recurringBuys: true, gifts: true, privatePay: true, keeper: false,
+    aggregatorBuys: false, cowRecurring: false, cowLimits: false,
+  });
+  assert.ok(!sepolia.features.aggregatorBuys && !sepolia.features.cowRecurring && !sepolia.features.cowLimits, "aggregators and CoW do not trade testnet mocks");
+  const { aggregatorBuys: _a, cowRecurring: _c, cowLimits: _l, ...sepoliaRest } = sepolia.features;
   assert.ok(Object.values(sepoliaRest).every(Boolean), "everything else stays on for testnet");
-  assert.deepEqual([...hiddenRoutes(mainnet)].sort(), ["/demo", "/gifts", "/invest", "/themes"]);
+  assert.deepEqual([...hiddenRoutes(mainnet)].sort(), ["/demo", "/invest", "/themes"]);
   assert.deepEqual(hiddenRoutes(sepolia), []);
-  assert.ok(isHiddenRoute("/invest", mainnet) && isHiddenRoute("/gifts/abc", mainnet) && isHiddenRoute("/demo", mainnet));
+  assert.ok(isHiddenRoute("/invest", mainnet) && !isHiddenRoute("/gifts/abc", mainnet) && isHiddenRoute("/demo", mainnet));
   // Switched on at build time, Invest comes back with only the aggregator and CoW paths; Themes stays hidden.
-  const on = { ...mainnet, features: { ...mainnet.features, ...pilotBuyFlags({ aggregator: "true", cow: "true" }) } };
-  assert.ok(on.features.aggregatorBuys && on.features.cowRecurring);
+  const on = { ...mainnet, features: { ...mainnet.features, ...pilotBuyFlags({ aggregator: "true", cow: "true", limits: "true" }) } };
+  assert.ok(on.features.aggregatorBuys && on.features.cowRecurring && on.features.cowLimits);
   assert.ok(!isHiddenRoute("/invest", on) && isHiddenRoute("/themes", on));
+  const limitsOnly = { ...mainnet, features: { ...mainnet.features, cowLimits: true } };
+  assert.ok(!isHiddenRoute("/invest", limitsOnly), "limit orders alone bring the Invest page back");
 });
 
 test("opt-in buy flags: only true, false or empty; anything else stops the build", () => {
-  assert.deepEqual(pilotBuyFlags({}), { aggregatorBuys: false, cowRecurring: false });
-  assert.deepEqual(pilotBuyFlags({ aggregator: " TRUE ", cow: "false" }), { aggregatorBuys: true, cowRecurring: false });
+  assert.deepEqual(pilotBuyFlags({}), { aggregatorBuys: false, cowRecurring: false, cowLimits: false });
+  assert.deepEqual(pilotBuyFlags({ aggregator: " TRUE ", cow: "false", limits: "true" }), { aggregatorBuys: true, cowRecurring: false, cowLimits: true });
+  assert.throws(() => pilotBuyFlags({ limits: "on" }), /NEXT_PUBLIC_COW_LIMITS/);
   assert.throws(() => pilotBuyFlags({ aggregator: "yes" }), /NEXT_PUBLIC_AGGREGATOR_BUYS/);
   assert.throws(() => pilotBuyFlags({ cow: "1" }), /NEXT_PUBLIC_COW_RECURRING/);
   assert.ok(!isHiddenRoute("/investments", mainnet), "only whole path segments");

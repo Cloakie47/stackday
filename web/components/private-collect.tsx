@@ -6,6 +6,7 @@ import { SplitPicker } from "@/components/split-picker";
 import { Badge, Button, Card, LabelTip, Notice, Row, Segmented, Spinner, Stat, TxStatus } from "@/components/ui";
 import { routerAbi } from "@/lib/abis";
 import { ADDR, ASSETS, type Address } from "@/lib/contracts";
+import { NETWORK } from "@/lib/network";
 import { activePlans } from "@/lib/actions";
 import { useRouterApproval } from "@/lib/useRouterApproval";
 import {
@@ -120,9 +121,9 @@ export function PrivateCollect({ p, address, canAct }: { p: Portfolio; address: 
     <Card
       title="Private pay"
       tip="Your employer can pay you without the amount showing on chain. Only you can read it: it is decrypted in your browser. Collect it here and invest a share in the same step. Whatever you do not withdraw stays private."
-      badge={<Badge tone="grow">Real on Base Sepolia</Badge>}
+      badge={<Badge tone="grow">Real on {NETWORK.name}</Badge>}
     >
-      <p className="text-xs text-muted">Confidential transfers by Fairblock. Test USDC.</p>
+      <p className="text-xs text-muted">Confidential transfers by Fairblock. {NETWORK.isMainnet ? "Real USDC." : "Test USDC."}</p>
 
       {waiting.data && step === "idle" && (
         <div className="mt-4">

@@ -1,6 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
+import { USDC_LABEL } from "@/lib/network";
 import { Suspense, useState, type ReactNode } from "react";
 import { GiftBoxArt, OpenGiftSheet, boxTypeOf, GiftNotices } from "@/components/gifts/gift-box";
 import { SendGift } from "@/components/gifts/send-gift";
@@ -127,7 +128,7 @@ function Gifts({ prefill }: { prefill: Prefill }) {
 
   return (
     <>
-      <PageHeader title="Gifts" lead="Send someone a box of stocks worth an amount of test USDC. They open it into their own vault." />
+      <PageHeader title="Gifts" lead={`Send someone a box of stocks worth an amount of ${USDC_LABEL}. They open it into their own vault.`} />
 
       {!GIFT_BOX && <Notice tone="warn">Gift boxes are not deployed on this network yet.</Notice>}
       {!me && <Notice>Connect a wallet to send and open gifts.</Notice>}
@@ -236,7 +237,7 @@ function Gifts({ prefill }: { prefill: Prefill }) {
         <div className="mx-auto w-full max-w-xl">
           {fromLink && (
             <Notice>
-              Filled in from the chat: {[prefill.usdc && `${prefill.usdc} test USDC`, prefill.box && BOX_LABEL[prefill.box]].filter(Boolean).join(", ")}. Choose who the gift is for, then
+              Filled in from the chat: {[prefill.usdc && `${prefill.usdc} ${USDC_LABEL}`, prefill.box && BOX_LABEL[prefill.box]].filter(Boolean).join(", ")}. Choose who the gift is for, then
               check and send.
             </Notice>
           )}

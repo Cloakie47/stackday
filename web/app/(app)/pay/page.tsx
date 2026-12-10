@@ -22,7 +22,7 @@ import {
   TxStatus,
   splitColor,
 } from "@/components/ui";
-import { payrollAbi } from "@/lib/abis";
+import { factoryAbi, payrollAbi } from "@/lib/abis";
 import { ADDR, ASSETS, MAX_UINT, assetByToken } from "@/lib/contracts";
 import { useFees } from "@/lib/useFees";
 import { assetForUsdc, fmtAsset, fmtHealth, fmtPct, fmtUsdc, intervalLabel, until } from "@/lib/format";
@@ -38,6 +38,8 @@ import { useTx, type Call } from "@/lib/useTx";
 import { BRAND } from "@/lib/brand";
 import { guideHref } from "@/lib/guide";
 import { SplitPicker } from "@/components/split-picker";
+import { RoutePicker } from "@/components/route-picker";
+import type { Asset } from "@/lib/contracts";
 import { splitToBps, type Split } from "@/lib/split";
 
 
@@ -63,6 +65,13 @@ export default function PayPage() {
   const [split, setSplit] = useState<Split>({ pct: 10, symbols: [ASSETS[0].symbol] });
   const [frequency, setFrequency] = useState<"once" | "always">("once");
   const [recipient, setRecipient] = useState("");
+  /**
+   * Mainnet with aggregator buys on: "aggregator" claims the salary in USDC to the connected wallet, then buys each
+   * share through the best aggregator route the person picks, into their vault (issue #137). "pool" is the on-chain
+   * buy inside the claim (Payroll's fixed pool per asset). Every-payday plans always use the pool.
+   */
+  const [via, setVia] = useState<"aggregator" | "pool">("aggregator");
+  const [toBuy, setToBuy] = useState<{ asset: Asset; usdc: bigint }[]>([]);
   const [now, setNow] = useState(0);
 
   useEffect(() => {
@@ -76,7 +85,8 @@ export default function PayPage() {
   const amount = claim?.amount ?? 0n;
   const plan = splitToBps(split);
   const total = plan.bps.reduce((a, b) => a + b, 0) / 100;
-  const to = recipient.trim() || me || "";
+  const viaAggregator = FEATURES.aggregatorBuys && frequency === "once" && via === "aggregator";
+  const to = viaAggregator ? me || "" : recipient.trim() || me || "";
   const due = p.schedulesPayingMe.filter((s) => s.active && now > 0 && s.nextPayAt <= now);
 
   const legs = useMemo(
@@ -113,6 +123,16 @@ export default function PayPage() {
 
   async function submit() {
     if (!claim) return;
+    if (viaAggregator && me) {
+      // Claim everything in USDC to this wallet (no buy inside the claim), then buy each share by route.
+      const calls: Call[] = [];
+      if (!p.vault) calls.push({ label: "Create your vault", address: ADDR.factory, abi: factoryAbi, functionName: "createVault", args: [me] });
+      calls.push({ label: "Claim salary", address: ADDR.payroll, abi: payrollAbi, functionName: "claimWithSipMany", args: [claim.runId, me, [], [], []] });
+      const shares = legs.filter((l) => l.usdc > 0n).map((l) => ({ asset: l.pos.asset, usdc: l.usdc }));
+      const ok = await tx.run(calls, shares.length ? "Salary claimed in USDC. Now pick a route for each buy below." : "Salary claimed.");
+      if (ok) setToBuy(shares);
+      return;
+    }
     const tokens = legs.map((l) => l.pos.asset.token);
     const bps = legs.map((l) => l.bps);
     // The exact amount's market answer (3.5 s at most; any failure leaves the oracle rule alone).
@@ -252,14 +272,25 @@ export default function PayPage() {
                 ]}
               />
               )}
-              <Field
+              {FEATURES.aggregatorBuys && frequency === "once" && (
+                <Segmented
+                  label="Buy through"
+                  value={via}
+                  onChange={setVia}
+                  options={[
+                    { value: "aggregator", label: "Best route (aggregators)" },
+                    { value: "pool", label: "One step at claim" },
+                  ]}
+                />
+              )}
+              {!viaAggregator && <Field
                 label="Send the cash part to"
                 placeholder={me ?? "0x…"}
                 value={recipient}
                 onChange={(e) => setRecipient(e.target.value)}
                 tip="Leave it empty to use your connected wallet. Any wallet works."
                 hint={recipient && !isAddress(recipient.trim()) ? <span className="text-danger">Not a valid address.</span> : undefined}
-              />
+              />}
             </div>
 
             <div className="rounded-2xl border border-line bg-popover px-4 pb-1.5 pt-4">
@@ -337,7 +368,7 @@ export default function PayPage() {
             {NETWORK.pilot?.paused && sipUsdc > 0n && (
               <Notice tone="warn">New buys are paused on this pilot. Your whole salary is paid in USDC; nothing is bought.</Notice>
             )}
-            {stale.map((l) => (
+            {!viaAggregator && stale.map((l) => (
               <Notice key={`stale-${l.pos.asset.symbol}`} tone="warn">
                 The {l.pos.asset.name} price is older than 26 hours (the stock market is closed) or missing, so that buy is
                 skipped and its share is paid to you in USDC. Claim when the market is open to buy.
@@ -351,6 +382,21 @@ export default function PayPage() {
         )}
         <TxStatus state={tx.state} />
       </Card>
+
+      {toBuy.length > 0 && (
+        <Card title="Buy with your salary" tip="Routes from LI.FI, KyberSwap, Velora and others, compared for you. The bought asset goes straight into your vault. No Stackday fee.">
+          <p className="text-[13px] text-muted">Your salary is in your wallet as USDC. Pick a route for {toBuy.length === 1 ? "the buy" : "each buy"}; you can also skip and keep the USDC.</p>
+          <div className="mt-4 space-y-6">
+            <div className="flex items-center justify-between gap-3">
+              <span className="inline-flex items-center gap-2 text-sm font-medium text-ink">
+                <AssetIcon asset={toBuy[0].asset} size={20} /> ${fmtUsdc(toBuy[0].usdc)} into {toBuy[0].asset.name}
+              </span>
+              <Button variant="secondary" onClick={() => setToBuy((l) => l.slice(1))}>Skip</Button>
+            </div>
+            <RoutePicker key={`${toBuy[0].asset.symbol}-${toBuy.length}`} asset={toBuy[0].asset} amount={toBuy[0].usdc} vault={p.vault} account={me} onDone={() => setToBuy((l) => l.slice(1))} />
+          </div>
+        </Card>
+      )}
 
       <Card title="Your payday plan">
         {me && !p.known.sipPlan ? (

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { USDC_LABEL } from "@/lib/network";
 import { erc20Abi } from "viem";
 import { usePublicClient } from "wagmi";
 import { AssetSelect } from "@/components/asset-select";
@@ -376,10 +377,10 @@ export function SendGift({
         <Field
           label="Amount"
           inputMode="decimal"
-          suffix="test USDC"
+          suffix={USDC_LABEL}
           value={amt}
           onChange={(e) => setAmt(e.target.value.replace(/[^0-9.]/g, ""))}
-          hint={amountError ?? (me ? `1 to 500. In your wallet: ${walletUsdc === undefined ? <NotLoaded /> : `$${fmtUsdc(walletUsdc)}`}` : "1 to 500 test USDC.")}
+          hint={amountError ?? (me ? `1 to 500. In your wallet: ${walletUsdc === undefined ? <NotLoaded /> : `$${fmtUsdc(walletUsdc)}`}` : `1 to 500 ${USDC_LABEL}.`)}
         />
 
         <div>

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { USDC_LABEL } from "@/lib/network";
 import { buttonClass } from "@/components/ui";
 import { fmtUsdc } from "@/lib/format";
 import { usePendingGifts } from "@/lib/gifts/useGifts";
@@ -23,7 +24,7 @@ export function GiftWaitingCard({ address }: { address: string }) {
         <div>
           <div className="text-sm font-medium">{count === 1 ? "You have a gift to open" : `You have ${count} gifts to open`}</div>
           <div className="mt-0.5 text-[13px] text-muted">
-            {count === 1 ? `From ${names.display(first.sender)}, $${fmtUsdc(first.usdc)}` : `$${fmtUsdc(total)} in all`} · test USDC, bought into your vault when
+            {count === 1 ? `From ${names.display(first.sender)}, $${fmtUsdc(first.usdc)}` : `$${fmtUsdc(total)} in all`} · {USDC_LABEL}, bought into your vault when
             opened
           </div>
         </div>
