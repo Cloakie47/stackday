@@ -35,6 +35,7 @@ import { LIFI_BUDGET, LIFI_CLIENT_BUDGET, createRoutesService, type Deps, type L
 import { contentSecurityPolicy } from "../security-headers.ts";
 import { NETWORKS, deploymentProblem, rpcUrlsFor } from "../network.ts";
 import { clientIp } from "../server/rate-limit.ts";
+import BASE_PLACEHOLDER from "../test-fixtures/base-placeholder.json" with { type: "json" };
 
 const ASSET: RouteAsset = { symbol: "AAPLc", token: "0xb200000000000000000000C2e324d24d7eEcd1fb", decimals: 8, feed: "0x787f13dEa48Db0897CbCDD985de77809D837F988" };
 const AMOUNT = 100_000_000n;
@@ -398,7 +399,7 @@ test("R-11 control: a refused build names only the failed check", async () => {
 test("R-12 attack: testnet has the aggregator and CoW paths off; the mainnet placeholder blocks every send", () => {
   assert.equal(NETWORKS["base-sepolia"].features.aggregatorBuys, false);
   assert.equal(NETWORKS["base-sepolia"].features.cowRecurring, false);
-  assert.notEqual(deploymentProblem(NETWORKS.base), null);
+  assert.notEqual(deploymentProblem({ ...NETWORKS.base, deployment: BASE_PLACEHOLDER }), null);
 });
 
 test("R-12 control: the mainnet CSP lets the browser reach only our own API, the Base RPCs and the chart, never an aggregator or CoW", () => {

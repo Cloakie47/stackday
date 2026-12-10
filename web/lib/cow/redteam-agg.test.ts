@@ -24,6 +24,7 @@ import { buildPlan as chatPlan } from "../chat/buildCalls.ts";
 import { ctx as chatCtx } from "../chat/test-fixtures.ts";
 import { pilotRefusal } from "../pilot.ts";
 import { NETWORKS } from "../network.ts";
+import BASE_PLACEHOLDER from "../test-fixtures/base-placeholder.json" with { type: "json" };
 
 const ACCOUNT = "0xbF49B454818783D12Bf4f3375ff17C59015e66Cb" as Address;
 const SHED = "0x1479044887c2C31706E4EB4a8d5cBCB51a861ebf" as Address;
@@ -271,8 +272,8 @@ test("C-11 FIXED (M-2): Cancel moves USDC waiting in the shed back to the wallet
 });
 
 test("G-2 FIXED (L-4): the CoW proxy answers not_deployed on a mainnet build before deployment", () => {
-  const base = NETWORKS.base;
-  // The repo's mainnet deployment file is still the placeholder, so the closed reason is not_deployed.
+  // Before the deploy the mainnet file was a placeholder (kept as a fixture): the closed reason is not_deployed.
+  const base = { ...NETWORKS.base, deployment: BASE_PLACEHOLDER };
   assert.equal(cowClosedReason({ ...base, features: { ...base.features, cowRecurring: true } }), "not_deployed");
   assert.equal(cowClosedReason({ ...base, features: { ...base.features, cowRecurring: false } }), "off");
   assert.equal(cowClosedReason(NETWORKS["base-sepolia"]), "testnet");
