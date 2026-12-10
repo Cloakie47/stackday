@@ -17,6 +17,12 @@ import type { Call } from "./useTx.ts";
 export const MAX_BUY_SLIPPAGE_BPS = 100n;
 /** Slippage allowed on each recurring buy, in basis points (SipRouter.setPlan). */
 export const PLAN_SLIPPAGE_BPS = 100;
+/**
+ * Smallest recurring buy, 5 USDC (founder decision, December 10, 2026). Applies to every recurring path: the
+ * testnet SipRouter plan, the chat card, Themes plans (each asset leg) and the mainnet CoW Protocol plan.
+ */
+export const MIN_RECURRING_USDC = 5_000_000n;
+export const MAX_APPROVAL = 2n ** 256n - 1n;
 
 /** The least an order may return: the oracle quote less the allowed slippage. */
 export const minOutAfterSlippage = (quote: bigint, slippageBps: bigint) => (quote * (10_000n - slippageBps)) / 10_000n;

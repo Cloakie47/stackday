@@ -33,6 +33,17 @@ export type Features = {
   privatePay: boolean;
   /** The server wallet that triggers recurring buys (/api/keeper). */
   keeper: boolean;
+  /**
+   * One-time buys through an aggregator route the person picks (LI.FI, KyberSwap, ...), delivered straight
+   * into their own vault. No Stackday contract and no Stackday fee in between. Mainnet only: aggregators do
+   * not trade the testnet mock tokens.
+   */
+  aggregatorBuys: boolean;
+  /**
+   * Recurring buys as CoW Protocol TWAP orders from the person's own wallet, delivered into their vault.
+   * CoW's own watch-tower places each buy; Stackday runs no trigger. Mainnet only.
+   */
+  cowRecurring: boolean;
 };
 
 /**
@@ -78,8 +89,22 @@ export type Network = {
   pilot: PilotLimits | null;
 };
 
-const ALL_ON: Features = { mocks: true, chat: true, walletBuys: true, recurringBuys: true, gifts: true, privatePay: true, keeper: true };
-const PILOT: Features = { mocks: false, chat: false, walletBuys: false, recurringBuys: false, gifts: false, privatePay: false, keeper: false };
+const ALL_ON: Features = { mocks: true, chat: true, walletBuys: true, recurringBuys: true, gifts: true, privatePay: true, keeper: true, aggregatorBuys: false, cowRecurring: false };
+const PILOT: Features = { mocks: false, chat: false, walletBuys: false, recurringBuys: false, gifts: false, privatePay: false, keeper: false, aggregatorBuys: false, cowRecurring: false };
+
+/**
+ * Mainnet buy paths that have not yet run with a real wallet are opt-in at build time (default off), so a merge
+ * alone never ships them: NEXT_PUBLIC_AGGREGATOR_BUYS=true and NEXT_PUBLIC_COW_RECURRING=true switch them on.
+ * Anything but true, false or empty stops the build, so a typo never ships.
+ */
+export function pilotBuyFlags(env: { aggregator?: string; cow?: string }): Pick<Features, "aggregatorBuys" | "cowRecurring"> {
+  const flag = (raw: string | undefined, name: string) => {
+    const v = (raw ?? "").trim().toLowerCase();
+    if (v !== "" && v !== "true" && v !== "false") throw new Error(`${name}="${raw}" must be true or false.`);
+    return v === "true";
+  };
+  return { aggregatorBuys: flag(env.aggregator, "NEXT_PUBLIC_AGGREGATOR_BUYS"), cowRecurring: flag(env.cow, "NEXT_PUBLIC_COW_RECURRING") };
+}
 
 export const NETWORKS: Record<NetworkKey, Network> = {
   "base-sepolia": {
@@ -109,7 +134,14 @@ export const NETWORKS: Record<NetworkKey, Network> = {
     // 26 hours, the same limit as script/DeployMainnet.s.sol. Stock feeds stop when the market closes, so
     // from Friday evening to Monday (and on US holidays) buys are refused and the salary is paid in USDC.
     maxPriceAgeS: 26 * 3600,
-    features: PILOT,
+    // Read only for a mainnet build, so a stray variable can never change or stop a Base Sepolia build.
+    features: {
+      ...PILOT,
+      ...pilotBuyFlags(networkKey(process.env.NEXT_PUBLIC_NETWORK) !== "base" ? {} : {
+        aggregator: process.env.NEXT_PUBLIC_AGGREGATOR_BUYS,
+        cow: process.env.NEXT_PUBLIC_COW_RECURRING,
+      }),
+    },
     // Read only for a mainnet build, so a stray pilot variable can never stop a Base Sepolia build.
     pilot: pilotLimits(networkKey(process.env.NEXT_PUBLIC_NETWORK) !== "base" ? {} : {
       paused: process.env.NEXT_PUBLIC_PILOT_PAUSED,
@@ -188,7 +220,9 @@ export function sendBlocked(walletChainId: number | undefined, net: Network = NE
 export function hiddenRoutes(net: Network = NETWORK): readonly string[] {
   const f = net.features;
   return [
-    ...(f.walletBuys ? [] : ["/invest", "/themes"]),
+    // The Invest page exists when any buy path does: SipRouter (testnet) or aggregator and CoW buys (mainnet).
+    ...(f.walletBuys || f.aggregatorBuys || f.cowRecurring ? [] : ["/invest"]),
+    ...(f.walletBuys ? [] : ["/themes"]),
     ...(f.gifts ? [] : ["/gifts"]),
     ...(f.mocks ? [] : ["/demo"]),
   ];

@@ -7,6 +7,7 @@ import {
   NETWORKS,
   deploymentProblem,
   hiddenRoutes,
+  pilotBuyFlags,
   isHiddenRoute,
   networkKey,
   priceUsable,
@@ -61,12 +62,25 @@ test("an RPC override (a local fork) is used alone, never mixed with the real ne
   assert.deepEqual(rpcUrlsFor(mainnet, ""), mainnet.rpcUrls);
 });
 
-test("mainnet pilot switches off mocks, chat, wallet and recurring buys, gifts, private pay and the keeper", () => {
+test("mainnet pilot switches everything off by default, including the opt-in aggregator and CoW buys", () => {
   assert.deepEqual(Object.values(mainnet.features), Object.values(mainnet.features).map(() => false));
-  assert.ok(Object.values(sepolia.features).every(Boolean), "everything stays on for testnet");
+  assert.ok(!sepolia.features.aggregatorBuys && !sepolia.features.cowRecurring, "aggregators do not trade testnet mocks");
+  const { aggregatorBuys: _a, cowRecurring: _c, ...sepoliaRest } = sepolia.features;
+  assert.ok(Object.values(sepoliaRest).every(Boolean), "everything else stays on for testnet");
   assert.deepEqual([...hiddenRoutes(mainnet)].sort(), ["/demo", "/gifts", "/invest", "/themes"]);
   assert.deepEqual(hiddenRoutes(sepolia), []);
   assert.ok(isHiddenRoute("/invest", mainnet) && isHiddenRoute("/gifts/abc", mainnet) && isHiddenRoute("/demo", mainnet));
+  // Switched on at build time, Invest comes back with only the aggregator and CoW paths; Themes stays hidden.
+  const on = { ...mainnet, features: { ...mainnet.features, ...pilotBuyFlags({ aggregator: "true", cow: "true" }) } };
+  assert.ok(on.features.aggregatorBuys && on.features.cowRecurring);
+  assert.ok(!isHiddenRoute("/invest", on) && isHiddenRoute("/themes", on));
+});
+
+test("opt-in buy flags: only true, false or empty; anything else stops the build", () => {
+  assert.deepEqual(pilotBuyFlags({}), { aggregatorBuys: false, cowRecurring: false });
+  assert.deepEqual(pilotBuyFlags({ aggregator: " TRUE ", cow: "false" }), { aggregatorBuys: true, cowRecurring: false });
+  assert.throws(() => pilotBuyFlags({ aggregator: "yes" }), /NEXT_PUBLIC_AGGREGATOR_BUYS/);
+  assert.throws(() => pilotBuyFlags({ cow: "1" }), /NEXT_PUBLIC_COW_RECURRING/);
   assert.ok(!isHiddenRoute("/investments", mainnet), "only whole path segments");
   for (const r of ["/pay", "/borrow", "/dashboard", "/employer", "/risk"]) assert.ok(!isHiddenRoute(r, mainnet), r);
 });

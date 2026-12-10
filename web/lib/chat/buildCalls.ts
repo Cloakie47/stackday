@@ -19,6 +19,7 @@ import {
   repayCalls,
   routerApprovalCalls,
   setPlanCall,
+  MIN_RECURRING_USDC,
   withdrawCall,
 } from "../actions.ts";
 import { isUnlimited } from "../planAllowance.ts";
@@ -330,6 +331,7 @@ function recurring(params: { asset: string; usdc: string; every: keyof typeof IN
   if (!a) return refuse("That asset is not available.");
   const perBuy = parseUsdc(params.usdc);
   if (perBuy <= 0n) return refuse("Enter an amount above zero.");
+  if (perBuy < MIN_RECURRING_USDC) return refuse("A recurring buy needs at least $5 each time.");
   const days = INTERVAL_DAYS[params.every];
   const count = buysFor(params.weeks, days);
   if (count <= 0) return refuse("Choose how many weeks the plan runs.");

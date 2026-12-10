@@ -8,7 +8,7 @@ import { useReadContracts } from "wagmi";
 import { useViewer } from "@/components/providers";
 import { AssetIcon, Badge, Button, Card, Empty, Field, FillAmount, InfoTip, LabelTip, LoadError, MockBadge, Notice, PageHeader, Select, Stat, TxStatus, NotLoaded, Known } from "@/components/ui";
 import { factoryAbi, mockSwapAbi, routerAbi, vaultAbi } from "@/lib/abis";
-import { MAX_BUY_SLIPPAGE_BPS, PLAN_SLIPPAGE_BPS, activePlans, buysFor as plannedBuys, cancelPlanCall, investCall, minOutAfterSlippage, routerApproveCall, setPlanCall } from "@/lib/actions";
+import { MAX_BUY_SLIPPAGE_BPS, MIN_RECURRING_USDC, PLAN_SLIPPAGE_BPS, activePlans, buysFor as plannedBuys, cancelPlanCall, investCall, minOutAfterSlippage, routerApproveCall, setPlanCall } from "@/lib/actions";
 import { useRouterApproval } from "@/lib/useRouterApproval";
 import { ADDR, ASSETS, MAX_UINT, feeLabel } from "@/lib/contracts";
 import { useFees } from "@/lib/useFees";
@@ -19,6 +19,14 @@ import { useTx, type Call } from "@/lib/useTx";
 import { BRAND } from "@/lib/brand";
 import { guideHref } from "@/lib/guide";
 import { DEFAULT_SLOT, SLOT_DAYS, nextSlotFromNow, slotLabel } from "@/lib/slots";
+import { FEATURES } from "@/lib/network";
+import { RoutePicker } from "@/components/route-picker";
+import { CowRecurring } from "@/components/cow-recurring";
+
+// Mainnet: one-time buys go through an aggregator route the person picks, recurring buys are CoW Protocol orders.
+// Testnet keeps the SipRouter buys and mocks (aggregators and CoW do not trade the test tokens).
+const AGGREGATOR = FEATURES.aggregatorBuys;
+const COW = FEATURES.cowRecurring;
 
 function AssetPicker({ positions, value, onChange }: { positions: Position[]; value: string; onChange: (s: string) => void }) {
   return (
@@ -93,6 +101,8 @@ export default function InvestPage() {
     const calls = await approval.prepare(chainPlans, change, actions);
     return calls ? tx.run(calls, done) : false;
   }
+  const createVault = () =>
+    me && tx.run([{ label: "Create your vault", address: ADDR.factory, abi: factoryAbi, functionName: "createVault", args: [me] }], "Your vault is ready.");
 
   async function buyOnce() {
     setTxFor("once");
@@ -205,7 +215,7 @@ export default function InvestPage() {
         </div>
         <PriceChart key={asset.symbol} asset={asset} testnetPrice={pos.price} />
 
-        <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <div className={`mt-6 grid gap-6 ${COW ? "" : "lg:grid-cols-2"}`}>
           <div className="rounded-2xl border border-line bg-popover p-4">
             <h3 className="text-sm font-semibold">Buy once</h3>
             <div className="mt-3">
@@ -240,13 +250,23 @@ export default function InvestPage() {
                 }
               />
             </div>
-            <Button
-              className="mt-3 w-full"
-              disabled={!viewer.canAct || !p.known.wallet || !plansReady || amount === 0n || amount > p.walletUsdc || slippageTooHigh || tx.state.busy}
-              onClick={buyOnce}
-            >
-              Buy {asset.name}
-            </Button>
+            {AGGREGATOR ? (
+              p.vault ? (
+                <p className="mt-3 text-xs text-muted">Enter an amount, then pick a route below. The {asset.name} goes straight into your vault.</p>
+              ) : (
+                <Button className="mt-3 w-full" disabled={!viewer.canAct || !me || tx.state.busy} onClick={createVault}>
+                  Create your vault first
+                </Button>
+              )
+            ) : (
+              <Button
+                className="mt-3 w-full"
+                disabled={!viewer.canAct || !p.known.wallet || !plansReady || amount === 0n || amount > p.walletUsdc || slippageTooHigh || tx.state.busy}
+                onClick={buyOnce}
+              >
+                Buy {asset.name}
+              </Button>
+            )}
             {p.known.wallet && amount > p.walletUsdc && <p className="mt-2 text-xs text-danger">Not enough USDC in your wallet.</p>}
             {slippageTooHigh && <p className="mt-2 text-xs text-danger">Price moved more than 1%. Try again.</p>}
             {txFor === "once" && (
@@ -257,7 +277,7 @@ export default function InvestPage() {
             )}
           </div>
 
-          <div className="rounded-2xl border border-line bg-popover p-4">
+          {!COW && <div className="rounded-2xl border border-line bg-popover p-4">
             <h3 className="text-sm font-semibold">
               <LabelTip label="Buy on a schedule" tip="Scheduled buys run while the US market is open, when prices move least." />
             </h3>
@@ -309,7 +329,10 @@ export default function InvestPage() {
                 options={SLOT_DAYS.map((d) => ({ value: String(d.value), label: d.label }))}
               />
             </div>
-            {recurringAmount > 0n && (
+            {recurringAmount > 0n && recurringAmount < MIN_RECURRING_USDC && (
+              <p className="mt-2 text-xs text-danger">A recurring buy needs at least $5 each time.</p>
+            )}
+            {recurringAmount >= MIN_RECURRING_USDC && (
               <p className="mt-2 text-xs text-muted">
                 {buyCount} buys, ${fmtUsdc(recurringAmount * BigInt(buyCount))} in total. It stops on its own after the last one.
                 {otherPlans.length > 0 &&
@@ -317,7 +340,7 @@ export default function InvestPage() {
                   ` Your plans share one approval, so your ${otherPlans.length === 1 ? "other plan also runs" : `${otherPlans.length} other plans also run`} ${weeks} more weeks: the approval for all recurring buys becomes $${fmtUsdc(approvalAfterSave)} in total.`}
               </p>
             )}
-            <Button className="mt-3 w-full" disabled={!viewer.canAct || !plansReady || recurringAmount === 0n || tx.state.busy} onClick={savePlan}>
+            <Button className="mt-3 w-full" disabled={!viewer.canAct || !plansReady || recurringAmount < MIN_RECURRING_USDC || tx.state.busy} onClick={savePlan}>
               {pos.recurring ? "Replace the recurring buy" : "Start a recurring buy"}
             </Button>
             <p className="mt-2 text-xs text-muted">{fmtPct(SIP_FEE_BPS)} fee on each recurring buy.</p>
@@ -327,11 +350,17 @@ export default function InvestPage() {
                 <TxStatus state={tx.state} />
               </>
             )}
-          </div>
+          </div>}
         </div>
       </Card>
 
-      <Card title="Your recurring buys">
+      {AGGREGATOR && p.vault && amount > 0n && amount <= p.walletUsdc && (
+        <RoutePicker asset={asset} amount={amount} vault={p.vault} account={me} onDone={() => setAmt("")} />
+      )}
+
+      {COW && <CowRecurring asset={asset} vault={p.vault} account={me} referencePrice={pos.price} />}
+
+      {!COW && <Card title="Your recurring buys">
         {me && !plansReady ? (
           <Empty>Could not load your recurring buys yet.</Empty>
         ) : plans.length === 0 ? (
@@ -423,11 +452,11 @@ export default function InvestPage() {
             <TxStatus state={tx.state} />
           </>
         )}
-      </Card>
+      </Card>}
 
       <OrdersSection />
 
-      <Card
+      {FEATURES.mocks && <Card
         title="Earn interest on idle USDC"
         tip={`Lends idle vault USDC to a mock interest venue.${EARN_FEE_BPS > 0n ? ` ${BRAND.name} fee: ${feeLabel(EARN_FEE_BPS)} a year, taken only from the interest.` : ""}`}
         badge={<MockBadge>Mock interest venue</MockBadge>}
@@ -477,7 +506,7 @@ export default function InvestPage() {
               </>
         </p>
         {txFor === "earn" && <TxStatus state={tx.state} />}
-      </Card>
+      </Card>}
     </>
   );
 }

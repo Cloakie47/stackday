@@ -2,10 +2,12 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AssetIcon, cx } from "@/components/ui";
+import { NETWORK } from "@/lib/network";
 import type { Asset } from "@/lib/contracts";
 
 /** Second line under the name: the real token this testnet mock stands in for. */
-const subtitle = (a: Asset) => `Test token, stands in for ${a.realTicker}${a.borrowable ? "" : " · invest only"}`;
+// Mainnet holds the real token itself; testnet uses a mock that stands in for it.
+const subtitle = (a: Asset) => `${NETWORK.isMainnet ? a.realTicker : `Test token, stands in for ${a.realTicker}`}${a.borrowable ? "" : " · invest only"}`;
 
 const GROUPS: { kind: Asset["kind"]; label: string }[] = [
   { kind: "stock", label: "Stocks" },

@@ -44,6 +44,7 @@ test("NET-3: a wallet on the wrong chain (or none) is refused before signing; th
 });
 
 test("NET-4: hidden routes cover sub-paths; similar names are not caught by mistake; testnet hides nothing", () => {
+  // /invest stays hidden on mainnet unless the opt-in aggregator or CoW buys are switched on at build time.
   for (const p of ["/invest", "/invest/", "/invest/x", "/themes", "/gifts/abc", "/demo"]) assert.equal(isHiddenRoute(p, mainnet), true, p);
   for (const p of ["/investments", "/pay", "/borrow", "/risk", "/"]) assert.equal(isHiddenRoute(p, mainnet), false, p);
   for (const p of ["/invest", "/themes", "/gifts", "/demo"]) assert.equal(isHiddenRoute(p, sepolia), false, p);
