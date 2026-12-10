@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { erc20Abi, type Abi, type WalletClient } from "viem";
 import { useAccount, usePublicClient, useWalletClient, useWriteContract } from "wagmi";
+import { suffixCapability, withSuffix } from "./builderCode";
 import { CHAIN_ID, type Address } from "./contracts";
 import { CHAIN, sendBlocked } from "./network";
 import { pilotRefusal } from "./pilot";
@@ -207,6 +208,8 @@ export function useTx() {
             chain: CHAIN,
             forceAtomic: true,
             calls: calls.map((c) => ({ to: c.address, abi: c.abi as Abi, functionName: c.functionName, args: c.args ?? [] })),
+            // Base Builder Code (lib/builderCode.ts): the smart wallet appends it to the batch. Nothing when unset.
+            ...suffixCapability(),
           }));
           const result = await walletClient.waitForCallsStatus({ id, timeout: 180_000 });
           hash = result.receipts?.at(-1)?.transactionHash;
@@ -231,6 +234,8 @@ export function useTx() {
             abi: call.abi as Abi,
             functionName: call.functionName,
             args: call.args ?? [],
+            // Base Builder Code (lib/builderCode.ts), simulated and estimated with the exact bytes that are sent. Nothing when unset.
+            ...withSuffix(),
           };
           await publicClient.simulateContract(request);
           const gas = await publicClient.estimateContractGas(request);
@@ -245,6 +250,7 @@ export function useTx() {
                 abi: request.abi,
                 functionName: request.functionName,
                 args: request.args,
+                ...withSuffix(),
                 gas: (gas * 16n) / 10n,
               }),
             ),
