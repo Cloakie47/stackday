@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import BASE_PLACEHOLDER from "./test-fixtures/base-placeholder.json" with { type: "json" };
 import {
   CHAIN_ID,
   EXPLORER,
@@ -85,9 +86,11 @@ test("opt-in buy flags: only true, false or empty; anything else stops the build
   for (const r of ["/pay", "/borrow", "/dashboard", "/employer", "/risk"]) assert.ok(!isHiddenRoute(r, mainnet), r);
 });
 
-test("the committed mainnet file is a placeholder, so every send is refused there", () => {
-  assert.match(deploymentProblem(mainnet) ?? "", /not deployed on Base yet/);
-  assert.match(sendBlocked(8453, mainnet) ?? "", /not deployed/);
+test("a placeholder mainnet file refuses every send; the committed file is the real deployment", () => {
+  const placeholder = withDeployment(mainnet, BASE_PLACEHOLDER);
+  assert.match(deploymentProblem(placeholder) ?? "", /not deployed on Base yet/);
+  assert.match(sendBlocked(8453, placeholder) ?? "", /not deployed/);
+  assert.equal(deploymentProblem(mainnet), null, "the mainnet pilot is deployed (December 10, 2026)");
 });
 
 test("a dry-run, wrong-chain or incomplete deployment file blocks sends; a real one does not", () => {

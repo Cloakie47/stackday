@@ -9,6 +9,7 @@ import { NETWORKS, deploymentProblem, isHiddenRoute, networkKey, priceUsable, se
 import { buyFloor } from "./buyFloor.ts";
 import { pilotBorrowRoom, pilotRefusal } from "./pilot.ts";
 import { contentSecurityPolicy, securityHeaders } from "./security-headers.ts";
+import BASE_PLACEHOLDER from "./test-fixtures/base-placeholder.json" with { type: "json" };
 
 const mainnet = NETWORKS.base;
 const sepolia = NETWORKS["base-sepolia"];
@@ -25,8 +26,9 @@ test("NET-1: unknown network names throw; known names and aliases resolve", () =
 });
 
 test("NET-2: the committed placeholder refuses every send on every chain id; a real file on the right chain allows", () => {
-  for (const id of [8453, 84532, 1, undefined]) assert.ok(sendBlocked(id, mainnet), String(id));
-  assert.match(deploymentProblem(mainnet)!, /not deployed/);
+  const placeholder = withDep(BASE_PLACEHOLDER);
+  for (const id of [8453, 84532, 1, undefined]) assert.ok(sendBlocked(id, placeholder), String(id));
+  assert.match(deploymentProblem(placeholder)!, /not deployed/);
   // bypass attempts on the file shape
   assert.ok(deploymentProblem(withDep({ ...REAL, placeholder: "false" })) === null, "string 'false' is not the placeholder flag (only true blocks)");
   assert.ok(deploymentProblem(withDep({ ...REAL, dryRun: true })));

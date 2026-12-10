@@ -26,6 +26,7 @@ import {
 import { planView, type CowPlan } from "./orders.ts";
 import { cowClosedReason } from "./gate.ts";
 import { NETWORKS } from "../network.ts";
+import BASE_PLACEHOLDER from "../test-fixtures/base-placeholder.json" with { type: "json" };
 
 const ACCOUNT = "0xbF49B454818783D12Bf4f3375ff17C59015e66Cb" as Address;
 const SHED = "0x1479044887c2C31706E4EB4a8d5cBCB51a861ebf" as Address;
@@ -179,7 +180,7 @@ test("RE L-6 control: a part whose window is open counts once more (never too fe
 /* L-4: proxy gate ------------------------------------------------------------------------------------------- */
 
 test("RE L-4 attack and control: the CoW proxy is closed before deployment and open only on a real mainnet file", () => {
-  const base = NETWORKS.base;
+  const base = { ...NETWORKS.base, deployment: BASE_PLACEHOLDER };
   const on = { ...base, features: { ...base.features, cowRecurring: true } };
   assert.equal(cowClosedReason(on), "not_deployed");
   assert.equal(cowClosedReason({ ...on, deployment: { ...base.deployment, placeholder: false, dryRun: true } }), "not_deployed");

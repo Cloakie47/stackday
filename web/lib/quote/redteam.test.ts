@@ -15,6 +15,7 @@ import { marketForFloor, parseQuoteResponse } from "./client.ts";
 import { buyFloor } from "../buyFloor.ts";
 import { NETWORKS, deploymentProblem } from "../network.ts";
 import deploymentBase from "../deployment.base.json" with { type: "json" };
+import BASE_PLACEHOLDER from "../test-fixtures/base-placeholder.json" with { type: "json" };
 
 const POOL = "0xF5FCB9CDAFcE67d50AfEf298F88E709d2B946BA6" as Address;
 const asset: QuoteAsset = { symbol: "AAPLc", token: "0xb200000000000000000000C2e324d24d7eEcd1fb", pool: POOL, feed: "0x787f13dEa48Db0897CbCDD985de77809D837F988", decimals: 8 };
@@ -258,8 +259,8 @@ test("RT-7: parseRequest refuses odd input and accepts the normal one", () => {
 });
 
 test("RT-7b (fixed): the mainnet placeholder file is a deployment problem, so /api/quote answers 'not_deployed' (no free quote proxy)", () => {
-  assert.equal((deploymentBase as Record<string, unknown>).placeholder, true);
-  assert.ok(deploymentProblem(mainnet), "the route returns not_deployed while this is not null");
+  assert.equal((BASE_PLACEHOLDER as Record<string, unknown>).placeholder, true);
+  assert.ok(deploymentProblem({ ...mainnet, deployment: BASE_PLACEHOLDER }), "the route returns not_deployed while this is not null");
   // the allowlist itself still reads the file (it is the file's addresses); the route gate is what stops quotes before the deploy
   const list = quoteAssets(deploymentBase as Record<string, unknown>, (s) => (s === "AAPLc" ? 8 : undefined));
   assert.equal(list.length, 1);
