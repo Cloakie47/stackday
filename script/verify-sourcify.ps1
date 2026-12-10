@@ -22,6 +22,17 @@ $contracts = [ordered]@{
   priceAdapter        = "src/adapters/ChainlinkPriceAdapter.sol:ChainlinkPriceAdapter"
   swapAdapter         = "src/adapters/SlipstreamSwapAdapter.sol:SlipstreamSwapAdapter"
   AAPLcLendingAdapter = "src/adapters/MorphoLendingAdapter.sol:MorphoLendingAdapter"
+  giftBox             = "src/GiftBox.sol:GiftBox"
+  yieldAdapter        = "src/adapters/ERC4626YieldAdapter.sol:ERC4626YieldAdapter"
+  NVDAcLendingAdapter = "src/adapters/MorphoLendingAdapter.sol:MorphoLendingAdapter"
+  GOOGLcLendingAdapter = "src/adapters/MorphoLendingAdapter.sol:MorphoLendingAdapter"
+  METAcLendingAdapter = "src/adapters/MorphoLendingAdapter.sol:MorphoLendingAdapter"
+  AMZNcLendingAdapter = "src/adapters/MorphoLendingAdapter.sol:MorphoLendingAdapter"
+  MSFTcLendingAdapter = "src/adapters/MorphoLendingAdapter.sol:MorphoLendingAdapter"
+  SPCXcLendingAdapter = "src/adapters/MorphoLendingAdapter.sol:MorphoLendingAdapter"
+  cbBTCLendingAdapter = "src/adapters/MorphoLendingAdapter.sol:MorphoLendingAdapter"
+  WETHLendingAdapter  = "src/adapters/MorphoLendingAdapter.sol:MorphoLendingAdapter"
+  PAXGLendingAdapter  = "src/adapters/MorphoLendingAdapter.sol:MorphoLendingAdapter"
 }
 
 $deployment = Get-Content -Raw -Path $File | ConvertFrom-Json

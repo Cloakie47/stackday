@@ -29,6 +29,21 @@ Fees: 0.1% on every-payday buys (Payroll), borrow 0, earn 0, to the Stackday Saf
 - Dry run against Base mainnet: about 37.4M gas, about 0.0004 ETH. The deployer holds about 0.0019 ETH.
 - Web: 1,381 tests, testnet build, mainnet build with every switch on, screens checked on a local copy of mainnet.
 
+## Deployed (December 10, 2026 UTC, block 68,717,286)
+
+All 17 contracts verified on Sourcify (exact match). Full list: deployments/base-mainnet-full.json.
+
+| Contract | Address |
+| --- | --- |
+| Payroll | 0x368CdfcC5D7A3B7C371eD8b8615D65240839FcfE |
+| VaultFactory | 0x43F8Ad2D620AA2d6e944744A7d670924c8e7EedD |
+| GiftBox | 0x9e2f9f8E9034234A1e19992E10218Ea919d1D614 |
+| Swap adapter | 0xfc889f5AC46c08D7e0Eac7D16093F7f3305Bf06A |
+| Price adapter | 0xdD7e9b87236E3d6582127205CBDE1910Db574037 |
+| Interest adapter (Gauntlet USDC Prime) | 0xB36177ac7d9267D0722eED04382E78d40D32312e |
+
+Fees on chain: 10 / 0 / 0 to the Safe. 19 assets. Cost about 0.00017 ETH.
+
 ## Founder steps (each needs a separate go)
 
 1. Deploy on a weekday while the US market is open (stock feeds must be under 26 hours old):
