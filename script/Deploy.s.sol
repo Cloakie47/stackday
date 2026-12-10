@@ -115,7 +115,7 @@ contract Deploy is Script {
         for (uint256 i; i < assets.length; ++i) {
             MockStockToken(assets[i]).setMinter(address(swapAdapter), true);
         }
-        Payroll payroll = new Payroll(USDC, factory, swapAdapter, feeRecipient, SIP_FEE_BPS, MIN_SCHEDULE_INTERVAL);
+        Payroll payroll = new Payroll(USDC, factory, swapAdapter, feeRecipient, SIP_FEE_BPS, MIN_SCHEDULE_INTERVAL, IPriceAdapter(address(0)), 0, 0);
         SipRouter router = new SipRouter(
             USDC, factory, swapAdapter, IPriceAdapter(address(priceAdapter)), feeRecipient, SIP_FEE_BPS, MAX_PRICE_AGE
         );

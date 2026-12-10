@@ -1,8 +1,9 @@
-import { createConfig, http } from "wagmi";
-import { baseSepolia } from "wagmi/chains";
+import { createConfig, fallback, http } from "wagmi";
 import { injected, mock } from "wagmi/connectors";
+import { CHAIN, rpcUrlsFor } from "./network";
 
-const rpcUrl = process.env.NEXT_PUBLIC_RPC_URL || "https://sepolia.base.org";
+/** RPC addresses for the network chosen in lib/network.ts, tried in order (or NEXT_PUBLIC_RPC_URL alone). */
+const rpcUrls = rpcUrlsFor();
 
 /**
  * LOCAL TESTING ONLY. When NEXT_PUBLIC_DEV_ACCOUNT is set, a pretend wallet for that address is
@@ -12,12 +13,12 @@ const rpcUrl = process.env.NEXT_PUBLIC_RPC_URL || "https://sepolia.base.org";
 const devAccount = process.env.NEXT_PUBLIC_DEV_ACCOUNT as `0x${string}` | undefined;
 
 // The pretend wallet sends through the chain's default address, so point that at the local chain too.
-const chain = devAccount ? { ...baseSepolia, rpcUrls: { default: { http: [rpcUrl] } } } : baseSepolia;
+const chain = devAccount ? { ...CHAIN, rpcUrls: { default: { http: [rpcUrls[0]] } } } : CHAIN;
 
 export const config = createConfig({
   chains: [chain],
   connectors: devAccount ? [mock({ accounts: [devAccount] }), injected()] : [injected()],
-  transports: { [baseSepolia.id]: http(rpcUrl) },
+  transports: { [CHAIN.id]: fallback(rpcUrls.map((u) => http(u))) },
   ssr: true,
 });
 

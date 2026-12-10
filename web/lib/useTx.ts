@@ -3,12 +3,14 @@
 import { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { erc20Abi, type Abi, type WalletClient } from "viem";
-import { baseSepolia } from "viem/chains";
 import { useAccount, usePublicClient, useWalletClient, useWriteContract } from "wagmi";
+import { suffixCapability, withSuffix } from "./builderCode";
 import { CHAIN_ID, type Address } from "./contracts";
+import { CHAIN, sendBlocked } from "./network";
+import { pilotRefusal } from "./pilot";
 import { refreshAll } from "./refresh";
 import { explainTxError } from "./txError";
-import { assertLiveChain, networkError, pinnedToChain } from "./walletChain";
+import { assertLiveChain, pinnedToChain } from "./walletChain";
 
 export type Call = {
   label: string;
@@ -149,9 +151,11 @@ export function useTx() {
       unknown.current = false;
       lost.current = false;
       lastHashes.current = [];
-      // The pre-checks read Base Sepolia, so a wallet on any other network must not sign: it would
-      // send to the wrong chain (with real gas on mainnet) while the receipt wait polls Base Sepolia.
-      const wrong = networkError(chainId);
+      // No real deployment on this network, or a wallet on another network: refuse before any prompt.
+      // The pre-checks read this network, so a wallet elsewhere would sign on the wrong chain (real gas
+      // on mainnet) while the receipt wait polls this one. Then the mainnet pilot rules (kill switch for
+      // new risk, borrow cap share), null on testnet.
+      const wrong = sendBlocked(chainId) ?? pilotRefusal(calls);
       if (wrong) {
         setState({ busy: false, error: wrong });
         return false;
@@ -182,7 +186,7 @@ export function useTx() {
           throw e;
         }
       };
-      /** The wallet itself, right before it is asked: still this account, still Base Sepolia. */
+      /** The wallet itself, right before it is asked: still this account, still this network. */
       const assertWallet = async () => {
         if (!walletClient) throw new Error("Your wallet is not ready yet. Try again.");
         await assertLiveChain(() => walletClient.getChainId());
@@ -201,9 +205,11 @@ export function useTx() {
           opts.onAsking?.();
           const { id } = await ask(() => walletClient.sendCalls({
             account: address,
-            chain: baseSepolia,
+            chain: CHAIN,
             forceAtomic: true,
             calls: calls.map((c) => ({ to: c.address, abi: c.abi as Abi, functionName: c.functionName, args: c.args ?? [] })),
+            // Base Builder Code (lib/builderCode.ts): the smart wallet appends it to the batch. Nothing when unset.
+            ...suffixCapability(),
           }));
           const result = await walletClient.waitForCallsStatus({ id, timeout: 180_000 });
           hash = result.receipts?.at(-1)?.transactionHash;
@@ -228,6 +234,8 @@ export function useTx() {
             abi: call.abi as Abi,
             functionName: call.functionName,
             args: call.args ?? [],
+            // Base Builder Code (lib/builderCode.ts), simulated and estimated with the exact bytes that are sent. Nothing when unset.
+            ...withSuffix(),
           };
           await publicClient.simulateContract(request);
           const gas = await publicClient.estimateContractGas(request);
@@ -242,6 +250,7 @@ export function useTx() {
                 abi: request.abi,
                 functionName: request.functionName,
                 args: request.args,
+                ...withSuffix(),
                 gas: (gas * 16n) / 10n,
               }),
             ),

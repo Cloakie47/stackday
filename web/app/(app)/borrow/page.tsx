@@ -1,5 +1,6 @@
 "use client";
 
+import { NotDeployed } from "@/components/not-deployed";
 import { AssetSelect } from "@/components/asset-select";
 import { CollateralBasket, type Tab } from "@/components/collateral-basket";
 import { useSearchParams } from "next/navigation";
@@ -21,7 +22,13 @@ function BasketFromUrl({ p, head }: { p: Portfolio; head: ReactNode }) {
   return <CollateralBasket key={tab} p={p} head={head} initialTab={tab} />;
 }
 
-export default function BorrowPage() {
+/** No lending market on this network (the Base mainnet placeholder): nothing to show, and no crash on build. */
+export default function BorrowPageGate() {
+  if (BORROWABLE.length === 0) return <NotDeployed />;
+  return <BorrowPage />;
+}
+
+function BorrowPage() {
   const personal = useAccountState().mode === "personal";
   const viewer = useViewer();
   const p = usePortfolio(viewer.address);

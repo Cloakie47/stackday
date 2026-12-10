@@ -18,6 +18,7 @@ import type { ConfidentialTransferClient as Client } from "@fairblock/stabletrus
 import { ADDR, CHAIN_ID, FEE_RECIPIENT } from "./contracts";
 import { isCall, isWalletRejection } from "./payday";
 import { signerForWallet } from "./walletChain";
+import { FEATURES } from "./network";
 
 /** Fairblock state lives on the real Base Sepolia chain, so reads always go there. */
 const RPC = "https://sepolia.base.org";
@@ -210,6 +211,8 @@ export async function withdrawQuote(amount: bigint) {
  * "pay them normally": Pay the team blocks instead (lib/payday.ts decideMode).
  */
 export async function readyToReceive(addresses: string[]): Promise<Record<string, boolean | undefined>> {
+  // No private pay on this network (the Base mainnet pilot): nobody can receive privately, so everyone is paid normally.
+  if (!FEATURES.privatePay) return Object.fromEntries(addresses.map((a) => [a.toLowerCase(), false]));
   const c = await getClient();
   const out: Record<string, boolean | undefined> = {};
   await Promise.all(
@@ -290,6 +293,8 @@ export function usePrivatePay(address: string | undefined) {
   // every transaction the signer sends, including each payment of a private payday.
   const signer = useCallback(async () => {
     if (!walletClient) throw new Error("Connect your wallet first.");
+    // Private pay is Base Sepolia only (lib/network.ts): every Fairblock step needs this signer.
+    if (!FEATURES.privatePay) throw new Error("Private pay is not available on this network.");
     return signerForWallet(await import("ethers"), walletClient);
   }, [walletClient]);
 
@@ -303,6 +308,11 @@ export function usePrivatePay(address: string | undefined) {
     async (label: string, fn: (c: Client, s: Awaited<ReturnType<typeof signer>>) => Promise<unknown>, message: string) => {
       setError(undefined);
       setDone(undefined);
+      // Private pay is Base Sepolia only (lib/network.ts): never sign a Fairblock step on another network.
+      if (!FEATURES.privatePay) {
+        setError("Private pay is not available on this network.");
+        return false;
+      }
       setBusy(label);
       try {
         const [c, s] = await Promise.all([getClient(), signer()]);

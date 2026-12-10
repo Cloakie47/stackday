@@ -5,6 +5,7 @@ import { buttonClass } from "@/components/styles";
 import { ThemeToggle } from "@/components/theme";
 import { AssetIcon, Badge } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
+import { NETWORK } from "@/lib/network";
 import { GUIDE } from "@/lib/guide";
 
 /** Public demo wallet from the README, opened read-only so anyone can look around without a wallet. */
@@ -32,14 +33,18 @@ const TRUST = [
   { title: "One vault per person", text: "Only your wallet can move funds out." },
   { title: "No lending pool of ours", text: "Loans come from an existing Morpho market." },
   { title: "Tiny fees, fixed", text: "0.2% at most, set in the contracts. One-time buys are free. Never on salary." },
-  { title: "Testnet, not audited", text: "Mock tokens and prices are labelled everywhere." },
+  NETWORK.isMainnet
+    ? { title: "Pilot, not audited", text: "Real money on Base mainnet. Use small amounts." }
+    : { title: "Testnet, not audited", text: "Mock tokens and prices are labelled everywhere." },
 ];
 
 const STRIP = [
   { title: "A share of every salary", text: "You pick the percentage" },
   { title: "One vault per person", text: "Only you can move it" },
   { title: "Borrow instead of selling", text: "Loans via existing Morpho markets" },
-  { title: "Testnet only", text: "Mock tokens, not audited" },
+  NETWORK.isMainnet
+    ? { title: "Base mainnet pilot", text: "Real money, small amounts" }
+    : { title: "Testnet only", text: "Mock tokens, not audited" },
 ];
 
 const SAMPLE = [
@@ -186,7 +191,7 @@ export default function Home() {
               <div className="animate-[var(--animate-fade)]">
                 <span className="inline-flex h-6 items-center gap-1.5 rounded-[6px] border border-line bg-popover px-2 text-[11.5px] text-ink-soft">
                   <i className="h-1.5 w-1.5 rounded-full bg-grow" aria-hidden />
-                  Live on Base Sepolia testnet
+                  {NETWORK.isMainnet ? "Pilot on Base mainnet" : "Live on Base Sepolia testnet"}
                 </span>
                 <h1 className="mt-6 max-w-[14ch] font-display text-[40px] font-light leading-[1.03] tracking-[-0.03em] sm:text-[54px]">
                   Turn every payday into an investment you control.
@@ -204,7 +209,13 @@ export default function Home() {
                   </a>
                 </div>
                 <p className="mt-5 text-xs text-muted">
-                  Testnet demo, not audited. Not investment advice. No wallet? <LearnMore href={DEMO_VIEW}>View a demo vault</LearnMore>
+                  {NETWORK.isMainnet ? (
+                    "Pilot with real money: small amounts only. Not audited by a security firm. Not investment advice."
+                  ) : (
+                    <>
+                      Testnet demo, not audited. Not investment advice. No wallet? <LearnMore href={DEMO_VIEW}>View a demo vault</LearnMore>
+                    </>
+                  )}
                 </p>
               </div>
               <AppPreview />
@@ -287,8 +298,12 @@ export default function Home() {
         <section className="mx-auto max-w-[1120px] px-4 py-20 sm:px-7 sm:py-24">
           <div className="flex flex-col items-start gap-6 rounded-[18px] border border-line bg-surface p-6 shadow-card sm:p-8 md:flex-row md:items-center md:justify-between">
             <div>
-              <h2 className="font-display text-[28px] font-light leading-tight tracking-[-0.02em] sm:text-[32px]">Try it with test USDC</h2>
-              <p className="mt-1.5 text-[13px] text-muted">Connect a wallet on Base Sepolia. Nothing here is real money.</p>
+              <h2 className="font-display text-[28px] font-light leading-tight tracking-[-0.02em] sm:text-[32px]">{NETWORK.isMainnet ? "Start with a small amount" : "Try it with test USDC"}</h2>
+              <p className="mt-1.5 text-[13px] text-muted">
+                {NETWORK.isMainnet
+                  ? "Connect a wallet on Base mainnet. This uses real USDC: start small."
+                  : "Connect a wallet on Base Sepolia. Nothing here is real money."}
+              </p>
             </div>
             <div className="flex flex-wrap gap-2.5">
               <Link href="/start" className={buttonClass("primary", "lg")}>
@@ -307,7 +322,7 @@ export default function Home() {
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-4">
               <Logo />
-              <span className="text-xs text-muted">Built on Base. Testnet demo, not audited.</span>
+              <span className="text-xs text-muted">Built on Base. {NETWORK.isMainnet ? "Mainnet pilot, not audited by a security firm." : "Testnet demo, not audited."}</span>
             </div>
             <ThemeToggle />
           </div>

@@ -7,6 +7,7 @@ import { DEFAULT_TIMEFRAME, NO_PUBLIC_CHART, TIMEFRAMES, timeframe, tvSymbol } f
 import { BRAND } from "@/lib/brand";
 import type { Asset } from "@/lib/contracts";
 import { fmtPrice } from "@/lib/format";
+import { NETWORK } from "@/lib/network";
 
 const SPOKEN: Record<string, string> = {
   "1m": "1 minute",
@@ -146,7 +147,10 @@ export function PriceChart({ asset, testnetPrice }: { asset: Asset; testnetPrice
       </div>
 
       <p className="mt-3 text-[11.5px] leading-relaxed text-muted">
-        {marketWords(asset, symbol)} {BRAND.name} runs on testnet with test prices, so buys and loans here use ${fmtPrice(testnetPrice)}.
+        {marketWords(asset, symbol)}{" "}
+        {NETWORK.isMainnet
+          ? `Buys use the live price of the route you pick. Loans use the Chainlink price ($${fmtPrice(testnetPrice)}), which pauses while the US market is closed.`
+          : `${BRAND.name} runs on testnet with test prices, so buys and loans here use $${fmtPrice(testnetPrice)}.`}
         {state === "error" && " Chart by TradingView."}
       </p>
     </section>

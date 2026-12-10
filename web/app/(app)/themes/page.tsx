@@ -1,5 +1,7 @@
 "use client";
 
+import { MIN_RECURRING_USDC } from "@/lib/actions";
+
 import { useEffect, useMemo, useState } from "react";
 import { useViewer } from "@/components/providers";
 import { DEFAULT_SLOT, nextSlotFromNow } from "@/lib/slots";
@@ -499,6 +501,8 @@ export default function ThemesPage() {
   const onceSplit = splitAmount(plan, once);
   const recurring = parseUsdc(perBuy);
   const recurringSplit = splitAmount(plan, recurring);
+  // Every recurring buy is at least 5 USDC, so each asset's share of the split must be too.
+  const legTooSmall = recurring > 0n && recurringSplit.buys.some((b) => b.usdc < MIN_RECURRING_USDC);
   const net = (v: bigint) => v - (v * SIP_FEE_BPS) / 10_000n;
   const minOut = (a: Asset, usdc: bigint) => {
     const price = p.positions.find((x) => x.asset.symbol === a.symbol)?.price;
@@ -681,11 +685,12 @@ export default function ThemesPage() {
                 <Button
                   variant="secondary"
                   className="mt-3 w-full"
-                  disabled={!viewer.canAct || !readsReady || recurring === 0n || recurringSplit.buys.length === 0 || tx.state.busy}
+                  disabled={!viewer.canAct || !readsReady || recurring === 0n || recurringSplit.buys.length === 0 || legTooSmall || tx.state.busy}
                   onClick={startRecurring}
                 >
                   Start the recurring plans
                 </Button>
+                {legTooSmall && <p className="mt-2 text-xs text-danger">Each asset needs at least $5 per buy. Raise the amount or use fewer assets.</p>}
                 {recurringSplit.buys.length > 0 && (
                   <p className="mt-2 text-xs text-muted">
                     Per asset: {recurringSplit.buys.map((b) => `${fmtUsdc(b.usdc)} USDC ${b.ticker}`).join(", ")}. Runs {recurringWeeks} weeks, then stops. All your recurring buys share

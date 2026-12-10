@@ -1,5 +1,6 @@
 "use client";
 
+import { NotDeployed } from "@/components/not-deployed";
 import { AssetSelect } from "@/components/asset-select";
 import { LearnMore } from "@/components/learn-more";
 import Link from "next/link";
@@ -24,9 +25,11 @@ import {
 } from "@/components/ui";
 import { apyPpm } from "@/lib/basket";
 import { ADDR, BORROWABLE, EXPLORER, feeLabel } from "@/lib/contracts";
+import { FEATURES } from "@/lib/network";
 import { useFees } from "@/lib/useFees";
 import { WAD, ago, assetValue, fmtAsset, fmtPct, fmtPrice, fmtUsdc, parseUsdc } from "@/lib/format";
 import { usePortfolio } from "@/lib/usePortfolio";
+import { AsOf } from "@/components/as-of";
 import { BRAND } from "@/lib/brand";
 
 const GAPS = [0, 10, 20, 30];
@@ -41,7 +44,13 @@ function status(health: number) {
 /** Dollars with thousands separators and two decimals, for display only. */
 const usd2 = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export default function RiskPage() {
+/** No lending market on this network (the Base mainnet placeholder): nothing to show, and no crash on build. */
+export default function RiskPageGate() {
+  if (BORROWABLE.length === 0) return <NotDeployed />;
+  return <RiskPage />;
+}
+
+function RiskPage() {
   const { sip: SIP_FEE_BPS, borrow: BORROW_FEE_BPS } = useFees();
   const personal = useAccountState().mode === "personal";
   const viewer = useViewer();
@@ -156,6 +165,7 @@ export default function RiskPage() {
             tip={`Morpho's rate is set by the market and goes to lenders. The ${BRAND.name} fee is a fixed yearly share of the loan, paid before the loan when you repay.`}
           >
             {apy !== undefined ? `${apy.toFixed(2)}% a year` : "…"}
+            {apy !== undefined && <AsOf at={p.readAt} />}
           </Row>
           <Row label="Morpho interest, compounding">{morphoApy !== undefined ? `${morphoApy.toFixed(2)}%` : "…"}</Row>
           <Row label={`${BRAND.name} fee`}>{BORROW_FEE_BPS > 0n ? `${feeLabel(BORROW_FEE_BPS)} a year, paid when you repay` : "None"}</Row>
@@ -266,7 +276,9 @@ export default function RiskPage() {
 
       <Card title="Stress test: paused transfers" tip="The issuer can pause token transfers, for example during a corporate action.">
         <Row label={`${asset.symbol} transfers right now`}>
-          {pos.transfersPaused === undefined ? "…" : pos.transfersPaused ? <span className="text-danger">Paused</span> : <span className="text-grow">Working</span>}
+          {!FEATURES.mocks ? (
+            <span className="text-ink-soft">Not readable on-chain for this token</span>
+          ) : pos.transfersPaused === undefined ? "…" : pos.transfersPaused ? <span className="text-danger">Paused</span> : <span className="text-grow">Working</span>}
         </Row>
         <div className="mt-4 grid gap-5 sm:grid-cols-2">
           <div>
@@ -298,7 +310,7 @@ export default function RiskPage() {
         <Card
           title="Price freshness"
           tip="On mainnet, stock prices freeze while markets are closed. Treat health as stale then."
-          badge={<MockBadge>Mock price feed</MockBadge>}
+          badge={FEATURES.mocks ? <MockBadge>Mock price feed</MockBadge> : <RealBadge>Chainlink feed</RealBadge>}
         >
           <Row label={`${asset.name} reference price`}>${fmtPrice(pos.price)}</Row>
           <Row label="Last updated">{pos.priceUpdatedAt !== undefined && now ? ago(pos.priceUpdatedAt, now) : "…"}</Row>

@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
 import { Badge, Button, Card, Field, FillAmount, InfoTip, LabelTip, Notice, Row, Spinner } from "@/components/ui";
 import { addPrivateRecord, fmt6, isCents, readyToReceive, recordPaidWithoutHash, recordsCsv, replaceRecordTx, setRecordStatus, toCents, useLastPrivateStepAt, usePrivatePay, usePrivateRecords, type PrivateRecord, type PrivateStatus } from "@/lib/confidential";
+import { FEATURES } from "@/lib/network";
 import { alreadyPaid, clearAsked, decideMode, feeOutcome, feeUnknown, hashUnknown, isWalletRejection, itemOf, loadOrStartPayday, loadPayday, markAsking, markOutcome, markSent, newAttemptId, paydayComplete, resolveAsked, resolveFeeAsked, savePayday, setFee, storageWorks, unknownPayments, type Payday } from "@/lib/payday";
 import { carriedTotal, carry, feeDue, feeSettled as feeIsSettled, feeToCarry, loadCarried, payrollFee, privatePaid, privatePartDone, saveCarried } from "@/lib/payrollFee";
 import { fmtUsdc, parseUsdc, shortAddr } from "@/lib/format";
@@ -272,6 +273,7 @@ export function PayNow({
     if ("blocked" in d.decision) return d.decision.blocked;
     if (it?.status === "failed") return `The last payment failed; paid again ${it.mode === "private" ? "privately" : "the normal way"}`;
     if (d.decision.mode === "private") return "Paid privately";
+    if (!FEATURES.privatePay) return "Paid through the Payroll contract";
     return readyOf(d.m) ? "Paid the normal way (you unticked Private)" : "Paid the normal way: they have not turned on private pay in My pay yet";
   }
 
@@ -581,7 +583,7 @@ export function PayNow({
                 <div className={`text-xs ${"blocked" in d.decision && !d.paid ? "text-warn" : "text-muted"}`}>{reasonFor(d)}</div>
               </div>
               <div className="flex items-center gap-4">
-                <label className={`flex min-h-11 items-center gap-2 text-xs font-medium sm:min-h-9 ${canToggle ? "cursor-pointer text-ink" : "cursor-not-allowed text-muted"}`}>
+                {FEATURES.privatePay && <label className={`flex min-h-11 items-center gap-2 text-xs font-medium sm:min-h-9 ${canToggle ? "cursor-pointer text-ink" : "cursor-not-allowed text-muted"}`}>
                   <input
                     type="checkbox"
                     className="h-4 w-4 accent-[var(--color-brand)]"
@@ -591,7 +593,7 @@ export function PayNow({
                     onChange={(e) => setPublicOverride((o) => ({ ...o, [key]: !e.target.checked }))}
                   />
                   Private
-                </label>
+                </label>}
                 <span className="w-24 text-right text-[13px] tabular-nums">{fmtUsdc(priv ? toCents(amountOf(m)) : amountOf(m))} USDC</span>
               </div>
             </div>

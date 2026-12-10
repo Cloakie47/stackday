@@ -144,3 +144,19 @@ test("no wallet connected: personal numbers are a true zero", () => {
   assert.equal(p.known.wallet, true);
   assert.equal(p.known.allowance, true);
 });
+
+test("no SipRouter on this network (mainnet pilot): its failing plan and invested reads are a known zero", () => {
+  const d = detailReads();
+  for (let n = 0; n < assets.length; n++) {
+    d[n * PER_ASSET + 11] = no;
+    d[n * PER_ASSET + 12] = no;
+  }
+  const off = toPortfolio(ME, baseReads(), d, assets, Math.floor(Date.now() / 1000), false);
+  assert.equal(off.known.plans, true);
+  assert.equal(off.known.positions, true);
+  assert.equal(off.positions[0].recurring, undefined);
+  // With a router deployed the same failures stay unknown.
+  const on = toPortfolio(ME, baseReads(), d, assets, Math.floor(Date.now() / 1000), true);
+  assert.equal(on.known.plans, false);
+  assert.equal(on.known.positions, false);
+});

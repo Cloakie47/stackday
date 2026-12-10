@@ -1,4 +1,5 @@
 import { createSiweMessage } from "viem/siwe";
+import { CHAIN_ID } from "./network.ts";
 
 /**
  * Sign-in message, shared by the browser and the server.
@@ -9,8 +10,8 @@ import { createSiweMessage } from "viem/siwe";
  * person when the domain in the text does not match the site asking for the signature.
  */
 
-/** Base Sepolia. */
-export const SIGN_IN_CHAIN_ID = 84532;
+/** The site's network (lib/network.ts): Base Sepolia by default. */
+export const SIGN_IN_CHAIN_ID = CHAIN_ID;
 /** How long a sign-in request (and its nonce) stays valid. */
 export const SIGN_IN_TTL_MS = 10 * 60_000;
 export const SIGN_IN_STATEMENT =
