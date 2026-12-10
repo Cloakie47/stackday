@@ -28,7 +28,10 @@ import { useFees } from "@/lib/useFees";
 import { assetForUsdc, fmtAsset, fmtHealth, fmtPct, fmtUsdc, intervalLabel, until } from "@/lib/format";
 import { useNames } from "@/lib/useAccount";
 import { usePortfolio, type Position } from "@/lib/usePortfolio";
-import { buyFloor } from "@/lib/buyFloor";
+import { buyFloor, type MarketQuote } from "@/lib/buyFloor";
+import { MarketPriceRows, OtherAppsQuotes } from "@/components/market-price";
+import { marketForFloor } from "@/lib/quote/client";
+import { fetchExactQuote, useMarketQuotes, useNowMs } from "@/lib/useMarketQuote";
 import { FEATURES, NETWORK } from "@/lib/network";
 import { IssuerNotice } from "@/components/issuer-notice";
 import { useTx, type Call } from "@/lib/useTx";
@@ -45,8 +48,8 @@ const feeOn = (usdc: bigint, recurring: boolean, sipBps: bigint) => (recurring ?
  * Least amount to accept for a SIP line: the reference price minus any fee, with 1% room (lib/buyFloor.ts).
  * null on mainnet when the price is missing or older than 26 hours: that buy must not be sent.
  */
-function minOut(usdc: bigint, pos: Position, recurring: boolean, nowS: number, sipBps: bigint) {
-  return buyFloor(usdc - feeOn(usdc, recurring, sipBps), pos.price, pos.priceUpdatedAt, pos.asset.decimals, nowS);
+function minOut(usdc: bigint, pos: Position, recurring: boolean, nowS: number, sipBps: bigint, market?: MarketQuote) {
+  return buyFloor(usdc - feeOn(usdc, recurring, sipBps), pos.price, pos.priceUpdatedAt, pos.asset.decimals, nowS, undefined, undefined, market);
 }
 
 export default function PayPage() {
@@ -94,6 +97,11 @@ export default function PayPage() {
     [p.positions, plan, amount, frequency, SIP_FEE_BPS],
   );
   const sipUsdc = legs.reduce((a, l) => a + l.usdc, 0n);
+  // Market price of each buy (mainnet only), shown live. The server snaps the amount to about 0.1% so many visitors share
+  // one read, so this is for display. The claim button asks again for the EXACT amount (fetchExactQuote) and only that
+  // answer may raise the minimum a buy accepts (lib/buyFloor.ts); the oracle rule stays the least.
+  const nowMs = useNowMs();
+  const marketQuotes = useMarketQuotes(legs.map((l) => ({ symbol: l.pos.asset.symbol, usdc: l.usdc - l.fee })));
   /** Legs whose price may not be used for a buy right now (only ever on mainnet: missing or older than 26 hours). */
   const rulePos = p.emergencyRule ? p.positions.find((x) => x.asset.token.toLowerCase() === p.emergencyRule!.asset.toLowerCase()) : undefined;
   const stale = now > 0 ? legs.filter((l) => l.usdc > 0n && minOut(l.usdc, l.pos, frequency === "always", now, SIP_FEE_BPS) === null) : [];
@@ -107,8 +115,12 @@ export default function PayPage() {
     if (!claim) return;
     const tokens = legs.map((l) => l.pos.asset.token);
     const bps = legs.map((l) => l.bps);
+    // The exact amount's market answer (3.5 s at most; any failure leaves the oracle rule alone).
+    const exact = await Promise.all(
+      legs.map((l) => (l.usdc - l.fee > 0n ? fetchExactQuote({ symbol: l.pos.asset.symbol, usdc: l.usdc - l.fee }) : Promise.resolve(undefined))),
+    );
     const nowS = Math.floor(Date.now() / 1000);
-    let mins = legs.map((l) => minOut(l.usdc, l.pos, frequency === "always", nowS, SIP_FEE_BPS));
+    let mins = legs.map((l, i) => minOut(l.usdc, l.pos, frequency === "always", nowS, SIP_FEE_BPS, marketForFloor(exact[i], l.usdc - l.fee, Date.now())));
     if (p.emergencyRule && (p.emergencyActive || mins.length === 0)) {
       // The contract sends the whole SIP share to the loan's asset, so only that minimum applies. With a rule
       // set and no share chosen, still send its floor: the rule can switch on between this read and the
@@ -259,19 +271,36 @@ export default function PayPage() {
               />
               <div className="mt-3">
                 <Row label="Cash you receive">{fmtUsdc(amount - sipUsdc)} USDC</Row>
-                {legs.map((l) => (
-                  <Row
-                    key={l.pos.asset.symbol}
-                    label={
-                      <span className="inline-flex items-center gap-2">
-                        <AssetIcon asset={l.pos.asset} size={16} />
-                        {fmtPct(BigInt(l.bps))} into {l.pos.asset.name}
-                      </span>
-                    }
-                  >
-                    ≈ {fmtAsset(l.est, l.pos.asset.decimals)} {l.pos.asset.symbol}
-                  </Row>
-                ))}
+                {legs.map((l, i) => {
+                  // On mainnet the pool's own answer for this amount is the "you get" number; the oracle estimate
+                  // is the fallback while it loads or when no market price is available.
+                  const mq = marketQuotes[i];
+                  // The shown amount is the quote's price applied to this exact amount (the quote itself is for a snapped one).
+                  const fromMarket = !!mq && mq.ok && mq.exact;
+                  return (
+                    <Row
+                      key={l.pos.asset.symbol}
+                      label={
+                        <span className="inline-flex items-center gap-2">
+                          <AssetIcon asset={l.pos.asset} size={16} />
+                          {fmtPct(BigInt(l.bps))} into {l.pos.asset.name}
+                        </span>
+                      }
+                    >
+                      ≈ {fmtAsset(fromMarket && mq && mq.ok ? assetForUsdc(l.usdc - l.fee, BigInt(mq.price), l.pos.asset.decimals) : l.est, l.pos.asset.decimals)}{" "}
+                      {l.pos.asset.symbol}
+                      {NETWORK.isMainnet && (
+                        <span className="text-muted">
+                          {fromMarket ? (mq && mq.ok && mq.stale ? " at the last market price" : " at the market price") : " at the oracle price"}
+                        </span>
+                      )}
+                    </Row>
+                  );
+                })}
+                {NETWORK.isMainnet &&
+                  legs.map((l, i) =>
+                    l.usdc > 0n ? <MarketPriceRows key={`mp-${l.pos.asset.symbol}`} symbol={l.pos.asset.symbol} quote={marketQuotes[i]} nowMs={nowMs} /> : null,
+                  )}
                 {sipUsdc > 0n &&
                   (frequency === "always" ? (
                     <Row
@@ -301,6 +330,9 @@ export default function PayPage() {
                 </Notice>
               ))}
 
+            {NETWORK.isMainnet && sipUsdc > 0n && legs[0] && legs[0].usdc > 0n && (
+              <OtherAppsQuotes want={{ symbol: legs[0].pos.asset.symbol, usdc: legs[0].usdc - legs[0].fee }} nowMs={nowMs} />
+            )}
             {NETWORK.isMainnet && sipUsdc > 0n && <IssuerNotice />}
             {NETWORK.pilot?.paused && sipUsdc > 0n && (
               <Notice tone="warn">New buys are paused on this pilot. Your whole salary is paid in USDC; nothing is bought.</Notice>

@@ -119,5 +119,7 @@ export function usePortfolio(user: Address | undefined) {
     },
     /** True when reads failed (#110): amounts shown would be wrong, so money actions must wait. */
     readFailed: !!user && (base.isError || detail.isError || (!loading && !allKnown)),
+    /** When the chain reads behind the rates and prices were last completed, in milliseconds (0: not yet). Shown as "as of". */
+    readAt: detail.dataUpdatedAt,
   };
 }

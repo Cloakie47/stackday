@@ -38,6 +38,7 @@ import { MAX_UINT, ADDR, feeLabel } from "@/lib/contracts";
 import { useFees } from "@/lib/useFees";
 import { assetForUsdc, assetValue, fmtAsset, fmtHealth, fmtUsdc, parseUsdc, usdcInput } from "@/lib/format";
 import type { Portfolio, Position } from "@/lib/usePortfolio";
+import { AsOf } from "@/components/as-of";
 import { vaultBatch } from "@/lib/batch";
 import { useTx, type Call } from "@/lib/useTx";
 
@@ -388,7 +389,16 @@ export function CollateralBasket({
             label="Borrow rate"
             tip={`${rateNow.toFixed(2)}% Morpho interest, compounding, paid to lenders${fee > 0 ? `, plus a ${feeLabel(BORROW_FEE_BPS)} yearly ${BRAND.name} fee paid when you repay` : ""}. It moves with how much of the market is lent out.`}
             value={shown(`${(rateNow + fee).toFixed(2)}%`)}
-            hint={known ? "a year, variable" : "Could not load"}
+            hint={
+              known ? (
+                <>
+                  a year, variable
+                  <AsOf at={p.readAt} />
+                </>
+              ) : (
+                "Could not load"
+              )
+            }
           />
           <Stat
             big
@@ -583,6 +593,7 @@ export function CollateralBasket({
                 tip={`${(borrowMorpho ?? rateNow).toFixed(2)}% Morpho interest, compounding, paid to lenders${fee > 0 ? `, plus a ${feeLabel(BORROW_FEE_BPS)} yearly ${BRAND.name} fee` : ""}. It moves with how much of the market is lent out.`}
               >
                 {rateAfter.toFixed(2)}% variable
+                <AsOf at={p.readAt} />
               </Row>
               {fee > 0 && <Row label={`${BRAND.name} fee`}>{feeLabel(BORROW_FEE_BPS)} a year, paid when you repay</Row>}
               {borrow > 0n && borrowSplit && (

@@ -29,6 +29,7 @@ import { FEATURES } from "@/lib/network";
 import { useFees } from "@/lib/useFees";
 import { WAD, ago, assetValue, fmtAsset, fmtPct, fmtPrice, fmtUsdc, parseUsdc } from "@/lib/format";
 import { usePortfolio } from "@/lib/usePortfolio";
+import { AsOf } from "@/components/as-of";
 import { BRAND } from "@/lib/brand";
 
 const GAPS = [0, 10, 20, 30];
@@ -164,6 +165,7 @@ function RiskPage() {
             tip={`Morpho's rate is set by the market and goes to lenders. The ${BRAND.name} fee is a fixed yearly share of the loan, paid before the loan when you repay.`}
           >
             {apy !== undefined ? `${apy.toFixed(2)}% a year` : "…"}
+            {apy !== undefined && <AsOf at={p.readAt} />}
           </Row>
           <Row label="Morpho interest, compounding">{morphoApy !== undefined ? `${morphoApy.toFixed(2)}%` : "…"}</Row>
           <Row label={`${BRAND.name} fee`}>{BORROW_FEE_BPS > 0n ? `${feeLabel(BORROW_FEE_BPS)} a year, paid when you repay` : "None"}</Row>

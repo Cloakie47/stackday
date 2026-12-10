@@ -37,3 +37,28 @@ test("mainnet never returns a floor of 0: a dust buy is refused; testnet keeps 0
   assert.equal(buyFloor(1n, price, BigInt(now), 8, now, mainnet), null);
   assert.equal(buyFloor(1n, price, BigInt(now), 8, now, sepolia), 0n);
 });
+
+test("a fresh market answer only raises the floor; the oracle rule stays the minimum", () => {
+  const oracleFloor = 56_639_421n; // 99% of the oracle amount
+  const at = (n: number) => n;
+  // pool gives 0.5715 AAPLc for the 200 USDC (0.1% under the oracle amount): 99.5% of it is 0.56864250, above the oracle floor
+  const high = buyFloor(usdc, price, BigInt(now - 369), 8, now, mainnet, 100n, { out: 57_150_000n, atS: at(now - 5) });
+  assert.equal(high, 56_864_250n);
+  assert.ok(high! > oracleFloor);
+  // pool gives much less (stale low oracle): the oracle floor is kept, never lowered
+  assert.equal(buyFloor(usdc, price, BigInt(now - 369), 8, now, mainnet, 100n, { out: 50_000_000n, atS: now - 5 }), oracleFloor);
+});
+
+test("a market answer older than 60 seconds or from the future is ignored", () => {
+  const big = { out: 90_000_000n, atS: now - 61 };
+  assert.equal(buyFloor(usdc, price, BigInt(now - 369), 8, now, mainnet, 100n, big), 56_639_421n);
+  assert.equal(buyFloor(usdc, price, BigInt(now - 369), 8, now, mainnet, 100n, { out: 90_000_000n, atS: now + 3600 }), 56_639_421n);
+  assert.equal(buyFloor(usdc, price, BigInt(now - 369), 8, now, mainnet, 100n, { out: 0n, atS: now }), 56_639_421n);
+});
+
+test("a market answer never revives a stale or missing oracle: no buy still means skip and pay USDC", () => {
+  const m = { out: 57_150_000n, atS: now };
+  assert.equal(buyFloor(usdc, price, BigInt(now - 27 * 3600), 8, now, mainnet, 100n, m), null);
+  assert.equal(buyFloor(usdc, undefined, BigInt(now), 8, now, mainnet, 100n, m), null);
+  assert.equal(buyFloor(usdc, price, undefined, 8, now, mainnet, 100n, m), null);
+});
