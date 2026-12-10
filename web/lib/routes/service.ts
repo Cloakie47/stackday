@@ -18,10 +18,14 @@ import {
   CHAIN_ID_BASE,
   PROVIDER_NAME,
   SLIPPAGE_BPS,
-  USDC_BASE,
   checkKyberSummary,
   checkOracleFloor,
+  checkSellOracleFloor,
+  dstOf,
+  MAX_SELL_USDC,
+  MIN_SELL_USDC,
   oracleRefusal,
+  srcOf,
   checkLifiStep,
   checkVeloraPriceRoute,
   parseKyberBuilt,
@@ -41,6 +45,7 @@ import {
   type ProviderId,
   type RankedRoute,
   type RouteAsset,
+  type Side,
 } from "./core.ts";
 
 export type FetchJson = (
@@ -69,6 +74,8 @@ export type SourceStatus = { name: string; status: "ok" | "none" | "limited" | "
 export type ListOk = {
   ok: true;
   asset: string;
+  /** "sell" when the routes spend the asset for USDC. */
+  side: Side;
   amount: string;
   decimals: number;
   routes: RankedRoute[];
@@ -209,7 +216,7 @@ export function createRoutesService(deps: Deps) {
 
   type SourceAnswer = { name: string; routes: ListedRoute[]; status: SourceStatus["status"]; priceUsd8?: bigint | null };
 
-  async function fromLifi(asset: RouteAsset, amount: bigint, client: string | undefined): Promise<SourceAnswer> {
+  async function fromLifi(asset: RouteAsset, amount: bigint, client: string | undefined, side: Side): Promise<SourceAnswer> {
     const name = "LI.FI";
     if (!takeLifi(lifiList, lifiClientList, client)) return { name, routes: [], status: "limited" };
     const r = await deps.fetchJson(
@@ -220,8 +227,8 @@ export function createRoutesService(deps: Deps) {
         body: JSON.stringify({
           fromChainId: CHAIN_ID_BASE,
           toChainId: CHAIN_ID_BASE,
-          fromTokenAddress: USDC_BASE,
-          toTokenAddress: asset.token,
+          fromTokenAddress: srcOf({ asset, side }),
+          toTokenAddress: dstOf({ asset, side }),
           fromAmount: amount.toString(),
           options: { order: "CHEAPEST", slippage: SLIPPAGE_BPS / 10_000, allowSwitchChain: false },
         }),
@@ -230,43 +237,53 @@ export function createRoutesService(deps: Deps) {
     );
     if (r.status === 429) return { name, routes: [], status: "limited" };
     if (r.status !== 200) return { name, routes: [], status: "unavailable" };
-    const routes = parseLifiRoutes(r.json, { asset, amount });
+    const routes = parseLifiRoutes(r.json, { asset, amount, side });
     // LI.FI's own price for the token, used only if the oracle cannot be read.
     let price: bigint | null = null;
-    const first = routes[0]?.payload as { action?: { toToken?: { priceUSD?: unknown } } } | undefined;
-    if (first?.action?.toToken) price = priceToUsd8(first.action.toToken.priceUSD);
+    const first = routes[0]?.payload as { action?: { toToken?: { priceUSD?: unknown }; fromToken?: { priceUSD?: unknown } } } | undefined;
+    const tok = side === "sell" ? first?.action?.fromToken : first?.action?.toToken;
+    if (tok) price = priceToUsd8(tok.priceUSD);
     return { name, routes, status: routes.length ? "ok" : "none", priceUsd8: price };
   }
 
-  async function fromKyber(asset: RouteAsset, amount: bigint): Promise<SourceAnswer> {
+  async function fromKyber(asset: RouteAsset, amount: bigint, side: Side): Promise<SourceAnswer> {
     const name = "KyberSwap";
-    const r = await deps.fetchJson(`${KYBER}/routes?tokenIn=${USDC_BASE}&tokenOut=${asset.token}&amountIn=${amount}`, { headers: KYBER_HEADERS }, SOURCE_TIMEOUT_MS);
+    const r = await deps.fetchJson(`${KYBER}/routes?tokenIn=${srcOf({ asset, side })}&tokenOut=${dstOf({ asset, side })}&amountIn=${amount}`, { headers: KYBER_HEADERS }, SOURCE_TIMEOUT_MS);
     if (r.status === 429) return { name, routes: [], status: "limited" };
     if (r.status !== 200) return { name, routes: [], status: "unavailable" };
-    const route = parseKyberRoute(r.json, { asset, amount });
+    const route = parseKyberRoute(r.json, { asset, amount, side });
     return { name, routes: route ? [route] : [], status: route ? "ok" : "none" };
   }
 
-  async function fromVelora(asset: RouteAsset, amount: bigint): Promise<SourceAnswer> {
+  async function fromVelora(asset: RouteAsset, amount: bigint, side: Side): Promise<SourceAnswer> {
     const name = "Velora (ParaSwap)";
+    const [srcDec, dstDec] = side === "sell" ? [asset.decimals, 6] : [6, asset.decimals];
     const r = await deps.fetchJson(
-      `https://api.paraswap.io/prices?srcToken=${USDC_BASE}&destToken=${asset.token}&amount=${amount}&srcDecimals=6&destDecimals=${asset.decimals}&side=SELL&network=${CHAIN_ID_BASE}&version=6.2`,
+      `https://api.paraswap.io/prices?srcToken=${srcOf({ asset, side })}&destToken=${dstOf({ asset, side })}&amount=${amount}&srcDecimals=${srcDec}&destDecimals=${dstDec}&side=SELL&network=${CHAIN_ID_BASE}&version=6.2`,
       {},
       SOURCE_TIMEOUT_MS,
     );
     if (r.status === 429) return { name, routes: [], status: "limited" };
     if (r.status !== 200) return { name, routes: [], status: "unavailable" };
-    const route = parseVeloraRoute(r.json, { asset, amount });
+    const route = parseVeloraRoute(r.json, { asset, amount, side });
     return { name, routes: route ? [route] : [], status: route ? "ok" : "none" };
   }
 
-  async function computeList(asset: RouteAsset, amount: bigint, client: string | undefined): Promise<ListOk | Fail> {
+  async function computeList(asset: RouteAsset, amount: bigint, client: string | undefined, side: Side): Promise<ListOk | Fail> {
     const now = deps.now();
     const guard = (name: string, p: Promise<SourceAnswer>) =>
       within(p.catch((): SourceAnswer => ({ name, routes: [], status: "unavailable" })), SOURCE_TIMEOUT_MS + 500, { name, routes: [], status: "unavailable" });
     const oracle = asset.feed && deps.oracle ? within(deps.oracle(asset.feed).catch(() => undefined), SOURCE_TIMEOUT_MS, undefined) : Promise.resolve(undefined);
+    if (side === "sell") {
+      // A sale is sized in the asset: its dollar limits are checked at the oracle price before anyone is asked.
+      const o = await oracle;
+      if (!o || o.price <= 0n) return fail("unavailable", "The market price could not be read, so no sale routes were fetched. Try again.");
+      const value = (amount * o.price) / 10n ** BigInt(asset.decimals) / 100n;
+      if (value < MIN_SELL_USDC) return fail("bad_request", "The smallest sale is worth $1.");
+      if (value > MAX_SELL_USDC) return fail("bad_request", "The largest sale is worth $10,000.");
+    }
     const [answers, o] = await Promise.all([
-      Promise.all([guard("LI.FI", fromLifi(asset, amount, client)), guard("KyberSwap", fromKyber(asset, amount)), guard("Velora (ParaSwap)", fromVelora(asset, amount))]),
+      Promise.all([guard("LI.FI", fromLifi(asset, amount, client, side)), guard("KyberSwap", fromKyber(asset, amount, side)), guard("Velora (ParaSwap)", fromVelora(asset, amount, side))]),
       oracle,
     ]);
     const routes = answers.flatMap((a) => a.routes);
@@ -275,9 +292,10 @@ export function createRoutesService(deps: Deps) {
     return {
       ok: true,
       asset: asset.symbol,
+      side,
       amount: amount.toString(),
       decimals: asset.decimals,
-      routes: rankRoutes(routes, amount, asset.decimals, price),
+      routes: rankRoutes(routes, amount, asset.decimals, price, side),
       sources: answers.map((a) => ({ name: a.name, status: a.status })),
       priceUsd8: price === null ? null : price.toString(),
       quotedAt: now,
@@ -292,14 +310,18 @@ export function createRoutesService(deps: Deps) {
     provider: ProviderId;
     tool: string;
     payload: unknown;
+    side?: Side;
   }, client: string | undefined): Promise<BuildOk | Fail> {
-    const { asset, amount, account, vault } = req;
-    const e = { asset, amount };
-    const ctx = { asset, amount, account, vault };
+    const { asset, amount, account } = req;
+    const side: Side = req.side ?? "buy";
+    // On a sell the receiver is the wallet itself, whatever was sent.
+    const vault = side === "sell" ? account : req.vault;
+    const e = { asset, amount, side };
+    const ctx = { asset, amount, account, vault, side };
     // The oracle is read alongside the provider call (red-team M-1: the 3% rule at build time).
     const oraclePromise =
       asset.feed && deps.oracle ? within(deps.oracle(asset.feed).catch(() => undefined), SOURCE_TIMEOUT_MS, undefined) : Promise.resolve(undefined);
-    if (deps.vaultOf) {
+    if (deps.vaultOf && side === "buy") {
       const own = await within(deps.vaultOf(account).catch(() => undefined), SOURCE_TIMEOUT_MS, undefined);
       if (!own) return fail("unavailable", "Your Stackday vault could not be confirmed right now. Try again.");
       if (!sameAddr(own, vault)) return fail("bad_request", "The vault must be your own Stackday vault.");
@@ -307,7 +329,7 @@ export function createRoutesService(deps: Deps) {
     let built: Omit<BuiltRoute, "builtAt"> | null = null;
     if (req.provider === "lifi") {
       const step = checkLifiStep(req.payload, e);
-      if (!step || step.tool !== req.tool) return fail("bad_request", "That route does not match your buy. Refresh the routes.");
+      if (!step || step.tool !== req.tool) return fail("bad_request", "That route does not match your order. Refresh the routes.");
       if (!takeLifi(lifiBuild, lifiClientBuild, client)) return fail("busy", "LI.FI's free limit is used up for now. Pick another route or try later.");
       // A fresh copy with only the sender and receiver set: LI.FI builds the transaction from this step.
       const payload = JSON.parse(JSON.stringify(req.payload)) as { action: Record<string, unknown> };
@@ -318,7 +340,7 @@ export function createRoutesService(deps: Deps) {
       if (r.status !== 200) return fail("unavailable", "LI.FI could not build this route right now. Refresh or pick another.");
       built = parseLifiBuilt(r.json, ctx, req.tool, toolNameOf(req.tool, req.payload));
     } else if (req.provider === "kyberswap") {
-      if (!checkKyberSummary(req.payload, e) || req.tool !== "kyberswap") return fail("bad_request", "That route does not match your buy. Refresh the routes.");
+      if (!checkKyberSummary(req.payload, e) || req.tool !== "kyberswap") return fail("bad_request", "That route does not match your order. Refresh the routes.");
       const r = await deps.fetchJson(
         `${KYBER}/route/build`,
         {
@@ -331,7 +353,7 @@ export function createRoutesService(deps: Deps) {
       if (r.status !== 200) return fail("unavailable", "KyberSwap could not build this route right now. Refresh or pick another.");
       built = parseKyberBuilt(r.json, ctx);
     } else {
-      if (!checkVeloraPriceRoute(req.payload, e) || req.tool !== "velora") return fail("bad_request", "That route does not match your buy. Refresh the routes.");
+      if (!checkVeloraPriceRoute(req.payload, e) || req.tool !== "velora") return fail("bad_request", "That route does not match your order. Refresh the routes.");
       // ignoreChecks: the approval happens in the same signing flow, so the wallet has no allowance yet. The browser
       // simulates approve and swap together before anything is signed.
       const r = await deps.fetchJson(
@@ -341,8 +363,8 @@ export function createRoutesService(deps: Deps) {
           headers: JSON_HEADERS,
           body: JSON.stringify({
             priceRoute: req.payload,
-            srcToken: USDC_BASE,
-            destToken: asset.token,
+            srcToken: srcOf(e),
+            destToken: dstOf(e),
             srcAmount: amount.toString(),
             slippage: SLIPPAGE_BPS,
             userAddress: account,
@@ -355,30 +377,36 @@ export function createRoutesService(deps: Deps) {
       built = parseVeloraBuilt(r.json, req.payload, ctx);
     }
     if (!built) return fail("unavailable", `${PROVIDER_NAME[req.provider]} gave an answer we could not read. Refresh or pick another route.`);
-    const check = validateBuiltTx(built, { account, vault, token: asset.token, amount });
+    const check = validateBuiltTx(built, { account, vault, token: asset.token, amount, side });
     if (!check.ok) return fail("refused", `That route failed a safety check (${check.reason}), so it was refused. Try another route.`);
     // Best effort: the same route in this server's own recent list (not the echoed payload). The cache is short, so
     // this often has nothing to compare with; the oracle rule below is the real check.
-    const listed = lists.peek(`${asset.symbol}:${amount}`)?.routes.find((r) => r.provider === req.provider && r.tool === req.tool);
+    const listed = lists.peek(`${side}:${asset.symbol}:${amount}`)?.routes.find((r) => r.provider === req.provider && r.tool === req.tool);
     if (listed && BigInt(built.minOut) * 10_000n < BigInt(listed.out) * (10_000n - MAX_UNDER_LIST_BPS)) {
       return fail("refused", "That route came back far below its quote, so it was refused. Refresh or pick another route.");
     }
-    const floor = checkOracleFloor({ minOut: BigInt(built.minOut), decimals: asset.decimals, amount, oracle: await oraclePromise, nowS: Math.floor(deps.now() / 1000) });
+    const oracle = await oraclePromise;
+    const nowS = Math.floor(deps.now() / 1000);
+    const floor =
+      side === "sell"
+        ? checkSellOracleFloor({ minOutUsdc: BigInt(built.minOut), decimals: asset.decimals, amount, oracle, nowS })
+        : checkOracleFloor({ minOut: BigInt(built.minOut), decimals: asset.decimals, amount, oracle, nowS });
     if (floor.status === "unreadable") return fail("unavailable", "The market price check could not run right now, so nothing was built. Try again.");
-    const refusal = oracleRefusal(floor);
+    if (side === "sell" && "valueUsdc" in floor && floor.valueUsdc > MAX_SELL_USDC) return fail("bad_request", "The largest sale is worth $10,000.");
+    const refusal = oracleRefusal(floor, side);
     if (refusal || (floor.status !== "ok" && floor.status !== "stale")) return fail(floor.status === "refused" ? "refused" : "unavailable", refusal ?? failMessage("refused"));
     return { ok: true, route: { ...built, builtAt: deps.now(), oracleCheck: floor.status } };
   }
 
   return {
     /** Address-free routes for one exact amount, best first. Cached for 10 s when at least one route came back. */
-    async list(asset: RouteAsset, amount: bigint, client?: string): Promise<ListOk | Fail> {
-      const key = `${asset.symbol}:${amount}`;
+    async list(asset: RouteAsset, amount: bigint, client?: string, side: Side = "buy"): Promise<ListOk | Fail> {
+      const key = `${side}:${asset.symbol}:${amount}`;
       const hit = lists.peek(key);
       if (hit) return hit;
       if (!slot(listGlobal, listClient, client)) return fail("busy");
       const answer = await within(
-        lists.get(key, () => computeList(asset, amount, client) as Promise<ListOk>, (v) => (v as ListOk | Fail).ok === true),
+        lists.get(key, () => computeList(asset, amount, client, side) as Promise<ListOk>, (v) => (v as ListOk | Fail).ok === true),
         LIST_DEADLINE_MS,
         fail("unavailable") as unknown as ListOk,
       );
@@ -387,7 +415,7 @@ export function createRoutesService(deps: Deps) {
 
     /** Builds the transaction for one picked route, with the wallet as sender and the vault as receiver. Never cached. */
     async build(
-      req: { asset: RouteAsset; amount: bigint; account: Address; vault: Address; provider: ProviderId; tool: string; payload: unknown },
+      req: { asset: RouteAsset; amount: bigint; account: Address; vault: Address; provider: ProviderId; tool: string; payload: unknown; side?: Side },
       client?: string,
     ): Promise<BuildOk | Fail> {
       if (!slot(buildGlobal, buildClient, client)) return fail("busy");
