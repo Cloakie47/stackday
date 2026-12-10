@@ -567,7 +567,7 @@ export function SiteNotices({ className = "" }: { className?: string }) {
         </p>
       </div>
       <p className="text-center sm:hidden">
-        Testnet, mock tokens. Not investment advice. Tokenized stocks: eligible non-US persons only, no voting rights.{" "}
+        {NETWORK.isMainnet ? "Mainnet pilot, real money, use small amounts." : "Testnet, mock tokens."} Not investment advice. Tokenized stocks: eligible non-US persons only, no voting rights.{" "}
         <LearnMore href="/docs#notices">Notices</LearnMore>
       </p>
     </div>

@@ -33,7 +33,9 @@ const TRUST = [
   { title: "One vault per person", text: "Only your wallet can move funds out." },
   { title: "No lending pool of ours", text: "Loans come from an existing Morpho market." },
   { title: "Tiny fees, fixed", text: "0.2% at most, set in the contracts. One-time buys are free. Never on salary." },
-  { title: "Testnet, not audited", text: "Mock tokens and prices are labelled everywhere." },
+  NETWORK.isMainnet
+    ? { title: "Pilot, not audited", text: "Real money on Base mainnet. Use small amounts." }
+    : { title: "Testnet, not audited", text: "Mock tokens and prices are labelled everywhere." },
 ];
 
 const STRIP = [
@@ -296,8 +298,12 @@ export default function Home() {
         <section className="mx-auto max-w-[1120px] px-4 py-20 sm:px-7 sm:py-24">
           <div className="flex flex-col items-start gap-6 rounded-[18px] border border-line bg-surface p-6 shadow-card sm:p-8 md:flex-row md:items-center md:justify-between">
             <div>
-              <h2 className="font-display text-[28px] font-light leading-tight tracking-[-0.02em] sm:text-[32px]">Try it with test USDC</h2>
-              <p className="mt-1.5 text-[13px] text-muted">Connect a wallet on Base Sepolia. Nothing here is real money.</p>
+              <h2 className="font-display text-[28px] font-light leading-tight tracking-[-0.02em] sm:text-[32px]">{NETWORK.isMainnet ? "Start with a small amount" : "Try it with test USDC"}</h2>
+              <p className="mt-1.5 text-[13px] text-muted">
+                {NETWORK.isMainnet
+                  ? "Connect a wallet on Base mainnet. This uses real USDC: start small."
+                  : "Connect a wallet on Base Sepolia. Nothing here is real money."}
+              </p>
             </div>
             <div className="flex flex-wrap gap-2.5">
               <Link href="/start" className={buttonClass("primary", "lg")}>
