@@ -1,5 +1,5 @@
-import { createPublicClient, http } from "viem";
-import { baseSepolia } from "viem/chains";
+import { createPublicClient } from "viem";
+import { CHAIN, CHAIN_ID, transportFor } from "@/lib/network";
 import {
   clearCookie,
   configured,
@@ -14,8 +14,8 @@ import {
 import { checkSignIn } from "@/lib/server/signin-check";
 
 const chain = createPublicClient({
-  chain: baseSepolia,
-  transport: http(process.env.NEXT_PUBLIC_RPC_URL || "https://sepolia.base.org"),
+  chain: CHAIN,
+  transport: transportFor(),
 });
 
 /** Who is signed in, and whether the account database is connected at all. */
@@ -36,7 +36,7 @@ export async function POST(request: Request) {
     message: body.message,
     signature: body.signature,
     domains: signInDomains(request),
-    chainId: baseSepolia.id,
+    chainId: CHAIN_ID,
     now: new Date(),
     store: dbNonceStore,
     // Works for normal wallets and for smart contract wallets.

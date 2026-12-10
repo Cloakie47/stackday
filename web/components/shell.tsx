@@ -7,6 +7,7 @@ import { useAccount, useConnect, useDisconnect, useSwitchChain } from "wagmi";
 import { BRAND } from "@/lib/brand";
 import { GUIDE } from "@/lib/guide";
 import { CHAIN_ID } from "@/lib/contracts";
+import { NETWORK, isHiddenRoute } from "@/lib/network";
 import { shortAddr } from "@/lib/format";
 import { homeFor, useAccountState, useNames, useSwitchMode, type Mode, type Role } from "@/lib/useAccount";
 import { GiftBadge } from "./gifts/gift-waiting";
@@ -59,6 +60,9 @@ const P = {
   payroll: { href: "/employer", label: "Payroll" },
 } satisfies Record<string, NavItem>;
 
+/** Drops pages that do not exist on this network (the Base mainnet pilot has no Invest, Gifts or testnet tools). */
+const keep = (items: NavItem[]) => items.filter((i) => !isHiddenRoute(i.href));
+
 /**
  * Personal and Business are two separate interfaces, each with its own pages.
  * Business splits again: the owner runs payroll, a team member gets paid.
@@ -66,28 +70,28 @@ const P = {
  * Themes is a tab inside Research ("My themes"), so it has no bar item of its own.
  */
 const NAVS: Record<Role | "all", NavItem[]> = {
-  individual: [P.portfolio, P.invest, P.borrow, P.research, P.gifts],
+  individual: keep([P.portfolio, P.invest, P.borrow, P.research, P.gifts]),
   // An owner runs payroll and can still invest and borrow for themselves.
-  owner: [P.payroll, P.portfolio, P.invest, P.borrow, P.gifts],
+  owner: keep([P.payroll, P.portfolio, P.invest, P.borrow, P.gifts]),
   // In the order of the journey: overview, get paid, invest, borrow.
-  employee: [P.portfolio, P.pay, P.invest, P.borrow, P.research, P.gifts],
-  all: [P.portfolio, P.pay, P.invest, P.borrow, P.research, P.gifts, P.payroll],
+  employee: keep([P.portfolio, P.pay, P.invest, P.borrow, P.research, P.gifts]),
+  all: keep([P.portfolio, P.pay, P.invest, P.borrow, P.research, P.gifts, P.payroll]),
 };
 /** The phone's section switch: the mode's two or three main pages. Everything else is in the menu. */
 const SEGMENTS: Record<Role | "all", NavItem[]> = {
-  individual: [P.portfolio, P.invest, P.borrow],
-  owner: [P.payroll, P.portfolio, P.borrow],
-  employee: [P.portfolio, P.borrow, P.pay],
-  all: [P.portfolio, P.invest, P.borrow],
+  individual: keep([P.portfolio, P.invest, P.borrow]),
+  owner: keep([P.payroll, P.portfolio, P.borrow]),
+  employee: keep([P.portfolio, P.borrow, P.pay]),
+  all: keep([P.portfolio, P.invest, P.borrow]),
 };
 /** Pages that belong to both interfaces. */
 const SHARED = ["/risk", "/demo", "/docs", "/start", "/gifts", "/research", "/themes"];
 /** Pages that only live in the menu (each is left out when the bar already shows it). */
-const EXTRA: NavItem[] = [
+const EXTRA: NavItem[] = keep([
   { href: "/gifts", label: "Gifts" },
   { href: "/demo", label: "Testnet tools" },
   { href: "/start", label: "Account" },
-];
+]);
 
 const MODE_LABEL: Record<Mode, string> = { personal: "Personal", business: "Business" };
 const ROLE_LABEL: Record<Role, string> = {
@@ -201,8 +205,18 @@ export function Logo({ light = false, size = 26 }: { light?: boolean; size?: num
   );
 }
 
-/** "Base Sepolia · Testnet" with an (i). Required on every screen of the testnet demo. */
+/** "Base Sepolia · Testnet" with an (i). Required on every screen of the testnet demo. On mainnet: "Base · Pilot". */
 export function NetworkChip({ short = false }: { short?: boolean }) {
+  if (NETWORK.isMainnet)
+    return (
+      <span className={cx("inline-flex shrink-0 items-center gap-[7px] rounded-[10px] bg-danger-soft pl-3 pr-2 font-medium text-danger", short ? "h-7 text-[11.5px]" : "h-8 text-xs")}>
+        <i className="h-1.5 w-1.5 rounded-full bg-danger" aria-hidden />
+        {short ? "Pilot" : "Base · Pilot, real money"}
+        <InfoTip label="Base mainnet pilot" side="bottom">
+          Base mainnet. Real USDC and the real Apple token (AAPLc). Pilot scope only: payroll, claim with a buy, borrow, repay, withdraw. Not independently audited.
+        </InfoTip>
+      </span>
+    );
   return (
     <span className={cx("inline-flex shrink-0 items-center gap-[7px] rounded-[10px] bg-warn-soft pl-3 pr-2 font-medium text-warn", short ? "h-7 text-[11.5px]" : "h-8 text-xs")}>
       <i className="h-1.5 w-1.5 rounded-full bg-warn-dot" aria-hidden />
@@ -481,7 +495,7 @@ export function WalletButton({ light = false, block = false }: { light?: boolean
   if (isConnected && chainId !== CHAIN_ID)
     return (
       <Button variant="danger" size="sm" className={block ? "w-full" : ""} onClick={() => switchChain({ chainId: CHAIN_ID })}>
-        Switch to Base Sepolia
+        Switch to {NETWORK.name}
       </Button>
     );
   if (isConnected && address) {
@@ -513,24 +527,29 @@ export function WalletButton({ light = false, block = false }: { light?: boolean
   );
 }
 
-/** "Switch to Base Sepolia" while a connected wallet is on another network. Renders nothing otherwise. */
+/** "Switch to <network>" while a connected wallet is on another network. Renders nothing otherwise. */
 export function ChainSwitch({ block = false, compact = false }: { block?: boolean; compact?: boolean }) {
   const { chainId, isConnected } = useAccount();
   const { switchChain } = useSwitchChain();
   if (!isConnected || chainId === CHAIN_ID) return null;
   return (
     <Button variant="danger" size="sm" className={block ? "w-full" : ""} onClick={() => switchChain({ chainId: CHAIN_ID })}>
-      {compact ? "Switch network" : "Switch to Base Sepolia"}
+      {compact ? "Switch network" : `Switch to ${NETWORK.name}`}
     </Button>
   );
 }
+
+/** One line on what network this is and whether the money is real. */
+export const NETWORK_NOTICE = NETWORK.isMainnet
+  ? "Base mainnet pilot: real USDC and the real Apple token. Use small amounts. Not audited by a security firm."
+  : "Testnet. Mock tokens and prices, no real money.";
 
 /** Older full-width testnet strip. Pages now show the network chip and the footer line instead. */
 export function TestnetBanner() {
   const viewer = useViewer();
   return (
     <div className="border-b border-line-soft bg-warn-soft px-4 py-1.5 text-center text-xs font-medium text-warn">
-      Testnet. Mock tokens and prices, no real money.
+      {NETWORK_NOTICE}
       {viewer.readOnly && <strong> Read-only view of {shortAddr(viewer.address)}.</strong>}
     </div>
   );
@@ -541,7 +560,7 @@ export function SiteNotices({ className = "" }: { className?: string }) {
   return (
     <div className={cx("text-xs leading-4 text-muted", className)}>
       <div className="hidden justify-between gap-6 sm:flex">
-        <p>Testnet. Mock tokens and prices, no real money.</p>
+        <p>{NETWORK_NOTICE}</p>
         <p className="text-right">
           Not investment advice. Tokenized stocks are for eligible persons outside the US and carry no voting rights.{" "}
           <LearnMore href="/docs#notices">Full notices</LearnMore>

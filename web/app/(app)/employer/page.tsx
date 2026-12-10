@@ -1,6 +1,7 @@
 "use client";
 
 import { PaydayLog, PayNow, PrivateBalancePanel } from "@/components/private-payday";
+import { FEATURES } from "@/lib/network";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { refreshAll } from "@/lib/refresh";
@@ -440,7 +441,7 @@ export default function EmployerPage() {
             </div>
           </div>
           <div className="border-t border-line-soft pt-6 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
-            <PrivateBalancePanel address={me} canAct={viewer.canAct && !tx.state.busy && walletKnown} walletUsdc={p.walletUsdc} />
+            {FEATURES.privatePay && <PrivateBalancePanel address={me} canAct={viewer.canAct && !tx.state.busy && walletKnown} walletUsdc={p.walletUsdc} />}
           </div>
         </div>
       </Card>
@@ -607,6 +608,9 @@ export default function EmployerPage() {
                 Start {intervalLabel(Number(interval)).toLowerCase()} payroll
               </Button>
               {p.readFailed && <span className="text-xs text-warn">Could not read your treasury. Reload, then try again.</span>}
+              {!FEATURES.keeper ? (
+                <span className="text-xs text-muted">No automatic bot on this network: press Pay now when a payday is due.</span>
+              ) : (
               <span className="inline-flex items-center gap-1 text-xs text-muted">
                 Paid automatically, weekdays 16:00 UTC.
                 <InfoTip label="Automatic paydays">
@@ -614,6 +618,7 @@ export default function EmployerPage() {
                   needs your browser, so use Once, now for it.
                 </InfoTip>
               </span>
+              )}
             </div>
           </>
         ) : (
@@ -706,7 +711,7 @@ export default function EmployerPage() {
         )}
       </Card>
 
-      <PaydayLog address={me} />
+      {FEATURES.privatePay && <PaydayLog address={me} />}
 
       <Card title="Past paydays" tip="Pay unclaimed for 180 days can be taken back into the treasury.">
         <PastRuns employer={me} />

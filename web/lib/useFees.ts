@@ -2,7 +2,7 @@
 
 import { useReadContracts } from "wagmi";
 import { factoryAbi, payrollAbi, routerAbi } from "./abis";
-import { ADDR, BORROW_FEE_BPS, EARN_FEE_BPS, SIP_FEE_BPS } from "./contracts";
+import { ADDR, BORROW_FEE_BPS, EARN_FEE_BPS, SIP_FEE_BPS, ZERO } from "./contracts";
 
 export type Fees = {
   /** Fee on recurring buys, in basis points (Payroll payday plans and SipRouter plans). */
@@ -35,5 +35,5 @@ export function useFees(): Fees {
   };
   const [p, s, b, e] = [v(0), v(1), v(2), v(3)];
   const sip = p !== undefined && s !== undefined ? (p > s ? p : s) : (p ?? s ?? SIP_FEE_BPS);
-  return { sip, borrow: b ?? BORROW_FEE_BPS, earn: e ?? EARN_FEE_BPS, fromChain: p !== undefined && s !== undefined && b !== undefined && e !== undefined };
+  return { sip, borrow: b ?? BORROW_FEE_BPS, earn: e ?? EARN_FEE_BPS, fromChain: p !== undefined && (s !== undefined || ADDR.router === ZERO) && b !== undefined && e !== undefined };
 }

@@ -4,6 +4,7 @@ import { erc20Abi, type ContractFunctionParameters } from "viem";
 import { useReadContracts } from "wagmi";
 import { factoryAbi, lendingAdapterAbi, mockFeedAbi, mockStockAbi, payrollAbi, routerAbi, vaultAbi } from "./abis";
 import { ADDR, ASSETS, ZERO, type Address } from "./contracts";
+import { FEATURES } from "./network";
 import { BASE_INDEX, PER_ASSET, baseKeys, toPortfolio, type Reads } from "./portfolioData";
 
 type Calls = readonly ContractFunctionParameters[];
@@ -38,8 +39,14 @@ export function usePortfolio(user: Address | undefined) {
 
   const assetCalls = ASSETS.flatMap((a) => [
     { address: a.feed, abi: mockFeedAbi, functionName: "latestRoundData" },
-    { address: a.feed, abi: mockFeedAbi, functionName: "frozen" },
-    { address: a.token, abi: mockStockAbi, functionName: "transfersPaused" },
+    // Mock-only reads (testnet). On mainnet the real feed and token have no such functions: the slots are
+    // kept (same offsets) with a harmless read, and "market closed" comes from the price age instead.
+    FEATURES.mocks
+      ? { address: a.feed, abi: mockFeedAbi, functionName: "frozen" }
+      : { address: a.feed, abi: mockFeedAbi, functionName: "decimals" },
+    FEATURES.mocks
+      ? { address: a.token, abi: mockStockAbi, functionName: "transfersPaused" }
+      : { address: a.token, abi: erc20Abi, functionName: "decimals" },
     { address: a.token, abi: erc20Abi, functionName: "balanceOf", args: [v] },
     { address: a.token, abi: erc20Abi, functionName: "balanceOf", args: [who] },
     { address: a.adapter, abi: lendingAdapterAbi, functionName: "collateralOf", args: [v] },
@@ -78,7 +85,8 @@ export function usePortfolio(user: Address | undefined) {
     query: { refetchInterval: REFRESH, enabled: base.isSuccess },
   });
 
-  const data = toPortfolio(user, base.data as Reads, detail.data as Reads);
+  // Market-closed on mainnet is judged by the price age at the time the data was read, not Date.now() in render.
+  const data = toPortfolio(user, base.data as Reads, detail.data as Reads, ASSETS, Math.floor(detail.dataUpdatedAt / 1000));
   const loading = !!(base.isLoading || detail.isLoading || (base.isSuccess && detail.isPending));
   const allKnown = Object.values(data.known).every(Boolean);
   // Reads that failed, by name, for the chat: only the cards that depend on one of them are refused

@@ -30,7 +30,10 @@ import {
 } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import { HIGH_CAP_BPS, LEVELS, borrowCalls, createVaultCall, legOf, lockCalls, repayApprovalAmount, repayCalls, type Level } from "@/lib/actions";
-import { apyPpm, splitBorrow, splitRepay, summarize, yearly } from "@/lib/basket";
+import { apyPpm, maxDebtOf, splitBorrow, splitRepay, summarize, yearly } from "@/lib/basket";
+import { NETWORK } from "@/lib/network";
+import { healthAtCapBps, pilotBorrowRoom } from "@/lib/pilot";
+import { IssuerNotice } from "@/components/issuer-notice";
 import { MAX_UINT, ADDR, feeLabel } from "@/lib/contracts";
 import { useFees } from "@/lib/useFees";
 import { assetForUsdc, assetValue, fmtAsset, fmtHealth, fmtUsdc, parseUsdc, usdcInput } from "@/lib/format";
@@ -142,9 +145,32 @@ export function CollateralBasket({
   // Only assets with a lending market can be locked and borrowed against (issue #60).
   const positions = p.positions.filter((x) => x.asset.borrowable);
   const legs = positions.map((x) => legOf(x));
-  const now = summarize(legs, cap);
+  // Mainnet pilot (lib/pilot.ts): never offer more than the markets' free cash, the per-wallet total or the
+  // pilot's share of the liquidation line, and nothing while the price is stale or the kill switch is on.
+  // On testnet `pilot.room` is null and nothing changes.
+  const [clock, setClock] = useState(0);
+  useEffect(() => {
+    if (!NETWORK.pilot) return;
+    const tick = () => setClock(Math.floor(Date.now() / 1000));
+    const first = setTimeout(tick, 0);
+    const id = setInterval(tick, 10_000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(id);
+    };
+  }, []);
+  const pilot = pilotBorrowRoom(
+    positions.map((x, i) => ({ maxDebt: maxDebtOf(legs[i]), debt: x.debt, liquidity: x.liquidity, priceUpdatedAt: x.priceUpdatedAt, exposed: x.collateral > 0n || x.debt > 0n })),
+    cap,
+    clock,
+  );
+  const raw = summarize(legs, cap);
+  const pilotCap = NETWORK.pilot && NETWORK.pilot.maxCapBps < cap ? NETWORK.pilot.maxCapBps : cap;
+  const now = pilot.room === null || pilot.room >= raw.available ? raw : { ...raw, available: pilot.room };
   // True when market cash, not the borrow cap, is what stops a bigger loan.
-  const cashLimited = now.locked > 0n && now.available < (now.limit > now.debt ? now.limit - now.debt : 0n);
+  // Market cash is judged before the pilot limit, so a pilot cap is never shown as "limited by market cash".
+  const cashLimited = raw.locked > 0n && raw.available < (raw.limit > raw.debt ? raw.limit - raw.debt : 0n);
+  const pilotLimited = pilot.room !== null && pilot.room < raw.available;
   const earnings = yearly(positions.map((x, i) => ({ ...legs[i], dividendBps: ((DIVIDEND_BPS[x.asset.symbol] ?? 0) * NET_DIVIDEND_PER_MILLE) / 1000, ratePerSecond: x.ratePerSecond })), BORROW_FEE_BPS);
   const feesOwed = p.totalBorrowFees;
   const owedTotal = now.debt + feesOwed;
@@ -165,7 +191,8 @@ export function CollateralBasket({
 
   // ---- borrow and repay: one amount, split across the markets
   const highCap = cap > HIGH_CAP_BPS ? cap : HIGH_CAP_BPS;
-  const highRoom = summarize(legs, highCap).available;
+  // The pilot never raises the vault cap (its own cap is lower), so High risk offers no more than Low there.
+  const highRoom = pilot.room !== null ? now.available : summarize(legs, highCap).available;
   // Each level: its full size (max borrow, loan-to-value, the fall it survives) and what the market's
   // cash allows right now. Clicking fills in what can actually be borrowed.
   const levelInfo = LEVELS.map((l) => {
@@ -191,8 +218,10 @@ export function CollateralBasket({
   }
   const borrow = parseUsdc(borrowAmt);
   // The vault cap is raised to 65% only for High risk, and only when the amount needs it.
-  const raiseCap = level === "high" && borrow > now.available && cap < HIGH_CAP_BPS;
-  const borrowCap = raiseCap ? HIGH_CAP_BPS : cap;
+  const raiseCap = pilot.room === null && level === "high" && borrow > now.available && cap < HIGH_CAP_BPS;
+  const overPilot = pilot.room !== null && borrow > pilot.room;
+  // On the pilot every market is split at the pilot's share of the liquidation line, never the vault's own higher cap.
+  const borrowCap = raiseCap ? HIGH_CAP_BPS : pilot.room !== null ? pilotCap : cap;
   const upTo = level === "high" ? highRoom : now.available;
   const borrowSplit = splitBorrow(borrow, legs, borrowCap);
   const afterBorrow = borrowSplit ? summarize(positions.map((x, i) => legOf(x, 0n, borrowSplit[i])), borrowCap) : undefined;
@@ -238,7 +267,7 @@ export function CollateralBasket({
   }
 
   async function doBorrow() {
-    if (!vault || !me || !borrowSplit) return;
+    if (!vault || !me || !borrowSplit || overPilot) return;
     const calls: Call[] = borrowCalls(vault, positions.map((x, i) => ({ asset: x.asset, usdc: borrowSplit[i] })), me, raiseCap);
     if (await tx.run(vaultBatch(vault, calls, "Borrow across your locked assets"), "Borrowed. The USDC is in your wallet.")) {
       setBorrowAmt("");
@@ -342,7 +371,17 @@ export function CollateralBasket({
             tone="brand"
             tip={cashLimited ? `The lending markets have only $${fmtUsdc(highRoom)} to lend right now.` : "The most you can borrow now, within your borrow limit."}
             value={shown(<DimCents text={`$${fmtUsdc(now.available)}`} />)}
-            hint={!known ? "Could not load" : cashLimited ? <span className="text-warn">Limited by market cash</span> : `of $${fmtUsdc(now.limit > now.debt ? now.limit - now.debt : 0n)} max`}
+            hint={
+              !known ? (
+                "Could not load"
+              ) : pilotLimited ? (
+                <span className="text-warn">Limited by the pilot</span>
+              ) : cashLimited ? (
+                <span className="text-warn">Limited by market cash</span>
+              ) : (
+                `of $${fmtUsdc(now.limit > now.debt ? now.limit - now.debt : 0n)} max`
+              )
+            }
           />
           <Stat
             big
@@ -384,6 +423,26 @@ export function CollateralBasket({
 
         {known && tab === "borrow" && (
           <div className="space-y-2">
+            {NETWORK.pilot && (
+              <div className="space-y-2 rounded-2xl border border-line bg-popover px-4 py-3 text-[13px]" role="note">
+                <div className="flex items-center justify-between">
+                  <span className="text-muted">Available to borrow in this market</span>
+                  <span className="font-medium tabular-nums">{pilot.marketFree !== undefined ? `$${fmtUsdc(pilot.marketFree)}` : "…"}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted">Pilot limit per wallet</span>
+                  <span className="font-medium tabular-nums">${fmtUsdc(NETWORK.pilot.walletDebtCapUsdc)}</span>
+                </div>
+                <p className="text-xs text-ink-soft">
+                  This pilot borrows at most {Number(pilotCap) / 100}% of the liquidation line (health {fmtHealth(healthAtCapBps(pilotCap))} or more).
+                  Morpho can liquidate a loan on a Monday price gap: the stock price stops updating when the market closes, and the
+                  market&apos;s own price source has no age check. Keep a wide margin. The Apple token&apos;s issuer can also block,
+                  pause or seize it at any time, which can stop collateral from moving.
+                </p>
+                {pilot.reason && clock > 0 && <p className="text-xs font-medium text-warn">{pilot.reason}</p>}
+                {overPilot && <p className="text-xs font-medium text-danger">That is more than this pilot allows right now (${fmtUsdc(pilot.room ?? 0n)}).</p>}
+              </div>
+            )}
             <div className="rounded-2xl border border-line bg-popover px-4 py-3.5">
               <div className="flex items-center justify-between text-[13px] text-muted">
                 <LabelTip
@@ -560,7 +619,7 @@ export function CollateralBasket({
                 Lock collateral first
               </Button>
             ) : (
-              <Button size="lg" className="w-full" disabled={!can || !me || borrow === 0n || !borrowSplit || busy} onClick={doBorrow}>
+              <Button size="lg" className="w-full" disabled={!can || !me || borrow === 0n || !borrowSplit || busy || overPilot} onClick={doBorrow}>
                 {borrow > 0n ? `Borrow ${fmtUsdc(borrow)} USDC` : "Borrow USDC"}
               </Button>
             )}
@@ -642,6 +701,7 @@ export function CollateralBasket({
           </div>
         )}
 
+        {known && tab === "lock" && NETWORK.isMainnet && <IssuerNotice />}
         {known && tab === "lock" && (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -825,7 +885,7 @@ export function CollateralBasket({
               value={shown(`${earnings.net < 0n ? "−" : "+"}$${fmtUsdc(earnings.net < 0n ? -earnings.net : earnings.net)}`)}
             />
           </div>
-          <p className="mt-3 text-xs text-muted">Estimate. Test tokens pay no dividends.</p>
+          <p className="mt-3 text-xs text-muted">{NETWORK.isMainnet ? "Estimate." : "Estimate. Test tokens pay no dividends."}</p>
         </Card>
       </div>
 

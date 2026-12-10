@@ -1,6 +1,10 @@
 "use client";
 
 import { PrivatePaySetup, PrivatePayWaiting } from "@/components/private-collect";
+import { FEATURES, isHiddenRoute } from "@/lib/network";
+
+/** The Invest page is hidden on the mainnet pilot unless a wallet-buy path is on: no links to it then. */
+const INVEST = !isHiddenRoute("/invest");
 import { GiftWaitingCard } from "@/components/gifts/gift-waiting";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
@@ -114,7 +118,7 @@ function Invitations({ canAct }: { canAct: boolean }) {
         ))}
       </div>
       {error && <p className="mt-3 text-[13px] text-danger">{error}</p>}
-      <PrivatePaySetup address={account.address} canAct={canAct} />
+      {FEATURES.privatePay && <PrivatePaySetup address={account.address} canAct={canAct} />}
     </Card>
   );
 }
@@ -383,9 +387,11 @@ function RecurringCard({ p, now }: { p: Portfolio; now: number }) {
     <Card
       title="Recurring buys"
       action={
-        <Link href="/invest" className="text-xs font-semibold text-ink hover:text-brand-ink">
-          {recurring.length ? "Manage" : "Start one"}
-        </Link>
+        INVEST ? (
+          <Link href="/invest" className="text-xs font-semibold text-ink hover:text-brand-ink">
+            {recurring.length ? "Manage" : "Start one"}
+          </Link>
+        ) : undefined
       }
     >
       {recurring.length === 0 ? (
@@ -519,9 +525,11 @@ export default function DashboardPage() {
         lead={businessMode ? "What your pay has bought, and what you owe against it." : "Your investments, plans and loans."}
         aside={
           <div className="hidden gap-2 md:flex">
-            <Link href="/invest" className={buttonClass("secondary", "sm")}>
-              Buy
-            </Link>
+            {INVEST && (
+              <Link href="/invest" className={buttonClass("secondary", "sm")}>
+                Buy
+              </Link>
+            )}
             <Link href="/borrow?tab=repay" className={buttonClass("secondary", "sm")}>
               Repay
             </Link>
@@ -534,7 +542,7 @@ export default function DashboardPage() {
 
       {!viewer.address && <Notice>Connect a wallet to see your portfolio.</Notice>}
       <LoadError show={!!viewer.address && p.failed} onRetry={p.retry} />
-      {viewer.address && <PrivatePayWaiting address={viewer.address} />}
+      {FEATURES.privatePay && viewer.address && <PrivatePayWaiting address={viewer.address} />}
       {viewer.address && viewer.canAct && <GiftWaitingCard address={viewer.address} />}
 
       {businessMode && p.totalClaimable > 0n && (
@@ -592,9 +600,11 @@ export default function DashboardPage() {
 
       {/* Phone actions, inline as in the design */}
       <div className="grid grid-cols-3 gap-2 md:hidden">
-        <Link href="/invest" className={buttonClass("secondary", "md")}>
-          Buy
-        </Link>
+        {INVEST && (
+          <Link href="/invest" className={buttonClass("secondary", "md")}>
+            Buy
+          </Link>
+        )}
         <Link href="/borrow" className={buttonClass("primary", "md")}>
           Borrow
         </Link>
@@ -619,7 +629,7 @@ export default function DashboardPage() {
             </span>
             <span className="hidden h-4 w-px bg-line sm:block" aria-hidden />
             <span className="hidden sm:inline">Earning on idle USDC: {!cashKnown ? <NotLoaded /> : p.earning > 0n ? <span className="text-grow">On</span> : "Off"}</span>
-            {cashKnown && p.earning === 0n && (
+            {cashKnown && p.earning === 0n && FEATURES.mocks && INVEST && (
               <Link href="/invest" className="hidden font-semibold text-ink hover:text-brand-ink sm:inline">
                 Turn on
               </Link>
@@ -636,9 +646,11 @@ export default function DashboardPage() {
             <Empty>
               <div className="flex flex-col items-center gap-3">
                 Nothing in your vault yet.
-                <Link href="/invest" className={buttonClass("primary", "sm")}>
-                  Buy
-                </Link>
+                {INVEST && (
+                  <Link href="/invest" className={buttonClass("primary", "sm")}>
+                    Buy
+                  </Link>
+                )}
               </div>
             </Empty>
           </div>

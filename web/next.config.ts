@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import { DEFAULT_RPC_URL, securityHeaders } from "./lib/security-headers.ts";
+import { NETWORK, rpcUrlsFor } from "./lib/network.ts";
 
 const nextConfig: NextConfig = {
   cacheComponents: true,
@@ -17,6 +18,8 @@ const nextConfig: NextConfig = {
     const headers = securityHeaders({
       isDev: process.env.NODE_ENV === "development",
       rpcUrl: process.env.NEXT_PUBLIC_RPC_URL || DEFAULT_RPC_URL,
+      // The selected network's RPC fallbacks and explorer API (Base Sepolia by default, lib/network.ts).
+      extraConnect: [...rpcUrlsFor(NETWORK), NETWORK.explorerApi],
     });
     return [{ source: "/:path*", headers }];
   },

@@ -14,6 +14,8 @@ export type HeaderOptions = {
   isDev: boolean;
   /** The RPC address the browser reads the chain from (NEXT_PUBLIC_RPC_URL or the public default). */
   rpcUrl: string;
+  /** More addresses the browser may read from: the network's RPC fallbacks and explorer API (lib/network.ts). */
+  extraConnect?: readonly string[];
 };
 
 export const DEFAULT_RPC_URL = "https://sepolia.base.org";
@@ -44,13 +46,17 @@ const FAIRBLOCK_API = "https://stabletrust-backend-api.fairblock.network";
 /** Base Sepolia block explorer, read only: when a waiting private step was sent. */
 const EXPLORER_API = "https://base-sepolia.blockscout.com";
 
-export function contentSecurityPolicy({ isDev, rpcUrl }: HeaderOptions): string {
+export function contentSecurityPolicy({ isDev, rpcUrl, extraConnect = [] }: HeaderOptions): string {
   // TradingView price charts (real market prices): widget code, its frames, data and logos.
   // Fairblock private pay: its SDK records each request with Fairblock's own service.
   // Block explorer: read-only lookup of when a waiting private step was sent.
   const connect = new Set(["'self'", DEFAULT_RPC_URL, ...TRADINGVIEW_CONNECT, FAIRBLOCK_API, EXPLORER_API]);
   const rpc = originOf(rpcUrl);
   if (rpc) connect.add(rpc);
+  for (const url of extraConnect) {
+    const o = originOf(url);
+    if (o) connect.add(o);
+  }
   if (isDev) connect.add("ws://localhost:*").add("ws://127.0.0.1:*");
 
   const directives = [

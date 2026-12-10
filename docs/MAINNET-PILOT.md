@@ -1,0 +1,92 @@
+# Base mainnet pilot: prepared on a fork only (issue #105)
+
+Status: **prepared, not deployed.** Nothing in this document has been sent to Base mainnet. Justin alone decides go or no-go and deploys, with a separate approval for anything that costs real money.
+
+## Scope
+
+- Assets: USDC and Apple (AAPLc) only.
+- In: payroll (one-off and schedules, shortest rhythm 1 day), claim, a one-time buy of AAPLc at claim, borrow, repay, withdraw.
+- Out: chat assistant, recurring buys (SipRouter plans and Payroll's "every payday" plan in the app), limit orders, take profit, private payroll, gifts, earn on idle USDC, buys from a wallet (Invest page), all mocks.
+
+## What the deploy script does (`script/DeployMainnet.s.sol`)
+
+- Refuses every chain except Base mainnet (8453).
+- Connects only to contracts that already exist on Base: Circle USDC `0x8335...2913`, Coinbase AAPLc `0xb200...d1fb`, Chainlink "Coinbase AAPL" feed `0x787f...F988`, Aerodrome Slipstream AAPLc/USDC pool `0xF5FC...6BA6`, Morpho AAPLc/USDC market `0xae1a...3c28` (62.5%). It creates no market and supplies no liquidity.
+- Deploys 5 contracts: ChainlinkPriceAdapter, MorphoLendingAdapter, SlipstreamSwapAdapter, VaultFactory (plus its EmployeeVault implementation), Payroll. No mock anywhere.
+- **SipRouter is not deployed.** Recurring buys are out of the pilot, and its anyone-can-trigger recurring buy carries the open High sandwich finding. Consequence: there is no buy from a wallet on mainnet (the Invest and Themes pages are hidden); the only buy is the one-time buy at claim.
+- **GiftBox and any yield adapter are not deployed.** `VaultFactory.yieldAdapter` is zero, so earn is off.
+- Fees (issue #108 model): recurring 10 bps (`Payroll.sipFeeBps`, charged only on an employee's own "every payday" plan, which the app does not offer on mainnet), borrow 0, earn 0. A one-time buy at claim is free. In practice the pilot earns nothing.
+- Fee wallet: `FEE_WALLET` env variable. Refused when zero, the deployer, USDC, AAPLc, any `0xb2...` native stock token, Morpho, the feed or the pool, an address with no code, anything that answers `totalSupply()`, or anything that is not a Safe with threshold 2 or more.
+- Price age: 26 hours. Stock feeds stop updating when the market closes, so from Friday evening to Monday (and on US holidays) the AAPL price is older than 26 hours. On Sunday November 29, 2026 (block 63,981,722) it was 53 hours old. **No pilot contract checks price age on-chain** (Payroll has no price check; only SipRouter and GiftBox do, and neither is deployed). The 26 hours live in two places: the script refuses to deploy with a stale feed, and when the price is older than 26 hours (or missing) the app sends an impossible minimum for that buy, so Payroll skips it and pays that share in USDC (proven on the fork in `test_rehearsal_impossibleFloorSkipsBuy_paysAllInUsdc`). This is an app rule only: a caller using the contract directly can still pass minOut 0.
+- Shortest payroll rhythm: 1 day (`minScheduleInterval`).
+- Output: a dry run writes `deployments/base-mainnet.DRY-RUN.json` (simulated addresses, `"dryRun": true`, git-ignored). Only a broadcast writes `DEPLOYMENTS_FILE` (default `deployments/base-mainnet.json`). Any path containing "sepolia" is refused, so `deployments/base-sepolia.json` can never be overwritten.
+- The deployer is read from `--sender` / `--account` / `--ledger`. The script never reads a private key. Foundry's placeholder sender is refused.
+
+## The app's network switch (`web/lib/network.ts`)
+
+- One place for chain id, chain object, RPC list (with fallbacks), explorer, explorer API, deployment file and features.
+- `NEXT_PUBLIC_NETWORK` unset means Base Sepolia (nothing changes for the testnet release). `base` means Base mainnet. Any other value stops the build.
+- Mainnet reads `web/lib/deployment.base.json`. Today it is a placeholder, so **every send is refused on mainnet**. A dry-run file, a wrong chain id or missing addresses also refuse every send.
+- Every send (`useTx`) is refused when the wallet is on another network, and the batch path checks the wallet's live chain right before signing.
+- Hidden on mainnet (nav link removed and the page answers 404 on the server): Invest, Themes, Gifts, Testnet tools (demo). The chat dock is not rendered and `/api/chat` answers 404. `/api/keeper` and `/api/gifts` answer 404. "Every payday" is not offered at claim. Private pay panels are not rendered.
+- Mock-only reads (`frozen`, `transfersPaused`) are not made on mainnet. "Market closed" comes from the price age.
+- With an emergency rule set, the claim always sends a floor for the rule's asset, even when no share is chosen, because the rule can switch on between the page's read and the block.
+- Borrow and Risk show a "not deployed" notice when the network has no lending market (the placeholder), instead of crashing the build.
+- Private pay (Fairblock) refuses every step off Base Sepolia, and its dashboard panels are hidden. The research paywall is off on mainnet.
+- A Sepolia RPC in `NEXT_PUBLIC_RPC_URL` stops a mainnet build.
+
+## Commands for Justin (nothing here sends a transaction)
+
+Rehearsal on a pinned fork (block 62,180,000, Wednesday November 25, 2026, 17:06 UTC, market open):
+
+```powershell
+$env:FOUNDRY_PROFILE="fork"; forge test --match-contract MainnetRehearsal -vv
+```
+
+Deploy dry run of the real script on the same fork (prints total gas and ETH):
+
+```powershell
+$env:FEE_WALLET="0xcBa28b38103307Ec8dA98377ffF9816C164f9AFa"; forge script script/DeployMainnet.s.sol --fork-url https://mainnet.base.org --fork-block-number 62180000 --sender 0x000000000000000000000000000000000000bEEF
+```
+
+(That fee wallet is a real Safe on Base with threshold 5, the Morpho owner, used only as a stand-in for the dry run. Use your own Safe for a real deploy.)
+
+The real deploy is **not** written here as a ready-to-paste command on purpose: it needs Justin's go, his own Safe address in `FEE_WALLET`, his own hardware wallet or keystore, a weekday in market hours, and `--broadcast --slow` added to the dry-run command against `--rpc-url base`. After a deploy, copy `deployments/base-mainnet.json` (never the DRY-RUN file) to `web/lib/deployment.base.json` and build with `NEXT_PUBLIC_NETWORK=base`.
+
+## Pilot limits in the app (issue #114 follow-up)
+
+These are app rules, set at build time. Anyone calling the contracts directly is not bound by them.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `NEXT_PUBLIC_PILOT_WALLET_BORROW_CAP_USDC` | 100 | Most a wallet may owe in total through the app |
+| `NEXT_PUBLIC_PILOT_MAX_CAP_BPS` | 5000 | Highest share of the liquidation line the app borrows to (health 2.0 or more). The vault itself allows up to 8500, and the app refuses to raise it above this |
+| `NEXT_PUBLIC_PILOT_PAUSED` | false | Kill switch for new risk: treasury deposits, one-off payroll runs, new schedules, borrows, buys and switching a payday plan on are refused. Claim (buys are skipped and paid in USDC), repay, withdraw, adding collateral, lowering the borrow cap, setting or removing the emergency rule, and releasing a due payday that is already funded always work. It is a build setting, so it takes effect after a redeploy, and open tabs keep the old build until reloaded |
+
+- **Market capacity.** The Borrow screen shows "Available to borrow in this market" (the Morpho market's live free liquidity) and never offers more. The market had about 632 USDC free at block 62,180,000 and about 472 USDC on November 30. **More capacity needs someone to supply USDC to the Morpho AAPLc market. That is real money, so it is Justin's decision.** Nothing in this PR supplies liquidity.
+- **Weekend prices.** On mainnet, new borrows are off while the price of any locked or borrowed asset is older than 26 hours. Morpho's own oracle has no age check, so a Monday price gap can liquidate a loan. The Borrow screen says so, and the pilot keeps loans at or below 50% of the liquidation line by default.
+- **Issuer controls.** Before any buy on mainnet, the Payday page shows that the AAPLc issuer can block an address, pause transfers or seize a balance at any time. The Borrow screen repeats it. Evidence is in the section below.
+- **Contract gap.** There is still no on-chain price floor or price-age check at claim. Issue #117 proposes one, with a draft PR. It also lists the pause options as a founder decision; this PR builds only the app kill switch.
+
+## Does AAPLc restrict who can hold or move it?
+
+AAPLc is not a Solidity contract: `cast code 0xb200000000000000000000C2e324d24d7eEcd1fb --rpc-url https://mainnet.base.org` returns `0xef` and the EIP-1967 slot is empty. It is a "B20 Asset" precompile built into the Base node (source: `base/base`, `crates/common/precompiles/src/b20_asset/logic/v3.rs`; spec: docs.base.org/specifications/b20). So there is no Basescan source to read; the evidence is the node source, the spec and read-only calls on the real RPC (November 30, 2026).
+
+**Today: nothing blocks our holders.** Vault clones, Payroll, the swap adapter, the Morpho singleton, the Aerodrome pool and user wallets all pass.
+
+| Control | State on Base mainnet | Evidence |
+|---|---|---|
+| Allowlist / KYC to hold | Absent (blocklist style) | `policyId(TRANSFER_SENDER_POLICY)` = 5; `isAuthorized(5, x)` on the policy registry is true for Morpho, the pool and never-used addresses, so it is not an allowlist (inferred: the registry has no type getter) |
+| Blocklist / freeze | Present, nobody we use is on it | Policy 5 checks sender, receiver and the caller of `transfer` (executor, since the Denim upgrade) |
+| Contract-holder check | Absent | `transfer_inner` checks only pause, zero address, the token's own address and the policy slots |
+| Global pause | Present, not active | `pausedFeatures()` returns an empty list |
+| Seize (clawback) | Configured, not used against our addresses | `policyId(SEIZE_EXEMPT_POLICY)` = 129; every address tested is exempt today; seize skips allowances and transfer policies |
+| Burn of a blocked balance | Present | `burnBlocked` burns from an address that policy 5 blocks |
+| Split / dividend multiplier | Present (not a restriction) | `multiplier()` = 1000500389301980219 |
+| Owner / admin getters | Absent | `owner()` reverts |
+
+Control sits with externally owned accounts: the admin of policy 5 (`0xEC0F...2812`) and the token's root admin, which is also the admin of policy 129 (`0x3846...72B1`). Both have no code. Holders of the pause and seize roles could not be listed. There is no timelock.
+
+**What the issuer could do later, with immediate effect:** block a vault, Payroll, the pool or Morpho (withdrawals, claims with a buy, swaps, collateral moves and liquidations then revert for that address); pause transfers for everyone (every AAPLc move reverts, including Morpho liquidation and our withdraw); seize a balance, including from a vault or from Morpho collateral; or switch the policy to an allowlist so new vault clones cannot receive AAPLc. Payroll already handles a failed buy (the share is paid in USDC), and repaying USDC still works during an AAPLc pause, but locked collateral and vault balances would be stuck until the issuer lifts the block.
+
+Not verified: policy types read from chain (inferred from behaviour), the pause and seize role holders, and recent Transfer logs (the public RPC rate-limited `cast logs`). Foundry's `base:Cobalt` fork mode may run the older v2 token logic, not the v3 logic mainnet runs since Denim (November 5, 2026), so a fork test is not proof of the live transfer rules.
