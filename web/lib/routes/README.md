@@ -1,4 +1,4 @@
-# Aggregator routes (one-time buys on Base mainnet)
+# Aggregator routes (one-time buys and sells on Base mainnet)
 
 A buy works like Jumper: the person enters a USDC amount, sees routes from several aggregators, picks one and signs
 in their own wallet. The aggregator sends the stock straight into the person's own Stackday vault. Stackday holds
@@ -8,6 +8,15 @@ no funds and takes no fee on this path. No contract is involved.
 - `service.ts`: list and build with injected deps (caches, rate limits, LI.FI budget, deadlines). Tests: `service.test.ts`.
 - `live.ts`: real fetch and RPC. `simulate.ts`: the eth_simulateV1 check in the browser.
 - API: `GET /api/routes?asset=AAPLc&amount=100000000`, `POST /api/routes/build`. UI: `components/route-picker.tsx`.
+
+## Sells
+
+The same path reversed (`side=sell`): the amount is in the asset's own units, the route spends the asset and pays USDC
+to the person's own wallet. In one signing flow the browser moves the asset out of the vault (only what the wallet does
+not already hold, and only unlocked holdings), approves exactly that amount to the router and swaps. The oracle rule
+prices what is sold (`checkSellOracleFloor`), and `checkSellSimulation` requires the wallet's USDC to rise by at least
+the minimum, nothing but the asset to leave the wallet, and the vault to pay only the wallet. No Stackday fee. Checked
+live on December 11, 2026 with all three providers (tests: `sell.test.ts`).
 
 ## Sources
 

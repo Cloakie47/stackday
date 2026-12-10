@@ -18,6 +18,10 @@
  *   - Approve exactly the amount, never more.
  *   - Before signing, the client simulates [approve, swap] with eth_simulateV1 and `checkSimulation` refuses unless
  *     the vault's balance rises by at least the minimum and at most `amount` USDC leaves the wallet.
+ *
+ * Sells (side "sell") are the same path reversed: `amount` is in the asset's own units, the route spends the asset
+ * and buys USDC, and the receiver is the person's own wallet (the browser first moves the asset out of the vault, in
+ * the same signing flow). The oracle rule prices what is sold, and `checkSellSimulation` checks the wallet's USDC.
  */
 
 import { decodeSwap } from "./decode.ts";
@@ -40,6 +44,13 @@ export const MAX_BUILD_AGE_MS = 30_000;
 export const MAX_PAYLOAD_CHARS = 120_000;
 
 export type ProviderId = "lifi" | "kyberswap" | "velora";
+
+/** "buy": USDC in, asset to the vault. "sell": asset in, USDC to the wallet. */
+export type Side = "buy" | "sell";
+export const sideOf = (v: unknown): Side => (v === "sell" ? "sell" : "buy");
+/** Smallest and largest sale answered, in US dollars at the oracle price (the same limits as a buy). */
+export const MIN_SELL_USDC = MIN_ROUTE_USDC;
+export const MAX_SELL_USDC = MAX_ROUTE_USDC;
 
 /**
  * Routers each provider may send the swap to, which are also the only approval spenders (spender must equal `to`).
@@ -132,7 +143,12 @@ export function routeAssets(deployment: Record<string, unknown>, decimalsOf: (sy
   return out;
 }
 
-function parseAmount(raw: unknown): { ok: true; amount: bigint } | { ok: false; message: string } {
+function parseAmount(raw: unknown, side: Side = "buy"): { ok: true; amount: bigint } | { ok: false; message: string } {
+  if (side === "sell") {
+    // In the asset's own units (up to 36 decimals); the dollar limits are checked at the oracle price.
+    if (typeof raw !== "string" || !/^[1-9][0-9]{0,40}$/.test(raw)) return { ok: false, message: "The amount must be a whole number of the asset's base units." };
+    return { ok: true, amount: BigInt(raw) };
+  }
   if (typeof raw !== "string" || !/^[1-9][0-9]{0,12}$/.test(raw)) return { ok: false, message: "The amount must be a whole number of USDC base units (6 decimals)." };
   const amount = BigInt(raw);
   if (amount < MIN_ROUTE_USDC) return { ok: false, message: "The smallest buy is 1 USDC." };
@@ -140,31 +156,49 @@ function parseAmount(raw: unknown): { ok: true; amount: bigint } | { ok: false; 
   return { ok: true, amount };
 }
 
-export type ListRequest = { ok: true; asset: RouteAsset; amount: bigint } | { ok: false; message: string };
+export type ListRequest = { ok: true; asset: RouteAsset; amount: bigint; side: Side } | { ok: false; message: string };
 
-/** GET /api/routes?asset=AAPLc&amount=100000000 */
+/** GET /api/routes?asset=AAPLc&amount=100000000[&side=sell] */
 export function parseListRequest(params: URLSearchParams, assets: readonly RouteAsset[]): ListRequest {
   const asset = assets.find((a) => a.symbol === (params.get("asset") ?? ""));
   if (!asset) return { ok: false, message: "That asset is not available here." };
-  const a = parseAmount(params.get("amount") ?? "");
-  return a.ok ? { ok: true, asset, amount: a.amount } : a;
+  const sideRaw = params.get("side");
+  if (sideRaw !== null && sideRaw !== "buy" && sideRaw !== "sell") return { ok: false, message: "Bad request." };
+  const side = sideOf(sideRaw);
+  const a = parseAmount(params.get("amount") ?? "", side);
+  return a.ok ? { ok: true, asset, amount: a.amount, side } : a;
 }
 
 export type BuildRequest =
-  | { ok: true; asset: RouteAsset; amount: bigint; account: Address; vault: Address; provider: ProviderId; tool: string; payload: unknown }
+  | { ok: true; asset: RouteAsset; amount: bigint; account: Address; vault: Address; provider: ProviderId; tool: string; payload: unknown; side: Side }
   | { ok: false; message: string };
 
-/** POST /api/routes/build body: { asset, amount, account, vault, provider, tool, payload }. */
+/**
+ * POST /api/routes/build body: { asset, amount, account, vault, provider, tool, payload, side? }.
+ * On a sell the receiver is the wallet itself, so `vault` in the answer is the account (any `vault` sent is ignored).
+ */
 export function parseBuildRequest(body: unknown, assets: readonly RouteAsset[]): BuildRequest {
   if (!isRecord(body)) return { ok: false, message: "Bad request." };
   const asset = assets.find((a) => a.symbol === body.asset);
   if (!asset) return { ok: false, message: "That asset is not available here." };
-  const a = parseAmount(body.amount);
+  if (body.side !== undefined && body.side !== "buy" && body.side !== "sell") return { ok: false, message: "Bad request." };
+  const side = sideOf(body.side);
+  const a = parseAmount(body.amount, side);
   if (!a.ok) return a;
   if (!isAddress(body.account)) return { ok: false, message: "The wallet address is not valid." };
+  if (side === "sell") {
+    if (sameAddr(body.account, asset.token) || sameAddr(body.account, USDC_BASE)) return { ok: false, message: "The wallet address is not valid." };
+    const parsed = parseBuildTail(body);
+    return parsed.ok ? { ok: true, asset, amount: a.amount, account: body.account, vault: body.account, side, ...parsed.v } : parsed;
+  }
   if (!isAddress(body.vault)) return { ok: false, message: "The vault address is not valid." };
   if (sameAddr(body.vault, body.account)) return { ok: false, message: "The vault must be your Stackday vault, not your wallet." };
   if (sameAddr(body.vault, asset.token) || sameAddr(body.vault, USDC_BASE)) return { ok: false, message: "The vault address is not valid." };
+  const parsed = parseBuildTail(body);
+  return parsed.ok ? { ok: true, asset, amount: a.amount, account: body.account, vault: body.vault, side, ...parsed.v } : parsed;
+}
+
+function parseBuildTail(body: Record<string, unknown>): { ok: true; v: { provider: ProviderId; tool: string; payload: unknown } } | { ok: false; message: string } {
   const provider = body.provider;
   if (provider !== "lifi" && provider !== "kyberswap" && provider !== "velora") return { ok: false, message: "Unknown route provider." };
   const tool = typeof body.tool === "string" && /^[A-Za-z0-9_.-]{1,40}$/.test(body.tool) ? body.tool : null;
@@ -176,7 +210,7 @@ export function parseBuildRequest(body: unknown, assets: readonly RouteAsset[]):
     return { ok: false, message: "Bad request." };
   }
   if (size > MAX_PAYLOAD_CHARS) return { ok: false, message: "Bad request." };
-  return { ok: true, asset, amount: a.amount, account: body.account, vault: body.vault, provider, tool, payload: body.payload };
+  return { ok: true, v: { provider, tool, payload: body.payload } };
 }
 
 /* ---------------------------------------------------------------------------------------------------------------
@@ -209,7 +243,10 @@ export type ListedRoute = {
 
 const minAt = (out: bigint, bps: number) => (out * BigInt(10_000 - bps)) / 10_000n;
 
-type Expect = { asset: RouteAsset; amount: bigint };
+type Expect = { asset: RouteAsset; amount: bigint; side?: Side };
+/** The token the route spends and the token it buys. */
+export const srcOf = (e: { asset: RouteAsset; side?: Side }): Address => (e.side === "sell" ? e.asset.token : USDC_BASE);
+export const dstOf = (e: { asset: RouteAsset; side?: Side }): Address => (e.side === "sell" ? USDC_BASE : e.asset.token);
 
 /** LI.FI POST /v1/advanced/routes: one row per tool. Only one-step, same-chain USDC -> asset swaps are kept. */
 export function parseLifiRoutes(json: unknown, e: Expect): ListedRoute[] {
@@ -229,7 +266,7 @@ export function parseLifiRoutes(json: unknown, e: Expect): ListedRoute[] {
     const id = `lifi:${tool}`;
     if (seen.has(id)) continue;
     seen.add(id);
-    const fee = lifiFee(estimate.feeCosts);
+    const fee = lifiFee(estimate.feeCosts, srcOf(e));
     const gas = Array.isArray(estimate.gasCosts) ? estimate.gasCosts.reduce((a: number, g: unknown) => a + (isRecord(g) ? num(g.amountUSD) ?? 0 : 0), 0) : null;
     out.push({
       id,
@@ -240,7 +277,7 @@ export function parseLifiRoutes(json: unknown, e: Expect): ListedRoute[] {
       out: amountOut.toString(),
       minOut: amountMin.toString(),
       gasUsd: num(r.gasCostUSD) ?? gas,
-      feeUsdc: fee ? fee.amount.toString() : null,
+      feeUsdc: fee && e.side !== "sell" ? fee.amount.toString() : null,
       feeLabel: fee ? fee.label : null,
       payload: step,
     });
@@ -248,7 +285,7 @@ export function parseLifiRoutes(json: unknown, e: Expect): ListedRoute[] {
   return out;
 }
 
-/** The parts of a LI.FI step we rely on, or null when it is not a one-step USDC -> asset swap on Base for `amount`. */
+/** The parts of a LI.FI step we rely on, or null when it is not a one-step swap on Base for `amount` (USDC -> asset, or asset -> USDC on a sell). */
 export function checkLifiStep(step: unknown, e: Expect): { tool: string; estimate: Record<string, unknown> } | null {
   if (!isRecord(step) || step.type !== "lifi" && step.type !== "swap") return null;
   const tool = typeof step.tool === "string" && /^[A-Za-z0-9_.-]{1,40}$/.test(step.tool) ? step.tool : null;
@@ -256,20 +293,20 @@ export function checkLifiStep(step: unknown, e: Expect): { tool: string; estimat
   const est = step.estimate;
   if (!tool || !isRecord(a) || !isRecord(est)) return null;
   if (Number(a.fromChainId) !== CHAIN_ID_BASE || Number(a.toChainId) !== CHAIN_ID_BASE) return null;
-  if (!isRecord(a.fromToken) || !sameAddr(a.fromToken.address, USDC_BASE)) return null;
-  if (!isRecord(a.toToken) || !sameAddr(a.toToken.address, e.asset.token)) return null;
+  if (!isRecord(a.fromToken) || !sameAddr(a.fromToken.address, srcOf(e))) return null;
+  if (!isRecord(a.toToken) || !sameAddr(a.toToken.address, dstOf(e))) return null;
   if (uint(a.fromAmount) !== e.amount) return null;
   if (Array.isArray(step.includedSteps) && step.includedSteps.some((s) => !isRecord(s) || (s.type !== "swap" && s.type !== "protocol"))) return null;
   return { tool, estimate: est };
 }
 
-/** LI.FI's own fee (and any integrator fee), counted in USDC. Stackday sets no integrator, so that part is 0. */
-export function lifiFee(feeCosts: unknown): { amount: bigint; label: string } | null {
+/** LI.FI's own fee (and any integrator fee), counted in the token spent (USDC on a buy). Stackday sets no integrator. */
+export function lifiFee(feeCosts: unknown, token: Address = USDC_BASE): { amount: bigint; label: string } | null {
   if (!Array.isArray(feeCosts)) return null;
   let total = 0n;
   let pct = 0;
   for (const f of feeCosts) {
-    if (!isRecord(f) || f.included !== true || !isRecord(f.token) || !sameAddr(f.token.address, USDC_BASE)) continue;
+    if (!isRecord(f) || f.included !== true || !isRecord(f.token) || !sameAddr(f.token.address, token)) continue;
     const a = uint(f.amount);
     if (a === null) continue;
     total += a;
@@ -286,7 +323,7 @@ export function parseKyberRoute(json: unknown, e: Expect): ListedRoute | null {
   const d = json.data;
   const s = d.routeSummary;
   if (!isRecord(s) || !isAllowedRouter("kyberswap", d.routerAddress)) return null;
-  if (!sameAddr(s.tokenIn, USDC_BASE) || !sameAddr(s.tokenOut, e.asset.token) || uint(s.amountIn) !== e.amount) return null;
+  if (!sameAddr(s.tokenIn, srcOf(e)) || !sameAddr(s.tokenOut, dstOf(e)) || uint(s.amountIn) !== e.amount) return null;
   const amountOut = uint(s.amountOut);
   if (amountOut === null || amountOut <= 0n) return null;
   // An extra fee configured on the route would come out of our numbers; we never set one, so refuse any.
@@ -335,8 +372,8 @@ export function checkVeloraPriceRoute(p: unknown, e: Expect): p is Record<string
     Number(p.network) === CHAIN_ID_BASE &&
     p.side === "SELL" &&
     p.version === "6.2" &&
-    sameAddr(p.srcToken, USDC_BASE) &&
-    sameAddr(p.destToken, e.asset.token) &&
+    sameAddr(p.srcToken, srcOf(e)) &&
+    sameAddr(p.destToken, dstOf(e)) &&
     uint(p.srcAmount) === e.amount &&
     isAllowedRouter("velora", p.contractAddress) &&
     isAllowedRouter("velora", p.tokenTransferProxy)
@@ -363,7 +400,7 @@ const veloraFeeLabel = (p: Record<string, unknown>): string | null => {
 
 /** Checks a Kyber routeSummary echoed back for a build. */
 export function checkKyberSummary(s: unknown, e: Expect): s is Record<string, unknown> {
-  return isRecord(s) && sameAddr(s.tokenIn, USDC_BASE) && sameAddr(s.tokenOut, e.asset.token) && uint(s.amountIn) === e.amount;
+  return isRecord(s) && sameAddr(s.tokenIn, srcOf(e)) && sameAddr(s.tokenOut, dstOf(e)) && uint(s.amountIn) === e.amount;
 }
 
 /* ---------------------------------------------------------------------------------------------------------------
@@ -371,9 +408,9 @@ export function checkKyberSummary(s: unknown, e: Expect): s is Record<string, un
 --------------------------------------------------------------------------------------------------------------- */
 
 export type RankedRoute = ListedRoute & {
-  /** Dollar value of `out` at `priceUsd8`, in USDC base units, when a price is known. */
+  /** Dollar value of `out` at `priceUsd8`, in USDC base units, when a price is known (on a sell, `out` itself). */
   valueUsdc: string | null;
-  /** USDC paid per whole token, 6 decimals. */
+  /** USDC paid (or, on a sell, received) per whole token, 6 decimals. */
   rateUsdc: string;
   best: boolean;
 };
@@ -382,8 +419,18 @@ export type RankedRoute = ListedRoute & {
  * Sorts routes by what the person ends up with: the dollar value of the tokens minus the network cost when a
  * price is known, else by tokens out. The first is marked best.
  */
-export function rankRoutes(routes: readonly ListedRoute[], amount: bigint, decimals: number, priceUsd8: bigint | null): RankedRoute[] {
+export function rankRoutes(routes: readonly ListedRoute[], amount: bigint, decimals: number, priceUsd8: bigint | null, side: Side = "buy"): RankedRoute[] {
   const unit = 10n ** BigInt(decimals);
+  if (side === "sell") {
+    // `out` is USDC: rank by USDC received less the network cost.
+    const ranked = routes.map((r) => {
+      const out = BigInt(r.out);
+      return { r: { ...r, valueUsdc: out.toString(), rateUsdc: amount > 0n ? ((out * unit) / amount).toString() : "0", best: false }, score: Number(out) / 1e6 - (r.gasUsd ?? 0) };
+    });
+    ranked.sort((a, b) => b.score - a.score || (BigInt(b.r.out) > BigInt(a.r.out) ? 1 : -1));
+    if (ranked.length > 0) ranked[0].r.best = true;
+    return ranked.map((x) => x.r);
+  }
   const ranked = routes.map((r) => {
     const out = BigInt(r.out);
     const value = priceUsd8 !== null && priceUsd8 > 0n ? (out * priceUsd8) / unit / 100n : null; // 8 -> 6 decimals
@@ -420,10 +467,13 @@ export type BuiltRoute = {
   data: `0x${string}`;
   /** Always "0". */
   value: string;
-  /** Who the USDC is approved to, for exactly `amountIn`. Always equal to `to`. */
+  /** Who the spent token (USDC, or the asset on a sell) is approved to, for exactly `amountIn`. Always equal to `to`. */
   spender: Address;
   account: Address;
+  /** The receiver: the person's vault on a buy, their own wallet (the account) on a sell. */
   vault: Address;
+  /** Missing means "buy" (routes built before sells existed). */
+  side?: Side;
   token: Address;
   amountIn: string;
   out: string;
@@ -444,7 +494,7 @@ export type BuiltRoute = {
   oracleCheck?: "ok" | "stale";
 };
 
-type BuildCtx = { asset: RouteAsset; amount: bigint; account: Address; vault: Address };
+type BuildCtx = { asset: RouteAsset; amount: bigint; account: Address; vault: Address; side?: Side };
 
 /** LI.FI POST /v1/advanced/stepTransaction answer. */
 export function parseLifiBuilt(json: unknown, c: BuildCtx, tool: string, toolName: string): Omit<BuiltRoute, "builtAt"> | null {
@@ -452,7 +502,7 @@ export function parseLifiBuilt(json: unknown, c: BuildCtx, tool: string, toolNam
   const step = checkLifiStep(json, c);
   if (!step || step.tool !== tool) return null;
   const t = json.transactionRequest;
-  const fee = lifiFee(json.estimate.feeCosts);
+  const fee = lifiFee(json.estimate.feeCosts, srcOf(c));
   const out = uint(json.estimate.toAmount);
   const min = uint(json.estimate.toAmountMin);
   if (out === null || min === null || typeof t.to !== "string" || typeof t.data !== "string") return null;
@@ -473,9 +523,10 @@ export function parseLifiBuilt(json: unknown, c: BuildCtx, tool: string, toolNam
     out: out.toString(),
     minOut: min.toString(),
     calldataMin: min.toString(),
-    feeUsdc: fee ? fee.amount.toString() : null,
+    feeUsdc: fee && c.side !== "sell" ? fee.amount.toString() : null,
     feeLabel: fee ? fee.label : null,
     gasUsd: null,
+    side: c.side ?? "buy",
   };
 }
 
@@ -505,6 +556,7 @@ export function parseKyberBuilt(json: unknown, c: BuildCtx): Omit<BuiltRoute, "b
     feeUsdc: null,
     feeLabel: null,
     gasUsd: num(d.gasUsd),
+    side: c.side ?? "buy",
   };
 }
 
@@ -535,6 +587,7 @@ export function parseVeloraBuilt(json: unknown, priceRoute: Record<string, unkno
     feeUsdc: null,
     feeLabel: veloraFeeLabel(priceRoute),
     gasUsd: num(priceRoute.gasCostUSD),
+    side: c.side ?? "buy",
   };
 }
 
@@ -561,8 +614,14 @@ const uintWord = (n: bigint) => n.toString(16).padStart(64, "0");
  *   - a minimum that is positive, not above the estimate, not more than 1% under it, and not above the floor.
  * The oracle rule (`checkOracleFloor`) and the simulation (`checkSimulation`) are separate checks on top.
  */
-export function validateBuiltTx(b: BuiltRoute | Omit<BuiltRoute, "builtAt">, req: { account: Address; vault: Address; token: Address; amount: bigint }): TxCheck {
+export function validateBuiltTx(b: BuiltRoute | Omit<BuiltRoute, "builtAt">, req: { account: Address; vault: Address; token: Address; amount: bigint; side?: Side }): TxCheck {
   const no = (reason: string): TxCheck => ({ ok: false, reason });
+  const side = req.side ?? "buy";
+  if ((b.side ?? "buy") !== side) return no("buy and sell are mixed up");
+  // On a sell the receiver is the wallet itself.
+  if (side === "sell" && !sameAddr(req.vault, req.account)) return no("a sale must pay your own wallet");
+  const src = side === "sell" ? req.token : USDC_BASE;
+  const dst = side === "sell" ? USDC_BASE : req.token;
   if (b.provider !== "lifi" && b.provider !== "kyberswap" && b.provider !== "velora") return no("unknown provider");
   if (b.chainId !== CHAIN_ID_BASE) return no("wrong chain");
   if (!isAllowedRouter(b.provider, b.to)) return no("router not allowed");
@@ -580,7 +639,7 @@ export function validateBuiltTx(b: BuiltRoute | Omit<BuiltRoute, "builtAt">, req
   const d = decodeSwap(b.provider, b.data);
   if (!d) return no("calldata is not a known swap");
   if (!sameAddr(d.receiver, req.vault)) return no("vault is not the receiver");
-  if (!sameAddr(d.srcToken, USDC_BASE) || !sameAddr(d.dstToken, req.token)) return no("wrong tokens in the calldata");
+  if (!sameAddr(d.srcToken, src) || !sameAddr(d.dstToken, dst)) return no("wrong tokens in the calldata");
   if (d.amountIn !== req.amount) return no("wrong amount in the calldata");
   if (d.minOut !== floor) return no("minimum is not in the calldata");
   // Extra: both as whole, aligned argument words too.
@@ -635,14 +694,31 @@ export function checkOracleFloor(p: { minOut: bigint; decimals: number; amount: 
   return lastPrice ? { status: "stale", valueUsdc, ageS: Math.max(0, ageS) } : { status: "ok", valueUsdc };
 }
 
+/**
+ * The same rule for a sell: the USDC minimum must be at least 97% (fresh price) or 90% (market closed, last price up
+ * to 7 days old) of what the sold amount is worth at the Chainlink price. `valueUsdc` is that worth.
+ */
+export function checkSellOracleFloor(p: { minOutUsdc: bigint; decimals: number; amount: bigint; oracle: { price: bigint; updatedAt: number } | undefined | null; nowS: number }): OracleFloor {
+  const o = p.oracle;
+  if (!o || typeof o.price !== "bigint" || o.price <= 0n || !Number.isFinite(o.updatedAt) || o.updatedAt <= 0) return { status: "unreadable" };
+  const ageS = p.nowS - o.updatedAt;
+  if (o.updatedAt > p.nowS + 60 || ageS > ORACLE_MAX_AGE_S) return { status: "too_old" };
+  const lastPrice = ageS > ORACLE_FRESH_S;
+  const bps = lastPrice ? MIN_VALUE_LAST_PRICE_BPS : MIN_VALUE_BPS;
+  const valueUsdc = (p.amount * o.price) / 10n ** BigInt(p.decimals) / 100n; // 8 -> 6 decimals
+  if (valueUsdc <= 0n || p.minOutUsdc * 10_000n < valueUsdc * bps) return { status: "refused", valueUsdc, bps, lastPrice };
+  return lastPrice ? { status: "stale", valueUsdc, ageS: Math.max(0, ageS) } : { status: "ok", valueUsdc };
+}
+
 /** Plain words for an oracle refusal, shared by the server and the browser. Null when the route may go on. */
-export function oracleRefusal(f: OracleFloor): string | null {
+export function oracleRefusal(f: OracleFloor, side: Side = "buy"): string | null {
   if (f.status === "unreadable") return "The market price could not be read, so the route was not used. Try again.";
   if (f.status === "too_old") return "The last market price is more than 7 days old, so the route could not be checked and was not used.";
   if (f.status === "refused") {
+    const what = side === "sell" ? "of what you sell is worth" : "of what you pay";
     return f.lastPrice
-      ? "The market is closed. At the last market price, this route's minimum is worth less than 90% of what you pay, so it was refused."
-      : "At the market price, this route's minimum is worth less than 97% of what you pay, so it was refused.";
+      ? `The market is closed. At the last market price, this route's minimum is worth less than 90% ${what}, so it was refused.`
+      : `At the market price, this route's minimum is worth less than 97% ${what}, so it was refused.`;
   }
   return null;
 }
@@ -737,6 +813,72 @@ export function checkSimulation(
   if (spent > p.amount) return { ok: false, reason: "The trade would take more USDC than you entered, so it was refused." };
   if (received < p.minOut) return { ok: false, reason: "Your vault would receive less than the minimum, so the route was refused." };
   const t = checkTransfers(p.transfers, p);
+  if (!t.ok) return t;
+  return { ok: true, received, spent };
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+   Sell simulation check (client, before signing)
+--------------------------------------------------------------------------------------------------------------- */
+
+/**
+ * The money-movement rules for a sell over the simulated Transfer events:
+ *   - the wallet sends nothing but the asset, at most `amount` of it;
+ *   - the Stackday vault (when the batch first moves the asset out of it) sends nothing but the asset, only to the
+ *     wallet, and at most `amount`;
+ *   - the USDC ends up in the wallet: no other address gains more than 0.1% of what the wallet got.
+ */
+export function checkSellTransfers(
+  transfers: Transfer[] | null | undefined,
+  p: { account: Address; stackVault: Address | null; token: Address; amount: bigint },
+): { ok: true } | { ok: false; reason: string } {
+  if (!Array.isArray(transfers)) return { ok: false, reason: "The check before signing could not read the token transfers." };
+  let assetOut = 0n;
+  let fromVault = 0n;
+  const net = new Map<string, bigint>();
+  for (const t of transfers) {
+    if (sameAddr(t.from, p.account)) {
+      if (!sameAddr(t.token, p.token)) return { ok: false, reason: "The sale would move another token out of your wallet, so it was refused." };
+      assetOut += t.value;
+    }
+    if (p.stackVault && sameAddr(t.from, p.stackVault)) {
+      if (!sameAddr(t.token, p.token) || !sameAddr(t.to, p.account)) return { ok: false, reason: "The sale would move something out of your vault other than to your wallet, so it was refused." };
+      fromVault += t.value;
+    }
+    if (sameAddr(t.token, USDC_BASE)) {
+      net.set(lower(t.to), (net.get(lower(t.to)) ?? 0n) + t.value);
+      net.set(lower(t.from), (net.get(lower(t.from)) ?? 0n) - t.value);
+    }
+  }
+  if (assetOut > p.amount) return { ok: false, reason: "The sale would take more than the amount you entered, so it was refused." };
+  if (fromVault > p.amount) return { ok: false, reason: "More would leave your vault than you are selling, so the sale was refused." };
+  const toWallet = net.get(lower(p.account)) ?? 0n;
+  if (toWallet <= 0n) return { ok: false, reason: "The USDC would not arrive in your wallet, so the route was refused." };
+  let others = 0n;
+  for (const [who, v] of net) if (who !== lower(p.account) && who !== "0x0000000000000000000000000000000000000000" && v > 0n) others += v;
+  if (others * 10_000n > toWallet * OTHER_GAIN_BPS) return { ok: false, reason: "Part of the USDC would go somewhere other than your wallet, so the route was refused." };
+  return { ok: true };
+}
+
+export type SellSimResult = { before: SimResult; steps: SimResult; after: SimResult };
+
+/**
+ * A sell's simulated batch: wallet asset and USDC before, then the steps (an optional move out of the vault, the
+ * approval, the swap), then wallet asset and USDC after. Refuses unless every step succeeded, the wallet's USDC rose by
+ * at least `minOut`, and the transfers pass `checkSellTransfers`. Fails closed.
+ */
+export function checkSellSimulation(
+  r: SellSimResult | null | undefined,
+  p: { amount: bigint; minOut: bigint; account: Address; stackVault: Address | null; token: Address; transfers: Transfer[] | null | undefined },
+): SimCheck {
+  if (!r || r.before.length !== 2 || r.after.length !== 2 || r.steps.length < 2 || r.steps.length > 3) return { ok: false, reason: "The check before signing could not run. Try again." };
+  if (p.minOut <= 0n || p.amount <= 0n) return { ok: false, reason: "The route has no minimum, so it was refused." };
+  if (r.steps.some((x) => !x.ok)) return { ok: false, reason: "The sale failed in the check before signing. Try another route or refresh." };
+  for (const x of [...r.before, ...r.after]) if (!x.ok || typeof x.value !== "bigint" || x.value < 0n) return { ok: false, reason: "The check before signing could not read the balances." };
+  const received = (r.after[1].value as bigint) - (r.before[1].value as bigint);
+  const spent = (r.before[0].value as bigint) - (r.after[0].value as bigint);
+  if (received < p.minOut) return { ok: false, reason: "Your wallet would receive less USDC than the minimum, so the route was refused." };
+  const t = checkSellTransfers(p.transfers, p);
   if (!t.ok) return t;
   return { ok: true, received, spent };
 }

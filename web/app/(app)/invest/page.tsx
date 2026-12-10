@@ -6,13 +6,14 @@ import { OrdersSection } from "@/components/orders";
 import { useEffect, useState } from "react";
 import { useReadContracts } from "wagmi";
 import { useViewer } from "@/components/providers";
-import { AssetIcon, Badge, Button, Card, Empty, Field, FillAmount, InfoTip, LabelTip, LoadError, MockBadge, RealBadge, Notice, PageHeader, Select, Stat, TxStatus, NotLoaded, Known } from "@/components/ui";
+import { AssetIcon, Badge, Button, Card, Empty, Field, FillAmount, InfoTip, LabelTip, LoadError, MockBadge, RealBadge, Notice, PageHeader, Segmented, Select, Stat, TxStatus, NotLoaded, Known } from "@/components/ui";
 import { factoryAbi, mockSwapAbi, routerAbi, vaultAbi } from "@/lib/abis";
 import { MAX_BUY_SLIPPAGE_BPS, MIN_RECURRING_USDC, PLAN_SLIPPAGE_BPS, activePlans, buysFor as plannedBuys, cancelPlanCall, investCall, minOutAfterSlippage, routerApproveCall, setPlanCall } from "@/lib/actions";
 import { useRouterApproval } from "@/lib/useRouterApproval";
 import { ADDR, ASSETS, MAX_UINT, feeLabel } from "@/lib/contracts";
 import { useFees } from "@/lib/useFees";
-import { assetForUsdc, fmtAsset, fmtPct, fmtPrice, fmtUsdc, intervalLabel, parseUsdc, until, usdcInput } from "@/lib/format";
+import { assetForUsdc, assetValue, fmtAsset, fmtPct, fmtPrice, fmtUsdc, intervalLabel, parseAmount, parseUsdc, until, usdcInput } from "@/lib/format";
+import { formatUnits } from "viem";
 import { buysLeft, isUnlimited, nextRouterAllowance, weeksLeft, type AllowanceChange } from "@/lib/planAllowance";
 import { usePortfolio, type Position } from "@/lib/usePortfolio";
 import { useTx, type Call } from "@/lib/useTx";
@@ -51,6 +52,9 @@ export default function InvestPage() {
   const me = viewer.address;
   const [symbol, setSymbol] = useState(ASSETS[0].symbol);
   const [amt, setAmt] = useState("");
+  // Buy or sell once. Selling goes through the same aggregator routes, so it is only offered where those are on.
+  const [side, setSide] = useState<"buy" | "sell">("buy");
+  const [sellAmt, setSellAmt] = useState("");
   const [perBuy, setPerBuy] = useState("");
   const [interval, setIntervalDays] = useState("7");
   const [slotDay, setSlotDay] = useState(String(DEFAULT_SLOT.day));
@@ -70,6 +74,10 @@ export default function InvestPage() {
   const pos = p.positions.find((x) => x.asset.symbol === symbol) ?? p.positions[0];
   const asset = pos.asset;
   const amount = parseUsdc(amt);
+  const selling = AGGREGATOR && side === "sell";
+  const sellAmount = parseAmount(sellAmt, asset.decimals);
+  // Only what sits in the vault unlocked can be sold; locked holdings back a loan.
+  const sellTooMuch = pos.known && sellAmount > pos.idle;
   const recurringAmount = parseUsdc(perBuy);
   const plans = p.positions.filter((x) => x.recurring);
   // A one-time buy is free; only recurring buys pay the SIP fee (SipRouter.sol).
@@ -203,7 +211,7 @@ export default function InvestPage() {
       {!me && <Notice>Connect a wallet to invest.</Notice>}
       <LoadError show={!!me && p.failed} onRetry={p.retry} />
 
-      <Card title="Choose what to buy">
+      <Card title={AGGREGATOR ? "Choose an asset" : "Choose what to buy"}>
         <AssetPicker positions={p.positions} value={symbol} onChange={setSymbol} />
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted">
           <span className="tabular-nums">
@@ -220,7 +228,55 @@ export default function InvestPage() {
 
         <div className={`mt-6 grid gap-6 ${COW ? "" : "lg:grid-cols-2"}`}>
           <div className="rounded-2xl border border-line bg-popover p-4">
-            <h3 className="text-sm font-semibold">Buy once</h3>
+            {AGGREGATOR ? (
+              <Segmented
+                ariaLabel="Buy or sell"
+                value={side}
+                onChange={setSide}
+                options={[
+                  { value: "buy", label: "Buy" },
+                  { value: "sell", label: "Sell" },
+                ]}
+              />
+            ) : (
+              <h3 className="text-sm font-semibold">Buy once</h3>
+            )}
+            {selling ? (
+              <div className="mt-3">
+                <Field
+                  label="Amount to sell"
+                  inputMode="decimal"
+                  placeholder="0.00"
+                  suffix={asset.symbol}
+                  value={sellAmt}
+                  onChange={(e) => setSellAmt(e.target.value)}
+                  hint={
+                    <>
+                      {sellAmount > 0n && pos.price ? `≈ $${fmtUsdc(assetValue(sellAmount, pos.price, asset.decimals))} at the market price. ` : ""}
+                      Unlocked in your vault:{" "}
+                      {pos.known ? (
+                        <FillAmount onFill={() => setSellAmt(formatUnits(pos.idle, asset.decimals))} label={`Sell all unlocked ${asset.symbol}`}>
+                          {fmtAsset(pos.idle, asset.decimals)} {asset.symbol}
+                        </FillAmount>
+                      ) : (
+                        <NotLoaded />
+                      )}
+                    </>
+                  }
+                />
+                {sellTooMuch && (
+                  <p className="mt-2 text-xs text-danger">
+                    That is more than you hold unlocked in your vault.{pos.collateral > 0n ? " Locked holdings back your loan: unlock them on Borrow first." : ""}
+                  </p>
+                )}
+                {p.vault ? (
+                  <p className="mt-3 text-xs text-muted">Enter an amount, then pick a route below. The USDC goes to your wallet.</p>
+                ) : (
+                  <p className="mt-3 text-xs text-muted">You have no vault yet, so there is nothing to sell.</p>
+                )}
+              </div>
+            ) : (
+            <>
             <div className="mt-3">
               <Field
                 label="Amount"
@@ -272,6 +328,8 @@ export default function InvestPage() {
             )}
             {p.known.wallet && amount > p.walletUsdc && <p className="mt-2 text-xs text-danger">Not enough USDC in your wallet.</p>}
             {slippageTooHigh && <p className="mt-2 text-xs text-danger">Price moved more than 1%. Try again.</p>}
+            </>
+            )}
             {txFor === "once" && (
               <>
                 {prepError && <p className="mt-2 text-xs text-danger">{prepError}</p>}
@@ -357,8 +415,11 @@ export default function InvestPage() {
         </div>
       </Card>
 
-      {AGGREGATOR && p.vault && amount > 0n && amount <= p.walletUsdc && (
+      {AGGREGATOR && !selling && p.vault && amount > 0n && amount <= p.walletUsdc && (
         <RoutePicker asset={asset} amount={amount} vault={p.vault} account={me} onDone={() => setAmt("")} />
+      )}
+      {selling && p.vault && sellAmount > 0n && !sellTooMuch && (
+        <RoutePicker side="sell" asset={asset} amount={sellAmount} vault={p.vault} account={me} onDone={() => setSellAmt("")} />
       )}
 
       {COW && <CowRecurring asset={asset} vault={p.vault} account={me} referencePrice={pos.price} />}

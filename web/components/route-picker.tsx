@@ -7,9 +7,9 @@ import { useAccount, usePublicClient, useWalletClient } from "wagmi";
 import type { Address, Asset } from "@/lib/contracts";
 import { fmtAsset, fmtUsdc } from "@/lib/format";
 import { CHAIN, CHAIN_ID, FEATURES, NETWORK, sendBlocked, wrongNetworkMessage } from "@/lib/network";
-import { USDC_BASE, checkOracleFloor, isStale, oracleRefusal, sameAddr, validateBuiltTx, type BuiltRoute, type RankedRoute, type SimCheck } from "@/lib/routes/core";
+import { checkOracleFloor, checkSellOracleFloor, isStale, oracleRefusal, sameAddr, validateBuiltTx, type BuiltRoute, type RankedRoute, type Side, type SimCheck } from "@/lib/routes/core";
 import type { ListOk } from "@/lib/routes/service";
-import { approveCall, readOracle, simulateRoute, swapCall } from "@/lib/routes/simulate";
+import { approveCall, readOracle, simulateRoute, simulateSell, spentToken, swapCall, withdrawCall } from "@/lib/routes/simulate";
 import { explainTxError } from "@/lib/txError";
 import { canBatchAtomically, type TxState } from "@/lib/useTx";
 import { Badge, Button, Card, Empty, Notice, Row, Skeleton, TxStatus, cx } from "./ui";
@@ -21,9 +21,13 @@ import { Badge, Button, Card, Empty, Notice, Row, Skeleton, TxStatus, cx } from 
  * in the calldata, a sane minimum) and simulates [approve exactly the amount, swap] with eth_simulateV1. The wallet
  * only opens when the vault would receive at least the minimum and no more than the amount of USDC leaves the wallet.
  * A built route older than 30 seconds is built and checked again before anything is signed.
+ *
+ * `side="sell"`: `amount` is in the asset's own units. The route spends the asset and pays USDC to the wallet. Whatever
+ * the wallet does not already hold is first moved out of the person's own vault (`vault`), in the same signing flow,
+ * and the simulation covers [move out, approve, swap] together.
  */
 
-type Props = { asset: Asset; amount: bigint; vault: Address | undefined; account: Address | undefined; onDone?: () => void };
+type Props = { asset: Asset; amount: bigint; vault: Address | undefined; account: Address | undefined; onDone?: () => void; side?: Side };
 
 /**
  * `at`: when the build reached this browser (browser clock), so a skewed clock cannot make every build look stale.
@@ -47,7 +51,12 @@ const usd = (v: bigint) => `$${fmtUsdc(v)}`;
 const gasLabel = (g: number | null) => (g === null ? "n/a" : g < 0.01 ? "under $0.01" : `$${g.toFixed(2)}`);
 const filler = (r: { toolName: string; via: string | null }) => (r.via ? `Route by ${r.toolName}, via ${r.via}` : `Route by ${r.toolName}`);
 
-export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
+export function RoutePicker({ asset, amount, vault, account, onDone, side = "buy" }: Props) {
+  const selling = side === "sell";
+  /** Who receives what the route buys: the vault on a buy, the wallet on a sell. */
+  const receiver = selling ? account : vault;
+  const fmtIn = (v: bigint) => (selling ? `${fmtAsset(v, asset.decimals)} ${asset.symbol}` : `${fmtUsdc(v)} USDC`);
+  const fmtOut = (v: bigint) => (selling ? `${fmtUsdc(v)} USDC` : `${fmtAsset(v, asset.decimals)} ${asset.symbol}`);
   const { address, chainId } = useAccount();
   const publicClient = usePublicClient({ chainId: CHAIN_ID });
   const { data: walletClient } = useWalletClient();
@@ -65,7 +74,7 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
   const seq = useRef(0);
 
   // Only answers for the amount and asset on screen now.
-  const list = rawList && rawList.asset === asset.symbol && rawList.amount === amount.toString() ? rawList : null;
+  const list = rawList && rawList.asset === asset.symbol && rawList.amount === amount.toString() && (rawList.side ?? "buy") === side ? rawList : null;
   const review =
     rawReview &&
     rawReview.route.amountIn === amount.toString() &&
@@ -73,7 +82,9 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
     !!account &&
     !!vault &&
     sameAddr(rawReview.route.account, account) &&
-    sameAddr(rawReview.route.vault, vault) &&
+    !!receiver &&
+    sameAddr(rawReview.route.vault, receiver) &&
+    (rawReview.route.side ?? "buy") === side &&
     !!address &&
     sameAddr(address, account) &&
     rawReview.chainId === chainId
@@ -85,14 +96,15 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
     return () => clearInterval(t);
   }, []);
 
-  const valid = amount >= 1_000_000n && amount <= 10_000_000_000n;
+  // A sale's dollar limits are checked on the server at the market price.
+  const valid = selling ? amount > 0n : amount >= 1_000_000n && amount <= 10_000_000_000n;
 
   const load = useCallback(async () => {
     if (!valid) return;
     const mine = ++seq.current;
     setLoading(true);
     setListError(null);
-    const r = await getJson<ListOk>(`/api/routes?asset=${encodeURIComponent(asset.symbol)}&amount=${amount}`);
+    const r = await getJson<ListOk>(`/api/routes?asset=${encodeURIComponent(asset.symbol)}&amount=${amount}${selling ? "&side=sell" : ""}`);
     if (mine !== seq.current) return;
     setLoading(false);
     if (!r.ok) {
@@ -102,7 +114,7 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
     }
     // Ages on screen are measured with this browser's clock.
     setList({ ...r, quotedAt: Date.now() });
-  }, [asset.symbol, amount, valid]);
+  }, [asset.symbol, amount, valid, selling]);
 
   // New amount or asset: drop the old routes and the picked one, then ask again after a short pause.
   // Until then, routes and reviews for another amount are hidden (see `current` below).
@@ -126,17 +138,27 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
    */
   const preSign = useCallback(
     async (route: BuiltRoute): Promise<{ message: string } | null | "stale"> => {
-      if (!account || !vault || !publicClient) return { message: "Connect your wallet and open your Stackday vault first." };
-      const v = validateBuiltTx(route, { account, vault, token: asset.token, amount });
+      if (!account || !vault || !receiver || !publicClient) return { message: "Connect your wallet and open your Stackday vault first." };
+      const v = validateBuiltTx(route, { account, vault: receiver, token: asset.token, amount, side });
       if (!v.ok) return { message: `That route failed a safety check (${v.reason}), so it was refused. Try another route.` };
       const oracle = await readOracle(publicClient, asset.feed);
-      const floor = checkOracleFloor({ minOut: BigInt(route.minOut), decimals: asset.decimals, amount, oracle, nowS: Math.floor(Date.now() / 1000) });
-      const refusal = oracleRefusal(floor);
+      const nowS = Math.floor(Date.now() / 1000);
+      const floor = selling
+        ? checkSellOracleFloor({ minOutUsdc: BigInt(route.minOut), decimals: asset.decimals, amount, oracle, nowS })
+        : checkOracleFloor({ minOut: BigInt(route.minOut), decimals: asset.decimals, amount, oracle, nowS });
+      const refusal = oracleRefusal(floor, side);
       if (refusal) return { message: refusal };
       return floor.status === "stale" ? "stale" : null;
     },
-    [account, vault, publicClient, asset.token, asset.feed, asset.decimals, amount],
+    [account, vault, receiver, publicClient, asset.token, asset.feed, asset.decimals, amount, side, selling],
   );
+
+  /** On a sell: how much the wallet must first take out of the vault (what it does not already hold). */
+  const neededFromVault = useCallback(async (): Promise<bigint> => {
+    if (!selling || !account || !publicClient) return 0n;
+    const held = await publicClient.readContract({ address: asset.token, abi: erc20Abi, functionName: "balanceOf", args: [account] });
+    return held >= amount ? 0n : amount - held;
+  }, [selling, account, publicClient, asset.token, amount]);
 
   /** Builds the picked route for this wallet and vault, checks it, and simulates it. Null when anything fails. */
   const buildAndCheck = useCallback(
@@ -145,7 +167,7 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
       const b = await getJson<{ ok: true; route: BuiltRoute }>("/api/routes/build", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ asset: asset.symbol, amount: amount.toString(), account, vault, provider: r.provider, tool: r.tool, payload: r.payload }),
+        body: JSON.stringify({ asset: asset.symbol, amount: amount.toString(), account, vault, provider: r.provider, tool: r.tool, payload: r.payload, side }),
       });
       if (!b.ok) {
         setNote(b.message);
@@ -157,10 +179,16 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
         setNote(refusal.message);
         return null;
       }
-      const { check } = await simulateRoute(publicClient, b.route);
+      let check: SimCheck;
+      if (selling) {
+        const fromVault = await neededFromVault().catch(() => null);
+        check = fromVault === null ? { ok: false, reason: "Your wallet balance could not be read. Try again." } : (await simulateSell(publicClient, b.route, vault, fromVault)).check;
+      } else {
+        check = (await simulateRoute(publicClient, b.route)).check;
+      }
       return { route: b.route, check, at, chainId, oracle: refusal === "stale" ? "stale" : "ok" };
     },
-    [account, vault, publicClient, asset.symbol, amount, chainId, preSign],
+    [account, vault, publicClient, asset.symbol, amount, chainId, preSign, side, selling, neededFromVault],
   );
 
   const pick = useCallback(
@@ -190,7 +218,7 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
     const blocked = sendBlocked(chainId);
     if (blocked) return fail(blocked);
     if (NETWORK.pilot?.paused) return fail("New deposits, borrows and buys are paused on this pilot. Claim, repay and withdraw still work.");
-    if (!address || !sameAddr(address, account) || !walletClient) return fail("Connect the wallet this buy is for.");
+    if (!address || !sameAddr(address, account) || !walletClient) return fail(`Connect the wallet this ${selling ? "sale" : "buy"} is for.`);
     let current = review;
     // Older than 30 seconds: build and check again, show the new numbers, and ask for another click.
     if (isStale(current.at, Date.now())) {
@@ -202,7 +230,7 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
       return;
     }
     if (!current.check.ok) return fail(current.check.reason);
-    if (current.chainId !== chainId || !sameAddr(current.route.account, account) || !sameAddr(current.route.vault, vault)) {
+    if (current.chainId !== chainId || !sameAddr(current.route.account, account) || !receiver || !sameAddr(current.route.vault, receiver)) {
       setReview(null);
       return fail("Your wallet or network changed since this route was checked. Pick the route again.");
     }
@@ -215,7 +243,7 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
     const finalCheck = async (route: BuiltRoute) => {
       if ((await walletClient.getChainId()) !== CHAIN_ID) throw new Error(wrongNetworkMessage());
       const signer = (await walletClient.getAddresses().catch(() => []))[0];
-      if (!signer || !sameAddr(signer, route.account) || !sameAddr(route.account, account) || !sameAddr(route.vault, vault)) {
+      if (!signer || !sameAddr(signer, route.account) || !sameAddr(route.account, account) || !receiver || !sameAddr(route.vault, receiver)) {
         throw new Error("Your wallet changed since this route was checked. Pick the route again.");
       }
       const refusal = await preSign(route);
@@ -226,16 +254,29 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
     try {
       const r = current.route;
       await finalCheck(r);
+      const fromVault = await neededFromVault();
+      const verb = selling ? "sell" : "buy";
       if (await canBatchAtomically(walletClient, account)) {
-        setTx({ busy: true, step: "Approve and buy in one signature" });
-        const { id } = await walletClient.sendCalls({ account, chain: CHAIN, forceAtomic: true, calls: [approveCall(r), swapCall(r)] });
+        setTx({ busy: true, step: selling ? "Move, approve and sell in one signature" : "Approve and buy in one signature" });
+        const calls = [...(fromVault > 0n ? [withdrawCall(vault, asset.token, fromVault, account)] : []), approveCall(r), swapCall(r)];
+        const { id } = await walletClient.sendCalls({ account, chain: CHAIN, forceAtomic: true, calls });
         const result = await walletClient.waitForCallsStatus({ id, timeout: 180_000 });
         for (const x of result.receipts ?? []) if (x.transactionHash) hashes.push(x.transactionHash);
-        if (result.status !== "success") throw new Error("The buy failed on-chain. Nothing in it was applied.");
+        if (result.status !== "success") throw new Error(`The ${verb} failed on-chain. Nothing in it was applied.`);
       } else {
-        const allowance = await publicClient.readContract({ address: USDC_BASE, abi: erc20Abi, functionName: "allowance", args: [account, r.spender] });
+        const total = fromVault > 0n ? 3 : 2;
+        let n = 0;
+        if (fromVault > 0n) {
+          setTx({ busy: true, step: `Step ${++n} of ${total}: move ${fmtAsset(fromVault, asset.decimals)} ${asset.symbol} from your vault to your wallet` });
+          const w = withdrawCall(vault, asset.token, fromVault, account);
+          const hw = await walletClient.writeContract({ account, chain: CHAIN, address: w.to, abi: w.abi, functionName: w.functionName, args: [...w.args] });
+          hashes.push(hw);
+          const rw = await publicClient.waitForTransactionReceipt({ hash: hw });
+          if (rw.status !== "success") throw new Error("Moving the stock out of your vault failed on-chain. Nothing was sold.");
+        }
+        const allowance = await publicClient.readContract({ address: spentToken(r), abi: erc20Abi, functionName: "allowance", args: [account, r.spender] });
         if (allowance !== BigInt(r.amountIn)) {
-          setTx({ busy: true, step: `Step 1 of 2: allow exactly ${fmtUsdc(amount)} USDC` });
+          setTx({ busy: true, step: `Step ${++n} of ${total}: allow exactly ${selling ? `${fmtAsset(amount, asset.decimals)} ${asset.symbol}` : `${fmtUsdc(amount)} USDC`}` });
           const a = approveCall(r);
           const h = await walletClient.writeContract({ account, chain: CHAIN, address: a.to, abi: a.abi, functionName: a.functionName, args: [...a.args] });
           hashes.push(h);
@@ -248,7 +289,7 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
           const fresh = await buildAndCheck(pickedRoute);
           if (!fresh || !fresh.check.ok || !sameAddr(fresh.route.spender, r.spender)) {
             setReview(fresh);
-            setTx({ busy: false, hashes, error: "The price moved while you approved, so the buy was stopped. Check the new numbers and confirm again." });
+            setTx({ busy: false, hashes, error: `The price moved while you approved, so the ${verb} was stopped. Check the new numbers and confirm again.` });
             return;
           }
           if (BigInt(fresh.route.minOut) < BigInt(r.minOut)) {
@@ -261,20 +302,28 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
           setReview(fresh);
         }
         await finalCheck(current.route);
-        setTx({ busy: true, step: "Step 2 of 2: buy" });
+        setTx({ busy: true, step: `Step ${total} of ${total}: ${verb}` });
         const s = swapCall(current.route);
         const h2 = await walletClient.sendTransaction({ account, chain: CHAIN, to: s.to, data: s.data, value: 0n });
         hashes.push(h2);
         const rc2 = await publicClient.waitForTransactionReceipt({ hash: h2 });
-        if (rc2.status !== "success") throw new Error("The buy failed on-chain. Your USDC stayed in your wallet.");
+        if (rc2.status !== "success")
+          throw new Error(selling ? `The sale failed on-chain. Your ${asset.symbol} is in your wallet; you can sell again or move it back to your vault.` : "The buy failed on-chain. Your USDC stayed in your wallet.");
       }
       await queryClient.invalidateQueries();
-      setTx({ busy: false, hash: hashes.at(-1), hashes, done: `Bought. At least ${fmtAsset(BigInt(current.route.minOut), asset.decimals)} ${asset.symbol} went to your vault.` });
+      setTx({
+        busy: false,
+        hash: hashes.at(-1),
+        hashes,
+        done: selling
+          ? `Sold. At least ${fmtUsdc(BigInt(current.route.minOut))} USDC went to your wallet.`
+          : `Bought. At least ${fmtAsset(BigInt(current.route.minOut), asset.decimals)} ${asset.symbol} went to your vault.`,
+      });
       onDone?.();
     } catch (e) {
       setTx({ busy: false, hashes, hash: hashes.at(-1), error: explainTxError(e) });
     }
-  }, [review, pickedRoute, account, vault, publicClient, chainId, address, walletClient, buildAndCheck, preSign, queryClient, amount, asset.decimals, asset.symbol, onDone]);
+  }, [review, pickedRoute, account, vault, receiver, publicClient, chainId, address, walletClient, buildAndCheck, preSign, neededFromVault, queryClient, amount, asset.decimals, asset.symbol, asset.token, onDone, selling]);
 
   if (!FEATURES.aggregatorBuys) return null;
 
@@ -284,14 +333,18 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
   return (
     <Card
       title="Pick a route"
-      tip="Several trading services quote your buy. You pick one and sign in your own wallet. The stock goes straight into your Stackday vault. Stackday takes no fee on these buys."
+      tip={
+        selling
+          ? "Several trading services quote your sale. You pick one and sign in your own wallet. The stock leaves your vault and the USDC goes to your wallet. Stackday takes no fee on these sales."
+          : "Several trading services quote your buy. You pick one and sign in your own wallet. The stock goes straight into your Stackday vault. Stackday takes no fee on these buys."
+      }
       action={
         <Button variant="secondary" size="sm" onClick={load} disabled={loading || !valid || tx.busy}>
           {loading ? "Loading" : "Refresh"}
         </Button>
       }
     >
-      {!valid && <Empty>Enter an amount from 1 to 10,000 USDC to see routes.</Empty>}
+      {!valid && <Empty>{selling ? "Enter an amount to sell to see routes." : "Enter an amount from 1 to 10,000 USDC to see routes."}</Empty>}
       {valid && loading && !list && (
         <div className="grid gap-2">
           <Skeleton className="h-14 rounded-xl" />
@@ -304,7 +357,7 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
       {list && (
         <>
           <p className="mb-2 text-xs text-muted">
-            {list.routes.length} routes for {fmtUsdc(amount)} USDC, quoted {age} s ago. Estimates include each service&apos;s own fees.
+            {list.routes.length} routes for {fmtIn(amount)}, quoted {age} s ago. Estimates include each service&apos;s own fees.
           </p>
           <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3" aria-label="Routes">
             {list.routes.map((r) => {
@@ -329,12 +382,11 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
                       </span>
                       {r.best && <Badge tone="grow">Best</Badge>}
                     </div>
-                    <div className="mt-1 text-[15px] font-semibold tabular-nums text-ink">
-                      {fmtAsset(out, asset.decimals)} {asset.symbol}
-                    </div>
+                    <div className="mt-1 text-[15px] font-semibold tabular-nums text-ink">{fmtOut(out)}</div>
                     <div className="mt-1 grid gap-0.5 text-[11px] tabular-nums text-muted">
                       <span>
-                        {r.valueUsdc ? `Worth about ${usd(BigInt(r.valueUsdc))}` : "Value not available"} · {usd(BigInt(r.rateUsdc))} per {asset.symbol}
+                        {selling ? "" : r.valueUsdc ? `Worth about ${usd(BigInt(r.valueUsdc))} · ` : "Value not available · "}
+                        {usd(BigInt(r.rateUsdc))} per {asset.symbol}
                       </span>
                       <span>
                         Network cost {gasLabel(r.gasUsd)}
@@ -368,13 +420,14 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
       {review && pickedRoute && (
         <div className="mt-4 border-t border-line-soft pt-3">
           <Row label="Who fills it">{filler(review.route)}</Row>
-          <Row label="Estimated">
-            {fmtAsset(BigInt(review.route.out), asset.decimals)} {asset.symbol}
+          <Row label="Estimated">{fmtOut(BigInt(review.route.out))}</Row>
+          <Row
+            label="You get at least"
+            tip={selling ? "If the price moves more than this allows, the trade fails and your stock stays put." : "If the price moves more than this allows, the trade fails and your USDC stays in your wallet."}
+          >
+            {fmtOut(BigInt(review.route.minOut))}
           </Row>
-          <Row label="You get at least" tip="If the price moves more than this allows, the trade fails and your USDC stays in your wallet.">
-            {fmtAsset(BigInt(review.route.minOut), asset.decimals)} {asset.symbol}
-          </Row>
-          <Row label="You pay">{fmtUsdc(amount)} USDC</Row>
+          <Row label={selling ? "You sell" : "You pay"}>{fmtIn(amount)}</Row>
           {review.route.feeLabel && (
             <Row label="Service fee">
               {review.route.feeLabel}
@@ -382,10 +435,13 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
             </Row>
           )}
           <Row label="Stackday fee">None</Row>
-          <Row label="Goes to">Your Stackday vault</Row>
-          <Row label="Approval">Exactly {fmtUsdc(amount)} USDC, to this route only</Row>
+          <Row label="Goes to">{selling ? "Your wallet, as USDC" : "Your Stackday vault"}</Row>
+          {selling && <Row label="From">Your Stackday vault first, then your wallet</Row>}
+          <Row label="Approval">Exactly {fmtIn(amount)}, to this route only</Row>
           {review.check.ok ? (
-            <p className="mt-2 text-xs text-grow">Checked before signing: your vault would receive {fmtAsset(review.check.received, asset.decimals)} {asset.symbol}.</p>
+            <p className="mt-2 text-xs text-grow">
+              Checked before signing: {selling ? `your wallet would receive ${fmtUsdc(review.check.received)} USDC.` : `your vault would receive ${fmtAsset(review.check.received, asset.decimals)} ${asset.symbol}.`}
+            </p>
           ) : (
             <div className="mt-2">
               <Notice tone="danger">{review.check.reason}</Notice>
@@ -393,18 +449,18 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
           )}
           {review.oracle === "stale" && (
             <p className="mt-2 text-xs text-warn">
-              The market is closed, so the last market price was used: the minimum must be worth at least 90% of what you pay at that price.
+              The market is closed, so the last market price was used: the minimum must be worth at least 90% of what you {selling ? "sell" : "pay"} at that price.
             </p>
           )}
           <p className="mt-2 text-xs text-muted">
-            Price from {reviewAge} s ago.{reviewAge > 30 ? " It will be refreshed before you sign." : ""} Stackday takes no fee on this buy.
+            Price from {reviewAge} s ago.{reviewAge > 30 ? " It will be refreshed before you sign." : ""} Stackday takes no fee on this {selling ? "sale" : "buy"}.
           </p>
           <Button className="mt-3 w-full" onClick={buy} disabled={tx.busy || checking || !review.check.ok}>
-            Buy in my wallet
+            {selling ? "Sell in my wallet" : "Buy in my wallet"}
           </Button>
         </div>
       )}
-      {valid && (!account || !vault) && list && <p className="mt-3 text-xs text-muted">Connect your wallet and open your vault to buy.</p>}
+      {valid && (!account || !vault) && list && <p className="mt-3 text-xs text-muted">Connect your wallet and open your vault to {selling ? "sell" : "buy"}.</p>}
       <TxStatus state={tx} />
     </Card>
   );
