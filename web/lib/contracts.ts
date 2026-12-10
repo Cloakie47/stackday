@@ -1,4 +1,4 @@
-import { checkFeeRecipient } from "./feeRecipient.ts";
+import { checkFeeRecipient, privateFeeRecipient } from "./feeRecipient.ts";
 import { CHAIN_ID, EXPLORER, FEATURES, NETWORK, deploymentProblem } from "./network.ts";
 
 export type Address = `0x${string}`;
@@ -46,7 +46,7 @@ export const FEE_RECIPIENT = checkFeeRecipient(d as Record<string, unknown>);
  * (privateFeeRecipient). Defaults to the fee wallet, as on testnet.
  */
 export const PRIVATE_FEE_RECIPIENT =
-  typeof d.privateFeeRecipient === "string" ? checkFeeRecipient({ ...(d as Record<string, unknown>), feeRecipient: d.privateFeeRecipient }) : FEE_RECIPIENT;
+  privateFeeRecipient(d as Record<string, unknown>) ?? FEE_RECIPIENT;
 /** "0.15%" style label for a fee in basis points. */
 export const feeLabel = (bps: bigint) => `${Number(bps) / 100}%`;
 /** Shortest payroll schedule the contract allows on this network, in seconds. */
