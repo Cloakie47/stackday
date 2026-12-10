@@ -885,7 +885,7 @@ export function CollateralBasket({
               value={shown(`${earnings.net < 0n ? "−" : "+"}$${fmtUsdc(earnings.net < 0n ? -earnings.net : earnings.net)}`)}
             />
           </div>
-          <p className="mt-3 text-xs text-muted">Estimate. Test tokens pay no dividends.</p>
+          <p className="mt-3 text-xs text-muted">{NETWORK.isMainnet ? "Estimate." : "Estimate. Test tokens pay no dividends."}</p>
         </Card>
       </div>
 

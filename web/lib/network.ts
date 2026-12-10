@@ -198,6 +198,6 @@ export const isHiddenRoute = (pathname: string, net: Network = NETWORK) =>
   hiddenRoutes(net).some((r) => pathname === r || pathname.startsWith(r + "/"));
 
 /** A viem transport over this network's RPC list (or one override, such as KEEPER_RPC_URL), for server clients. */
-export function transportFor(override?: string, options?: { timeout?: number; retryCount?: number }, net: Network = NETWORK): Transport {
+export function transportFor(override?: string, options?: { timeout?: number }, net: Network = NETWORK): Transport {
   return fallback(rpcUrlsFor(net, override).map((u) => http(u, options)));
 }

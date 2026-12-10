@@ -539,12 +539,17 @@ export function ChainSwitch({ block = false, compact = false }: { block?: boolea
   );
 }
 
+/** One line on what network this is and whether the money is real. */
+export const NETWORK_NOTICE = NETWORK.isMainnet
+  ? "Base mainnet pilot: real USDC and the real Apple token. Use small amounts. Not audited by a security firm."
+  : "Testnet. Mock tokens and prices, no real money.";
+
 /** Older full-width testnet strip. Pages now show the network chip and the footer line instead. */
 export function TestnetBanner() {
   const viewer = useViewer();
   return (
     <div className="border-b border-line-soft bg-warn-soft px-4 py-1.5 text-center text-xs font-medium text-warn">
-      Testnet. Mock tokens and prices, no real money.
+      {NETWORK_NOTICE}
       {viewer.readOnly && <strong> Read-only view of {shortAddr(viewer.address)}.</strong>}
     </div>
   );
@@ -555,7 +560,7 @@ export function SiteNotices({ className = "" }: { className?: string }) {
   return (
     <div className={cx("text-xs leading-4 text-muted", className)}>
       <div className="hidden justify-between gap-6 sm:flex">
-        <p>Testnet. Mock tokens and prices, no real money.</p>
+        <p>{NETWORK_NOTICE}</p>
         <p className="text-right">
           Not investment advice. Tokenized stocks are for eligible persons outside the US and carry no voting rights.{" "}
           <LearnMore href="/docs#notices">Full notices</LearnMore>
