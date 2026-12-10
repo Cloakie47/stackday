@@ -12,6 +12,9 @@ import { configured, db, json, needSignIn, notConfigured, sessionWallet } from "
  * GET  /api/gifts?ids=1,2,3   messages of those gifts where the signed-in wallet is sender or recipient
  * POST /api/gifts {id, message}  the signed-in sender of a pending gift attaches its note, once
  *
+ * Rows carry the chain id, so the testnet and mainnet sites can share one database: gift numbers
+ * start at 1 on each chain.
+ *
  * Both need the wallet-signature session. Without the account database they answer 503 and the
  * Gifts page simply shows no messages.
  */
@@ -60,7 +63,7 @@ export async function POST(request: Request) {
   const d = attachDecision(me, id, body.message, gift);
   if (!d.ok) return json({ error: d.error }, d.status);
 
-  const { error } = await db().from("gifts").insert(d.row);
+  const { error } = await db().from("gifts").insert({ ...d.row, chain_id: CHAIN.id });
   if (error?.code === "23505") return json({ error: "This gift already has a message." }, 409);
   if (error) return json({ error: "Could not save the message." }, 500);
   return json({ ok: true });

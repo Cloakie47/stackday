@@ -306,7 +306,7 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
           <p className="mb-2 text-xs text-muted">
             {list.routes.length} routes for {fmtUsdc(amount)} USDC, quoted {age} s ago. Estimates include each service&apos;s own fees.
           </p>
-          <ul className="grid gap-2" aria-label="Routes">
+          <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3" aria-label="Routes">
             {list.routes.map((r) => {
               const out = BigInt(r.out);
               const selected = r.id === picked;
@@ -318,27 +318,28 @@ export function RoutePicker({ asset, amount, vault, account, onDone }: Props) {
                     disabled={tx.busy || checking}
                     aria-pressed={selected}
                     className={cx(
-                      "w-full rounded-xl border px-3.5 py-3 text-left transition-colors",
+                      "h-full w-full rounded-xl border px-3 py-2.5 text-left transition-colors",
                       selected ? "border-brand bg-brand-soft" : "border-line hover:border-ink-soft",
                     )}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate text-[13px] font-semibold text-ink">
                         {r.toolName}
-                        {r.via && <span className="font-normal text-muted">via {r.via}</span>}
-                        {r.best && <Badge tone="grow">Best return</Badge>}
+                        {r.via && <span className="font-normal text-muted"> via {r.via}</span>}
                       </span>
-                      <span className="text-[13px] font-semibold tabular-nums text-ink">
-                        {fmtAsset(out, asset.decimals)} {asset.symbol}
-                      </span>
+                      {r.best && <Badge tone="grow">Best</Badge>}
                     </div>
-                    <div className="mt-1 flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs tabular-nums text-muted">
-                      <span>{r.valueUsdc ? `Worth about ${usd(BigInt(r.valueUsdc))}` : "Value not available"}</span>
+                    <div className="mt-1 text-[15px] font-semibold tabular-nums text-ink">
+                      {fmtAsset(out, asset.decimals)} {asset.symbol}
+                    </div>
+                    <div className="mt-1 grid gap-0.5 text-[11px] tabular-nums text-muted">
                       <span>
-                        {usd(BigInt(r.rateUsdc))} per {asset.symbol}
+                        {r.valueUsdc ? `Worth about ${usd(BigInt(r.valueUsdc))}` : "Value not available"} · {usd(BigInt(r.rateUsdc))} per {asset.symbol}
                       </span>
-                      <span>Network cost {gasLabel(r.gasUsd)}</span>
-                      {r.feeLabel && <span>{r.feeLabel} included</span>}
+                      <span>
+                        Network cost {gasLabel(r.gasUsd)}
+                        {r.feeLabel ? ` · ${r.feeLabel} included` : ""}
+                      </span>
                     </div>
                   </button>
                 </li>

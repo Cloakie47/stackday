@@ -234,7 +234,7 @@ export default function InvestPage() {
                     {amount > 0n && exchangeOut !== undefined && rate !== undefined
                       ? `≈ ${fmtAsset(exchangeOut, asset.decimals)} ${asset.symbol} at $${fmtPrice(rate)} on the testnet mock exchange. `
                       : amount > 0n && pos.price
-                        ? `≈ ${fmtAsset(assetForUsdc(amount, pos.price, asset.decimals), asset.decimals)} ${asset.symbol} at the testnet mock price. `
+                        ? `≈ ${fmtAsset(assetForUsdc(amount, pos.price, asset.decimals), asset.decimals)} ${asset.symbol} at ${NETWORK.isMainnet ? "the market price" : "the testnet mock price"}. `
                         : ""}
                     {ADDR.mockSwap && (
                       <>

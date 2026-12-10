@@ -333,4 +333,9 @@ create table if not exists gifts (
 create index if not exists gifts_recipient_idx on gifts (recipient);
 create index if not exists gifts_sender_idx on gifts (sender);
 alter table gifts enable row level security;
+-- The testnet and mainnet sites share this database and gift numbers start at 1 on each chain, so
+-- a note is keyed by chain and gift. Existing rows are testnet (Base Sepolia, 84532).
+alter table gifts add column if not exists chain_id integer not null default 84532;
+alter table gifts drop constraint if exists gifts_pkey;
+alter table gifts add primary key (chain_id, gift_id);
 -- No policies: only the server (service role) reads or writes it.
