@@ -1,17 +1,18 @@
 <article class="page" id="contracts" data-title="Contracts and addresses" data-section="For developers" data-keywords="contracts addresses deployment base sepolia payroll siprouter giftbox vaultfactory employeevault morpho market id lltv mocks sourcify functions">
   <p class="crumb">For developers</p>
   <h1>Contracts and addresses</h1>
-  <p class="lead">The thirteenth testnet deployment (November 19, 2026), with GiftBox and the mock sell desk added on November 25. Every address below is generated from <code>deployments/base-sepolia.json</code> when this site is built.</p>
+  <p class="lead">The fourteenth testnet deployment (December 2, 2026), with GiftBox, the mock sell desk and LimitOrders. Every address below is generated from <code>deployments/base-sepolia.json</code> when this site is built, except LimitOrders, which is in <code>deployments/base-sepolia-limit-orders.json</code>.</p>
 
   <div class="plain">
     {{PLAIN}}
-    <p>These are the exact programs Stackday runs on the Base Sepolia test network, and where to find them. Click an address to see it on the block explorer. The source code of the Stackday contracts is verified on Sourcify, so anyone can check that what runs is what is published.</p>
+    <p>These are the exact programs Stackday runs on the Base Sepolia test network, and where to find them. Click an address to see it on the block explorer. Once the founder verifies a deployment's source code on Sourcify, anyone can check that what runs is what is published.</p>
   </div>
 
   <h2>Stackday contracts (real, no owner)</h2>
   <!--@core-->
-  <p>Source verified on Sourcify: <code>https://repo.sourcify.dev/84532/ADDRESS</code>.</p>
-  <p>Not in this table yet: <strong>LimitOrders</strong> (src/LimitOrders.sol, limit buys, limit sells and take profit). It is built but not deployed; the founder deploys it with the next redeploy using <code>script/DeployLimitOrders.s.sol</code>, which writes its address to a separate file that <code>web/scripts/gen-abis.py</code> merges into the app. No owner and no fee.</p>
+  <div class="table-wrap"><table><thead><tr><th>Contract</th><th>What it does</th><th>Address</th></tr></thead><tbody><tr><td>LimitOrders</td><td>Limit buys, limit sells and take profit; no owner, no fee, no price age limit on testnet (limitOrdersMaxPriceAge 0)</td><td><a class="addr" href="https://sepolia.basescan.org/address/0x13813A504c1861D2c8ca23Df2ed31083902073FC" rel="noopener" target="_blank">0x13813A504c1861D2c8ca23Df2ed31083902073FC</a></td></tr></tbody></table></div>
+  <p>LimitOrders was deployed with <code>script/DeployLimitOrders.s.sol</code>, which writes its address to <code>deployments/base-sepolia-limit-orders.json</code>; <code>web/scripts/gen-abis.py</code> merges it into the app.</p>
+  <p>Source code can be checked on Sourcify once each contract is verified (the founder verifies every deployment): <code>https://repo.sourcify.dev/84532/ADDRESS</code>.</p>
 
   <h2>Existing protocols used as they are</h2>
   <!--@external-->
@@ -69,8 +70,8 @@
 
   <h2>Fixed settings</h2>
   <!--@fees-->
-  <p>These are the live testnet values. The next deployment (founder only, plan in docs/REDEPLOY-PLAN.md) sets the recurring buy fee to 10 bps (0.1%) and the borrow and earn fees to 0. The 0.1% private payroll fee is not a contract setting: the app collects it (web/lib/payrollFee.ts).</p>
+  <p>These are the live testnet values. The 0.1% private payroll fee is not a contract setting: the app collects it (web/lib/payrollFee.ts).</p>
 
   <h2>Deploying your own copy</h2>
-  <p>Never overwrite the official <code>deployments/base-sepolia.json</code>. To deploy a copy for testing, set <code>DEPLOYMENTS_FILE=deployments/local-yourname.json</code> and run <code>forge script script/Deploy.s.sol --rpc-url base_sepolia --broadcast --slow --gas-estimate-multiplier 150</code> with a test-only wallet. It needs about 36 test USDC to fund the markets and a little test ETH. Scripts that touch Morpho need a gas margin, because simulations see no interest accrual.</p>
+  <p>Never overwrite the official <code>deployments/base-sepolia.json</code>. To deploy a copy for testing, set <code>DEPLOYMENTS_FILE=deployments/local-yourname.json</code> and run <code>forge script script/Deploy.s.sol --rpc-url base_sepolia --broadcast --slow --gas-estimate-multiplier 150</code> with a test-only wallet. It needs about 18 test USDC to fund the markets (2 for each of the 9, the MARKET_LIQUIDITY_USDC default) and a little test ETH. Scripts that touch Morpho need a gas margin, because simulations see no interest accrual.</p>
 </article>

@@ -1,26 +1,26 @@
-<article class="page" id="fees" data-title="Fees" data-section="Trust and safety" data-keywords="fee fees cost bps recurring buy private payroll fairblock borrow earn revenue subscription immutable redeploy">
+<article class="page" id="fees" data-title="Fees" data-section="Trust and safety" data-keywords="fee fees cost bps recurring buy private payroll fairblock borrow earn revenue subscription immutable">
   <p class="crumb">Trust and safety</p>
   <h1>Fees</h1>
-  <p class="lead">Two small fees: 0.1% on recurring buys and 0.1% on private payroll, paid by the business. No fee on borrowing or earning. The recurring, borrow and earn rates are fixed in the contracts, so they change with the next testnet deployment; until then the live testnet charges 0.15% on recurring buys, 0.1% a year on loans and 0.1% a year on earning. No fee is ever taken from your salary, your vault or your collateral.</p>
+  <p class="lead">Two small fees: 0.1% on recurring buys and 0.1% on private payroll, paid by the business. No fee on borrowing or earning. The recurring, borrow and earn rates are fixed in the contracts, and the live testnet contracts charge exactly these since the fourteenth deployment (December 2, 2026). No fee is ever taken from your salary, your vault or your collateral.</p>
 
   <div class="plain">
     {{PLAIN}}
     <p>Buying once is free. A recurring buy costs 0.1% of what it buys: 10 cents on $100. A business that pays salaries privately pays 0.1% of that private payroll on top, so every employee still receives their full pay. Borrowing and earning interest carry no Stackday fee.</p>
     <p>Gifts, private deposits, withdrawals and collecting your pay are free (you only pay the network's own small gas fee).</p>
-    <p>The private payroll fee is collected by the app, so it starts with this release. The live test network still runs the older contracts until the founder redeploys them, so for now it charges 0.15% on recurring buys, 0.1% a year on loans and 0.1% a year on earning. The screens read the fees from the contracts, so they always show what is really charged.</p>
+    <p>The private payroll fee is collected by the app. The screens read the fees from the contracts, so they always show what is really charged.</p>
   </div>
 
   <h2>The fees</h2>
   <div class="table-wrap"><table>
-    <thead><tr><th>Fee</th><th class="num">From the next deployment</th><th class="num">Live testnet now</th><th>When it is taken</th><th>Where in the code</th></tr></thead>
+    <thead><tr><th>Fee</th><th class="num">Rate</th><th>When it is taken</th><th>Where in the code</th></tr></thead>
     <tbody>
-      <tr><td>Recurring buy</td><td class="num">0.1%</td><td class="num">0.15%</td><td>On the USDC a recurring plan puts into an asset: an every-payday plan or a recurring buy. One-time buys are free.</td><td>Payroll, SipRouter</td></tr>
-      <tr><td>Private payroll</td><td class="num">0.1%</td><td class="num">0.1% (in the app, from this release)</td><td>Paid by the business, on top of salaries, on what a payday actually paid privately. Employees receive their full pay. One encrypted Fairblock transfer per payday, after the salaries, to Stackday's own Fairblock account, so the fee amount stays private too. Rounded up to the next whole cent. If it cannot be paid yet, it is kept as unpaid and collected with a later payday; it never blocks pay.</td><td>Collected by the app, not a contract: web/lib/payrollFee.ts</td></tr>
-      <tr><td>Borrow</td><td class="num">None</td><td class="num">0.1% a year</td><td>Live testnet only: builds up by the second on the amount owed, paid on repayment before the loan. If a loan is liquidated instead, the unpaid fee is dropped.</td><td>EmployeeVault, set in VaultFactory</td></tr>
-      <tr><td>Earn</td><td class="num">None</td><td class="num">0.1% a year</td><td>Live testnet only: on USDC earning interest, taken only out of the interest when you stop earning. If interest is lower, the fee is only the interest.</td><td>EmployeeVault, set in VaultFactory</td></tr>
+      <tr><td>Recurring buy</td><td class="num">0.1%</td><td>On the USDC a recurring plan puts into an asset: an every-payday plan or a recurring buy. One-time buys are free.</td><td>Payroll, SipRouter</td></tr>
+      <tr><td>Private payroll</td><td class="num">0.1%</td><td>Paid by the business, on top of salaries, on what a payday actually paid privately. Employees receive their full pay. One encrypted Fairblock transfer per payday, after the salaries, to Stackday's own Fairblock account, so the fee amount stays private too. Rounded up to the next whole cent. If it cannot be paid yet, it is kept as unpaid and collected with a later payday; it never blocks pay. On testnet the fee wallet has a Fairblock account, so the fee can be received.</td><td>Collected by the app, not a contract: web/lib/payrollFee.ts</td></tr>
+      <tr><td>Borrow</td><td class="num">None</td><td>Not charged: set to 0 on the live testnet.</td><td>EmployeeVault, set in VaultFactory</td></tr>
+      <tr><td>Earn</td><td class="num">None</td><td>Not charged: set to 0 on the live testnet.</td><td>EmployeeVault, set in VaultFactory</td></tr>
     </tbody>
   </table></div>
-  <p>The redeploy plan is in docs/REDEPLOY-PLAN.md in the code repository; only the founder runs it. Every fee is visible on the screen (and on chat cards) before you confirm. Morpho's interest on a loan goes to Morpho's lenders, not to Stackday.</p>
+  <p>Every fee is visible on the screen (and on chat cards) before you confirm. Morpho's interest on a loan goes to Morpho's lenders, not to Stackday.</p>
 
   <h2>The rules every fee follows</h2>
   <ul>
@@ -34,7 +34,7 @@
 
   <h2>Values on the testnet deployment</h2>
   <!--@fees-->
-  <p>These are the values the live testnet contracts charge today. The next deployment sets the recurring buy fee to 10 bps (0.1%) and the borrow and earn fees to 0. On testnet the fee wallet is the demo wallet.</p>
+  <p>These are the values the live testnet contracts charge today, read from the fourteenth deployment (December 2, 2026). On testnet the fee wallet is the demo wallet.</p>
 
   <h2>Planned, not built</h2>
   <ul>

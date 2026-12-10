@@ -1,15 +1,15 @@
 <article class="page" id="keeper-api" data-title="Trigger bot and API routes" data-section="For developers" data-keywords="keeper trigger bot cron vercel api routes endpoints session nonce sign-in siwe rate limit secrets">
   <p class="crumb">For developers</p>
   <h1>Trigger bot and API routes</h1>
-  <p class="lead">A small bot presses the buttons the contracts already let anyone press: due paydays, due recurring buys and expired gift refunds. The API routes handle sign-in, accounts, chat, gifts and research, and the site keeps working when they are switched off.</p>
+  <p class="lead">A small bot presses the buttons the contracts already let anyone press: due paydays, due recurring buys, due limit orders and take profits, and expired gift refunds. The API routes handle sign-in, accounts, chat, gifts and research, and the site keeps working when they are switched off.</p>
 
   <div class="plain">
     {{PLAIN}}
-    <p>Blockchains do not act on their own: someone has to send a transaction to make a scheduled payday or a weekly buy happen. Stackday's trigger bot does that once each weekday. It cannot change what you set up and it holds none of your money; its wallet only pays the network fee.</p>
+    <p>Blockchains do not act on their own: someone has to send a transaction to make a scheduled payday or a weekly buy happen. Stackday's trigger bot does that every 15 minutes. It cannot change what you set up and it holds none of your money; its wallet only pays the network fee.</p>
   </div>
 
   <h2>The trigger bot</h2>
-  <p><code>GET /api/keeper</code> runs on a Vercel cron at <strong>16:00 UTC, Monday to Friday</strong> (<code>0 16 * * 1-5</code>), which is 11:00 New York time in winter, matching the slot recurring buys are set to.</p>
+  <p><code>GET /api/keeper</code> runs on a Vercel cron at <strong>16:00 UTC, Monday to Friday</strong> (<code>0 16 * * 1-5</code>), which is 11:00 New York time in winter, matching the slot recurring buys are set to. A GitHub Actions workflow also calls it every 15 minutes, so limit orders and take profits run within minutes (see All cron jobs below).</p>
   <figure class="diagram">
     <div class="diagram-frame">
       <svg viewBox="0 0 480 486" width="480" role="img" aria-label="One trigger bot run. The Vercel cron calls the keeper route with the shared secret. Step one: due payroll schedules, skipped when paused, not due or underfunded, otherwise runSchedule. Step two: gift boxes, reading up to 1000 newest boxes in chunks of 100, and refundExpired for pending boxes past expiry. Step three: recurring buys registered in the database, up to 500 rows, skipped when not due, finished or the wallet has no USDC, otherwise executePlan. Every transaction is simulated first, never retried, and a run sends at most 25 transactions.">
@@ -54,7 +54,7 @@
   <ul>
     <li><strong>Secrets</strong> (names only): <code>CRON_SECRET</code> (at least 16 characters, compared in constant time), optional <code>KEEPER_SECRET</code> (at least 16 characters; opens only <code>/api/keeper</code>, for the GitHub workflow), <code>KEEPER_PRIVATE_KEY</code> (a gas-only wallet), optional <code>KEEPER_RPC_URL</code>. Recurring buys also need the database settings and the <code>recurring_plans</code> table.</li>
     <li><strong>Registering a plan</strong>: saving a recurring buy calls <code>POST /api/keeper/register</code> with the wallet and asset. No sign-in is needed, because the route checks that the plan really exists on chain.</li>
-    <li>Only the founder's Vercel project runs this cron, and only once <code>CRON_SECRET</code> and <code>KEEPER_PRIVATE_KEY</code> are set there. Without them nothing runs automatically, and due items wait until someone presses the button in the app.</li>
+    <li>Only the founder's Vercel project runs this cron. The keeper is on: <code>KEEPER_SECRET</code> is set in Vercel and in GitHub, and a manual run of the GitHub workflow returned HTTP 200. Without the secrets nothing runs automatically, and due items wait until someone presses the button in the app.</li>
   </ul>
 
   <h2>All cron jobs</h2>
@@ -62,7 +62,7 @@
     <thead><tr><th>Path</th><th>Schedule (UTC)</th><th>What it does</th></tr></thead>
     <tbody>
       <tr><td><code>/api/keeper</code></td><td><code>0 16 * * 1-5</code></td><td>Trigger bot</td></tr>
-      <tr><td><code>/api/keeper</code> (GitHub Actions, <code>.github/workflows/keeper.yml</code>)</td><td><code>7,22,37,52 * * * *</code></td><td>Same trigger bot every 15 minutes, so limit orders and take profits run within minutes. Does nothing until the founder adds the KEEPER_URL and KEEPER_SECRET repository secrets (KEEPER_SECRET opens only this route)</td></tr>
+      <tr><td><code>/api/keeper</code> (GitHub Actions, <code>.github/workflows/keeper.yml</code>)</td><td><code>7,22,37,52 * * * *</code></td><td>Same trigger bot every 15 minutes, so limit orders and take profits run within minutes. On: the repository secrets are set (KEEPER_SECRET opens only this route)</td></tr>
       <tr><td><code>/api/research/run</code></td><td><code>30 22 * * 1-5</code></td><td>Daily research note after the US close</td></tr>
       <tr><td><code>/api/research/weekly/run?slot=1</code> to <code>10</code></td><td>Mondays, hourly 12:00 to 21:00</td><td>Weekly report, one step per call</td></tr>
       <tr><td><code>/api/research/scores/run</code></td><td><code>0 23 * * 1-5</code></td><td>Scores daily notes after 1 and 5 trading days</td></tr>

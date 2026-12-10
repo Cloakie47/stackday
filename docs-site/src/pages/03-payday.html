@@ -16,14 +16,14 @@
     <li><div><h4>Add the team</h4><p>Find people by Stackday ID, name or wallet address. They accept the invite. Salaries typed into the team list are stored in the optional account database, not on chain.</p></div></li>
     <li><div><h4>Pay once, or start a schedule</h4><p>Pay everyone now, or start a schedule: daily, weekly, every 2 weeks or monthly (30 days). A schedule pays from the treasury while it has money. It can be paused and resumed; resuming gives no back pay for the paused time.</p></div></li>
   </ol>
-  <p>A schedule does not pay itself. When a payday is due, someone has to press the button. Anyone may do it (the contract only lets it pay the amounts the employer set), and Stackday's <a href="#keeper-api">trigger bot</a> presses it on weekdays at 16:00 UTC once its keys are set on the hosting side. Each press pays one payday. If the treasury is short, the payday waits until it is topped up.</p>
+  <p>A schedule does not pay itself. When a payday is due, someone has to press the button. Anyone may do it (the contract only lets it pay the amounts the employer set), and Stackday's <a href="#keeper-api">trigger bot</a> presses it every 15 minutes and on weekdays at 16:00 UTC. Each press pays one payday. If the treasury is short, the payday waits until it is topped up.</p>
 
   <h2>How it works for a team member</h2>
   <p>On the Payday page you see salary waiting to be claimed. Claiming sends it to <strong>any wallet you choose</strong>. Before you claim, one split picker asks how much to invest:</p>
   <ul>
     <li><strong>None, 10%, 20% or a custom share</strong> of this payday.</li>
     <li>Spread across <strong>up to 6 assets</strong>, evenly or adjusted per asset.</li>
-    <li><strong>Just this time</strong> (free) or <strong>as a plan for every payday</strong> (the recurring buy fee applies to the invested part only: 0.1% from the next deployment, 0.15% on the live testnet until then; salary paid out is never charged).</li>
+    <li><strong>Just this time</strong> (free) or <strong>as a plan for every payday</strong> (the recurring buy fee, 0.1%, applies to the invested part only; salary paid out is never charged).</li>
   </ul>
 
   <figure class="diagram">
@@ -71,7 +71,7 @@
   <ul>
     <li>The Payroll contract creates your vault the first time you invest (the address is fixed in advance for every wallet).</li>
     <li>For each asset it buys <em>share x salary</em> worth at the price feed, with price protection, and puts the result into your vault as <strong>free</strong> (not locked) assets.</li>
-    <li>It records Total invested on chain, which the Portfolio page shows next to what your holdings are worth now.</li>
+    <li>It records Total invested on chain (the USDC put into each asset).</li>
     <li>If your <a href="#borrow-the-emergency-rule">emergency rule</a> is on and your loan is close to its limit, the whole share goes into the rule's asset and is locked instead.</li>
   </ul>
 

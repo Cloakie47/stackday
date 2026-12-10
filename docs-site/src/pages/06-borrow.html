@@ -18,7 +18,7 @@
 
   <figure class="diagram">
     <div class="diagram-frame wide">
-      <svg viewBox="0 0 640 300" width="640" role="img" aria-label="Where your money sits when you borrow. Buys go from your wallet into the free part of your vault. You lock free assets into the Morpho market as collateral. Morpho lends USDC from its lenders to your wallet. You repay from your wallet: any Stackday borrow fee first (none from the next deployment), then the loan. Unlock and withdraw bring assets back.">
+      <svg viewBox="0 0 640 300" width="640" role="img" aria-label="Where your money sits when you borrow. Buys go from your wallet into the free part of your vault. You lock free assets into the Morpho market as collateral. Morpho lends USDC from its lenders to your wallet. You repay from your wallet: any Stackday borrow fee first (none on the live testnet), then the loan. Unlock and withdraw bring assets back.">
         <rect class="d-box" x="16" y="58" width="150" height="112" rx="10"/>
         <text class="d-t" x="91" y="98" text-anchor="middle">Your wallet</text>
         <text class="d-s" x="91" y="118" text-anchor="middle">holds your USDC</text>
@@ -106,7 +106,7 @@
   </figure>
 
   <h3>What it costs</h3>
-  <p>Borrowing is shown as one <strong>Borrow APY</strong>: Morpho's interest, which compounds every second, plus any Stackday borrow fee the deployed contracts charge. There is no Stackday borrow fee from the next deployment. Until that redeploy the live testnet charges 0.1% a year: it builds up by the second on the amount you owe, you receive the full amount you borrow, and the fee is paid when you repay, before the loan itself. If a loan ends in liquidation instead, the unpaid fee is dropped. The page reads the fee from the contract, so it shows whatever is deployed. See <a href="#fees">Fees</a>.</p>
+  <p>Borrowing is shown as one <strong>Borrow APY</strong>: Morpho's interest, which compounds every second, plus any Stackday borrow fee the deployed contracts charge. There is no Stackday borrow fee: the live testnet contracts set it to 0, so the Borrow APY is Morpho's interest alone and you receive the full amount you borrow. The page reads the fee from the contract, so it shows whatever is deployed. See <a href="#fees">Fees</a>.</p>
 
   <h3>Repaying and taking assets out</h3>
   <ul>
@@ -149,11 +149,11 @@
     </div>
     <figcaption><b>The rule only acts when a salary is claimed.</b> It is not automatic protection between paydays. The share used is the larger of your normal plan share and the rule's share, and all of it is locked.</figcaption>
   </figure>
-  <p>It has been shown on testnet: in the judges' sequence a 30% price drop took a loan's health to 1.45, the next payday's emergency share added collateral, and health went back up to 3.53. The transactions are listed in the repository README.</p>
+  <p>It has been shown on testnet: in the judges' sequence a 30% price drop took a loan's health to 1.46, the next payday's emergency share added collateral, and health went back up to 3.54 (run on the current contracts, December 2, 2026). The transactions are listed in the repository README.</p>
 
   <h2>Edge cases and limits</h2>
   <ul>
-    <li><strong>Small testnet markets.</strong> Each test Morpho market was funded with about 4 test USDC, so demo loans must be small. Larger borrows are refused until the founder tops the markets up.</li>
+    <li><strong>Small testnet markets.</strong> Each test Morpho market was funded with about 2 test USDC, so demo loans must be small. Larger borrows are refused until the founder tops the markets up.</li>
     <li><strong>Invest-only assets cannot be locked.</strong> Tesla, Amazon, Microsoft, Strategy, AMD and the Treasuries token have no Morpho market. You can buy, hold and withdraw them, never borrow against them.</li>
     <li><strong>Prices can jump.</strong> Stock prices can gap after a weekend or overnight. A liquidation on Morpho's stock markets costs about 12.7% of the part sold.</li>
     <li><strong>Paused tokens.</strong> The real stock tokens have an issuer who can pause transfers. During a pause you can still repay, but you cannot add or remove collateral. The judges' sequence tested this on testnet.</li>

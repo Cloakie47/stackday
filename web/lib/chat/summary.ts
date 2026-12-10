@@ -46,7 +46,7 @@ export function earningText(s: Snapshot): string {
   if (!s.hasVault || !e || e.balance === 0n) return "Earning interest: nothing earning right now.";
   const interest = e.balance > e.principal ? e.balance - e.principal : 0n;
   const fee = e.feeOwed < interest ? e.feeOwed : interest;
-  return `Earning interest (MOCK venue on testnet): ${usd(e.balance)} now, of which ${usd(e.principal)} put in and ${usd(interest)} interest so far. Stackday earn fee owed: ${usd(fee)}, taken only from the interest. Taking it all back now gives about ${usd(e.balance - fee)}.`;
+  return `Earning interest (MOCK venue on testnet): ${usd(e.balance)} now, of which ${usd(e.principal)} put in and ${usd(interest)} interest so far. ${fee > 0n ? `Stackday earn fee owed: ${usd(fee)}, taken only from the interest. ` : ""}Taking it all back now gives about ${usd(e.balance - fee)}.`;
 }
 
 const usd = (v: bigint) => `${fmtUsdc(v)} USDC`;
@@ -71,7 +71,7 @@ export function portfolioText(s: Snapshot): string {
     owed += h.debt + h.fee;
     const parts = [`${h.asset.symbol} (${h.asset.name}): vault ${fmtAsset(h.idle, h.asset.decimals)} free, ${fmtAsset(h.collateral, h.asset.decimals)} locked, worth ${usd(value)}`];
     if (h.wallet > 0n) parts.push(`${fmtAsset(h.wallet, h.asset.decimals)} in the wallet (not in the vault)`);
-    if (h.debt > 0n) parts.push(`loan ${usd(h.debt)} plus ${usd(h.fee)} Stackday fee, health ${fmtHealth(h.health)}`);
+    if (h.debt > 0n) parts.push(`loan ${usd(h.debt)}${h.fee > 0n ? ` plus ${usd(h.fee)} Stackday fee` : ""}, health ${fmtHealth(h.health)}`);
     if (h.recurring) parts.push(`recurring buy ${usd(h.recurring.usdcPerBuy)} ${intervalLabel(h.recurring.interval).toLowerCase()}`);
     lines.push(`- ${parts.join("; ")}.`);
   }
@@ -91,7 +91,7 @@ export function loanText(s: Snapshot, symbol: string): string {
   }
   const liqPrice = h.price && h.maxDebt > 0n ? (h.price * h.debt) / h.maxDebt : undefined;
   return [
-    `Loan against ${h.asset.name}: ${usd(h.debt)} owed to the lending market, plus ${usd(h.fee)} Stackday borrow fee (paid first on repayment).`,
+    `Loan against ${h.asset.name}: ${usd(h.debt)} owed to the lending market${h.fee > 0n ? `, plus ${usd(h.fee)} Stackday borrow fee (paid first on repayment)` : ""}.`,
     `Health ${fmtHealth(h.health)} (1.00 is the liquidation line). It survives about a ${h.health ? dropOf(h.health) : 0}% price fall.`,
     `Borrow limit at the vault cap: ${usd(limit)}, ${limit > 0n ? Number((h.debt * 100n) / limit) : 0}% used.`,
     liqPrice ? `Liquidation price: $${fmtPrice(liqPrice)} per ${h.asset.symbol} (now $${fmtPrice(h.price)}).` : "",

@@ -633,7 +633,10 @@ function borrow(params: { asset: string; usdc: string; risk: "low" | "mid" | "hi
         { label: "Liquidation price", value: `$${fmtPrice(liquidationPrice)} per ${a.symbol} (now $${fmtPrice(pos.price)}, a ${dropPct}% fall)` },
         ...(raiseCap ? [{ label: "Vault safety cap", value: "Raised to 65% (your High risk choice)" }] : []),
       ],
-      fee: `${fmtPct((ctx.fees ?? FILE_FEES).borrow)} a year on the loan, paid when you repay. You receive the full amount. The lending market also charges variable interest.`,
+      fee:
+        (ctx.fees ?? FILE_FEES).borrow > 0n
+          ? `${fmtPct((ctx.fees ?? FILE_FEES).borrow)} a year on the loan, paid when you repay. You receive the full amount. The lending market also charges variable interest.`
+          : `No ${BRAND.name} fee. You receive the full amount. The lending market charges its own variable interest.`,
       receiverLabel: "USDC goes to your wallet",
       notes: ["If prices fall far enough, part of the collateral can be sold to repay the loan. Not investment advice."],
       calls: vaultBatch(vault, steps, `Borrow ${usd(usdc)} against your ${a.name}`),
@@ -693,10 +696,13 @@ function repay(params: { asset: string; usdc: string; all: boolean }, ctx: Build
       rows: [
         { label: "You pay", value: `${all ? "about " : ""}${usd(total)} from your wallet` },
         { label: "Owed now", value: usd(owed) },
-        { label: `${BRAND.name} fee owed`, value: `${usd(fees)} (paid first)` },
+        ...(fees > 0n ? [{ label: `${BRAND.name} fee owed`, value: `${usd(fees)} (paid first)` }] : []),
         { label: "Owed after", value: all ? "0 USDC" : usd(owed > total ? owed - total : 0n) },
       ],
-      fee: `${fmtPct((ctx.fees ?? FILE_FEES).borrow)} a year on the loan, built up so far and paid first. Included above.`,
+      fee:
+        fees > 0n || (ctx.fees ?? FILE_FEES).borrow > 0n
+          ? `${fmtPct((ctx.fees ?? FILE_FEES).borrow)} a year on the loan, built up so far and paid first. Included above.`
+          : `No ${BRAND.name} fee.`,
       receiverLabel: "Paid from your wallet into your own vault's loan",
       notes: all ? ["Repaying all also covers interest that builds up until the transaction lands."] : [],
       calls: vaultBatch(ctx.vault, steps, all ? "Repay every loan" : "Repay your loans"),
@@ -961,7 +967,7 @@ function earn(params: { usdc: string }, ctx: BuildContext): BuildResult {
         ...(fromWallet > 0n ? [{ label: "From your wallet", value: usd(fromWallet) }] : []),
         { label: "Earning after", value: `about ${usd(now + amount)}` },
       ],
-      fee: `${fmtPct((ctx.fees ?? FILE_FEES).earn)} a year of the amount earning, taken only out of the interest.`,
+      fee: (ctx.fees ?? FILE_FEES).earn > 0n ? `${fmtPct((ctx.fees ?? FILE_FEES).earn)} a year of the amount earning, taken only out of the interest.` : `No ${BRAND.name} fee.`,
       receiverLabel: "Stays in your own vault's name, controlled only by your wallet",
       notes: ["Testnet: a MOCK interest venue stands in for a Morpho vault.", "Interest is variable and not guaranteed. You can take it back any time."],
       calls,
@@ -998,10 +1004,13 @@ function stopEarning(params: { usdc: string }, ctx: BuildContext): BuildResult {
         { label: "You get", value: `${all ? "about " : ""}${usd(amount)} to your wallet` },
         { label: "Earning now", value: usd(e.balance) },
         { label: "Interest so far", value: usd(interest) },
-        { label: `${BRAND.name} fee`, value: `${usd(fee)}, only out of the interest` },
+        ...(fee > 0n ? [{ label: `${BRAND.name} fee`, value: `${usd(fee)}, only out of the interest` }] : []),
         ...(all ? [] : [{ label: "Still earning after", value: `about ${usd(available - amount)}` }]),
       ],
-      fee: `${fmtPct((ctx.fees ?? FILE_FEES).earn)} a year of the amount earning, taken only out of the interest. Included above.`,
+      fee:
+        fee > 0n || (ctx.fees ?? FILE_FEES).earn > 0n
+          ? `${fmtPct((ctx.fees ?? FILE_FEES).earn)} a year of the amount earning, taken only out of the interest. Included above.`
+          : `No ${BRAND.name} fee.`,
       receiverLabel: "Goes to your wallet",
       notes: all ? ["Interest keeps building until the transaction lands, so you may get a little more."] : [],
       calls: [{ label: all ? "Take all earning USDC back" : "Take earning USDC back", address: ctx.vault, abi: vaultAbi, functionName: "stopEarning", args: [all ? MAX_UINT : amount, ctx.me] }],
