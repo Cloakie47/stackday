@@ -2,6 +2,7 @@ import { createPublicClient, createWalletClient, erc20Abi, type Address } from "
 import { privateKeyToAccount } from "viem/accounts";
 import { CHAIN, FEATURES, transportFor } from "@/lib/network";
 import { giftBoxAbi, limitOrdersAbi, payrollAbi, routerAbi } from "@/lib/abis";
+import { withSuffix } from "@/lib/builderCode";
 import { ADDR, GIFT_BOX, LIMIT_ORDERS } from "@/lib/contracts";
 import { toOrder } from "@/lib/orders";
 import { configured, db, json } from "@/lib/server/backend";
@@ -46,7 +47,7 @@ export async function GET(request: Request) {
   async function send(kind: Tx["kind"], id: string, call: Parameters<typeof pub.simulateContract>[0]) {
     if (sent.length >= MAX_TX_PER_RUN) return skip("run-limit");
     try {
-      const { request: req } = await pub.simulateContract({ ...call, account });
+      const { request: req } = await pub.simulateContract({ ...call, account, ...withSuffix() }); // Base Builder Code, if set: the request carries it into the send
       const hash = await wallet.writeContract(req);
       await pub.waitForTransactionReceipt({ hash });
       sent.push({ kind, id, hash });
