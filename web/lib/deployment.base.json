@@ -168,6 +168,7 @@
   "network": "base",
   "payroll": "0x368CdfcC5D7A3B7C371eD8b8615D65240839FcfE",
   "priceAdapter": "0xdD7e9b87236E3d6582127205CBDE1910Db574037",
+  "privateFeeRecipient": "0xC0F2c3CDd7D11FC9eC388ff2B2F57d81A38190df",
   "sipFeeBps": 10,
   "swapAdapter": "0xfc889f5AC46c08D7e0Eac7D16093F7f3305Bf06A",
   "usdc": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
