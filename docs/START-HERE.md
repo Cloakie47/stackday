@@ -65,6 +65,8 @@ What is real and what is mocked on testnet:
 - Real: our own contracts (Payroll, SipRouter, VaultFactory, the vaults, GiftBox, the adapters), the Morpho markets (Morpho's own contract on Base Sepolia, 0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb, with markets Stackday created and funded), Circle test USDC, and Fairblock confidential transfers for private pay.
 - Mocked and labelled as such (src/mocks/Mocks.sol): the asset tokens (MockStockToken, testnet stand-ins for the Coinbase tokenized stocks, the S&P 500 and Treasury fund tokens, gold, cbBTC and WETH), their prices (MockPriceFeed, set by the demo wallet), the exchange for buys (MockSwapAdapter; the real SlipstreamSwapAdapter is for mainnet only), the sell desk (MockSellDesk, testnet selling) and the interest venue (MockYieldVault). The mocks pay no dividends.
 
+Mainnet buys (branch gg/aggregation, December 10, 2026, not merged, web only): on Base mainnet a one-time buy can go through an aggregator route the person picks (LI.FI, KyberSwap, Velora) and a recurring buy can be a CoW Protocol order from the person's wallet, both delivered into the vault. Both are off by default and switched on at build time (NEXT_PUBLIC_AGGREGATOR_BUYS, NEXT_PUBLIC_COW_RECURRING) after the founder approves. Proven on a mainnet copy and with simulations only; not yet tried with a real wallet. Audit: docs/audits/2026-12-10-aggregation/redteam.md.
+
 ## 4. What is not built
 
 - The Themes weekly live news refresh (plan in docs/themes/weekly-plan.md). Selling on mainnet needs a sell adapter (issue #35, after the deadline); on testnet the chat assistant sells through the mock sell desk (issue #77).

@@ -78,6 +78,11 @@ test("recurring buy: approval SET to exactly the planned buys (a leftover is not
   assert.equal(plan.registerKeeper, asset("mNVDA").token);
 });
 
+test("recurring buy: at least $5 each time", () => {
+  refused(buildPlan({ action: "recurring_buy", params: { asset: "mNVDA", usdc: "4.99", every: "weekly", weeks: 12 } }, ctx()), /at least \$5/);
+  ok(buildPlan({ action: "recurring_buy", params: { asset: "mNVDA", usdc: "5", every: "weekly", weeks: 12 } }, ctx()));
+});
+
 test("recurring buy: refused when the whole plan is over the 500 USDC card cap", () => {
   refused(buildPlan({ action: "recurring_buy", params: { asset: "mNVDA", usdc: "10", every: "weekly", weeks: 52 } }, ctx()), /520\.00 USDC in total/);
   ok(buildPlan({ action: "recurring_buy", params: { asset: "mNVDA", usdc: "125", every: "weekly", weeks: 4 } }, ctx()));
