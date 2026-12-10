@@ -1,13 +1,14 @@
 import type { Eip1193Provider, JsonRpcSigner, TransactionRequest } from "ethers";
 import { CHAIN_ID } from "./contracts.ts";
+import { NETWORK, wrongNetworkMessage } from "./network.ts";
 
 /** Shown when the wallet is on another network; the same words as `useTx`. */
-export const WRONG_NETWORK = "Your wallet is on another network. Switch it to Base Sepolia, then try again.";
+export const WRONG_NETWORK = wrongNetworkMessage();
 
 type Request = (args: { method: string; params?: unknown[] }) => Promise<unknown>;
 
 /**
- * Refuses unless the wallet itself says it is on Base Sepolia. Asks the wallet (`eth_chainId`)
+ * Refuses unless the wallet itself says it is on this network (Base Sepolia, or Base on the mainnet pilot). Asks the wallet (`eth_chainId`)
  * every time instead of trusting a cached client or provider, because the wallet can switch network
  * after the page loaded, or between two payments.
  */
@@ -47,7 +48,7 @@ export function chainCheckedSigner(
   address: string,
   expected: number = CHAIN_ID,
 ): JsonRpcSigner & { onSent?: (hash: string, tx: TransactionRequest) => void; onAsking?: (tx: TransactionRequest) => void } {
-  const provider = new ethers.BrowserProvider(wallet, { chainId: expected, name: "base-sepolia" });
+  const provider = new ethers.BrowserProvider(wallet, { chainId: expected, name: NETWORK.key });
   class Checked extends ethers.JsonRpcSigner {
     /** Called with each hash the moment the wallet returns it, before any wait (payday records). */
     onSent?: (hash: string, tx: TransactionRequest) => void;

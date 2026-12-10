@@ -1,5 +1,5 @@
-import { createPublicClient, http } from "viem";
-import { baseSepolia } from "viem/chains";
+import { createPublicClient } from "viem";
+import { CHAIN, FEATURES, transportFor } from "@/lib/network";
 import { giftBoxAbi } from "@/lib/abis";
 import { GIFT_BOX } from "@/lib/contracts";
 import { attachDecision, parseIds, type GiftOnChain } from "@/lib/gifts/message";
@@ -17,11 +17,12 @@ import { configured, db, json, needSignIn, notConfigured, sessionWallet } from "
  */
 
 const chain = createPublicClient({
-  chain: baseSepolia,
-  transport: http(process.env.NEXT_PUBLIC_RPC_URL || "https://sepolia.base.org"),
+  chain: CHAIN,
+  transport: transportFor(),
 });
 
 export async function GET(request: Request) {
+  if (!FEATURES.gifts) return json({ error: "Not available on this network." }, 404);
   if (!configured()) return notConfigured();
   const me = sessionWallet(request);
   if (!me) return needSignIn();
@@ -39,6 +40,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!FEATURES.gifts) return json({ error: "Not available on this network." }, 404);
   if (!configured()) return notConfigured();
   const me = sessionWallet(request);
   if (!me) return needSignIn();

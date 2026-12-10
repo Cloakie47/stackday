@@ -1,5 +1,5 @@
-import { createPublicClient, erc20Abi, http, type Abi, type ContractFunctionParameters } from "viem";
-import { baseSepolia } from "viem/chains";
+import { createPublicClient, erc20Abi, type Abi, type ContractFunctionParameters } from "viem";
+import { CHAIN, transportFor } from "../network.ts";
 import { factoryAbi, lendingAdapterAbi, mockFeedAbi, payrollAbi, routerAbi, vaultAbi } from "../abis.ts";
 import { ADDR, ASSETS, ZERO, type Address, type Asset } from "../contracts.ts";
 import { feesFrom } from "./fees.ts";
@@ -29,7 +29,7 @@ export const READ_BUDGET_MS = 8_000;
 const ATTEMPTS = 2;
 
 const realClient = () =>
-  createPublicClient({ chain: baseSepolia, transport: http(process.env.NEXT_PUBLIC_RPC_URL || "https://sepolia.base.org", { timeout: 4_000, retryCount: 0 }) }) as unknown as ChainClient;
+  createPublicClient({ chain: CHAIN, transport: transportFor(undefined, { timeout: 4_000, retryCount: 0 }) }) as unknown as ChainClient;
 
 /** Says which read failed, never an address: this line is logged. */
 const unreadable = (what: string) => new Error(`chain could not be read: ${what}`);

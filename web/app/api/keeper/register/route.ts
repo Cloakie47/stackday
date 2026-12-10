@@ -1,5 +1,5 @@
-import { createPublicClient, http, type Address } from "viem";
-import { baseSepolia } from "viem/chains";
+import { createPublicClient, type Address } from "viem";
+import { CHAIN, FEATURES, transportFor } from "@/lib/network";
 import { routerAbi } from "@/lib/abis";
 import { ADDR, ASSETS } from "@/lib/contracts";
 import { configured, db, isWallet, json, notConfigured } from "@/lib/server/backend";
@@ -10,6 +10,7 @@ import { configured, db, isWallet, json, notConfigured } from "@/lib/server/back
  * that wallet really has a plan for that asset, and the bot re-checks the chain before every buy.
  */
 export async function POST(request: Request) {
+  if (!FEATURES.keeper) return json({ error: "Not available on this network." }, 404);
   if (!configured()) return notConfigured();
   const body = (await request.json().catch(() => null)) as { wallet?: unknown; asset?: unknown } | null;
   const wallet = body?.wallet;
@@ -17,7 +18,7 @@ export async function POST(request: Request) {
   if (!isWallet(wallet) || !isWallet(asset)) return json({ error: "Wallet and asset addresses are needed." }, 400);
   if (!ASSETS.some((a) => a.token.toLowerCase() === asset.toLowerCase())) return json({ error: "Unknown asset." }, 400);
 
-  const pub = createPublicClient({ chain: baseSepolia, transport: http(process.env.KEEPER_RPC_URL || "https://sepolia.base.org") });
+  const pub = createPublicClient({ chain: CHAIN, transport: transportFor(process.env.KEEPER_RPC_URL || process.env.NEXT_PUBLIC_RPC_URL) });
   const plan = (await pub.readContract({
     address: ADDR.router,
     abi: routerAbi,

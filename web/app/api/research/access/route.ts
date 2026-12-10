@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { NETWORK } from "@/lib/network";
 import { configured, db, json, sessionWallet } from "@/lib/server/backend";
 import { ADDR } from "@/lib/contracts";
 import { researchFlags } from "@/lib/research/flags";
@@ -18,7 +19,8 @@ export async function GET(request: Request) {
   // Per-visitor and env-dependent: never prerender at build time.
   await connection();
   const wallet = sessionWallet(request);
-  const paywallEnabled = researchFlags().paywallEnabled;
+  // The paywall is Base Sepolia only: never advertise a mainnet payment that would not be credited.
+  const paywallEnabled = researchFlags().paywallEnabled && !NETWORK.isMainnet;
   // Same refusal list as POST /pay, so GET never shows a treasury that could never be credited.
   const cfg = paymentConfig(process.env, ADDR.usdc, stackdayContracts(deployment));
   let entitlement = null;

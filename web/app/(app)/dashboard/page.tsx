@@ -1,6 +1,7 @@
 "use client";
 
 import { PrivatePaySetup, PrivatePayWaiting } from "@/components/private-collect";
+import { FEATURES } from "@/lib/network";
 import { GiftWaitingCard } from "@/components/gifts/gift-waiting";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
@@ -114,7 +115,7 @@ function Invitations({ canAct }: { canAct: boolean }) {
         ))}
       </div>
       {error && <p className="mt-3 text-[13px] text-danger">{error}</p>}
-      <PrivatePaySetup address={account.address} canAct={canAct} />
+      {FEATURES.privatePay && <PrivatePaySetup address={account.address} canAct={canAct} />}
     </Card>
   );
 }
@@ -534,7 +535,7 @@ export default function DashboardPage() {
 
       {!viewer.address && <Notice>Connect a wallet to see your portfolio.</Notice>}
       <LoadError show={!!viewer.address && p.failed} onRetry={p.retry} />
-      {viewer.address && <PrivatePayWaiting address={viewer.address} />}
+      {FEATURES.privatePay && viewer.address && <PrivatePayWaiting address={viewer.address} />}
       {viewer.address && viewer.canAct && <GiftWaitingCard address={viewer.address} />}
 
       {businessMode && p.totalClaimable > 0n && (

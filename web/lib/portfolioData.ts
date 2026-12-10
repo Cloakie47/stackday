@@ -1,5 +1,6 @@
-import { ASSETS, ZERO, type Address, type Asset } from "./contracts.ts";
+import { ADDR, ASSETS, ZERO, type Address, type Asset } from "./contracts.ts";
 import { assetValue } from "./format.ts";
+import { FEATURES, priceUsable } from "./network.ts";
 
 /**
  * Turns the raw chain reads of usePortfolio into the portfolio the pages show. Pure, unit tested in
@@ -12,7 +13,8 @@ import { assetValue } from "./format.ts";
  * Some reads fail by design and still mean a known zero:
  * - invest-only assets have no lending adapter (address zero), so collateral, debt, limit and fee are 0;
  * - with no vault, the vault reads point at address zero and the vault holds nothing;
- * - with no wallet connected there is nothing to read for a person.
+ * - with no wallet connected there is nothing to read for a person;
+ * - with no SipRouter on this network (the Base mainnet pilot), its plan and invested reads are 0.
  * A failed vaultOf is not "no vault": it makes everything that depends on the vault unknown.
  */
 
@@ -91,7 +93,18 @@ export function baseKeys(user: Address | undefined, base: Reads) {
 }
 
 /** Builds the portfolio from both reads. `assets` defaults to the deployment's list. */
-export function toPortfolio(user: Address | undefined, base: Reads, detail: Reads, assets: readonly Asset[] = ASSETS) {
+/**
+ * `readAtS`: when the detail reads were made (seconds), for the mainnet price-age check.
+ * `routerDeployed`: false where SipRouter is not deployed (address zero), so its reads are a known 0.
+ */
+export function toPortfolio(
+  user: Address | undefined,
+  base: Reads,
+  detail: Reads,
+  assets: readonly Asset[] = ASSETS,
+  readAtS: number = Math.floor(Date.now() / 1000),
+  routerDeployed: boolean = ADDR.router !== ZERO,
+) {
   const who = user ?? ZERO;
   const { vaultRead, hasVault, runIds, scheduleIds } = baseKeys(user, base);
   // No wallet: nothing personal to read, zeros are true. Otherwise each group needs its read.
@@ -108,15 +121,17 @@ export function toPortfolio(user: Address | undefined, base: Reads, detail: Read
     const lendKnown = !lends || (ok(detail, o + 5) && ok(detail, o + 6) && ok(detail, o + 7) && ok(detail, o + 14));
     const idleKnown = !hasVault || ok(detail, o + 3);
     const walletKnown = !user || ok(detail, o + 4);
-    const planKnown = !user || ok(detail, o + 11);
+    const planKnown = !user || !routerDeployed || ok(detail, o + 11);
     const idle = hasVault ? (val<bigint>(detail, o + 3) ?? 0n) : 0n;
     const collateral = lends ? (val<bigint>(detail, o + 5) ?? 0n) : 0n;
     return {
       asset,
       price,
       priceUpdatedAt: round?.[3],
-      feedFrozen: val<boolean>(detail, o + 1),
-      transfersPaused: val<boolean>(detail, o + 2),
+      // Mock-only reads on testnet. On mainnet these slots hold a harmless read: "market closed" comes from
+      // the price age, and transfers are never assumed paused (not readable on the real token).
+      feedFrozen: FEATURES.mocks ? val<boolean>(detail, o + 1) : round ? !priceUsable(round[3], readAtS) : undefined,
+      transfersPaused: FEATURES.mocks ? val<boolean>(detail, o + 2) : false,
       idle,
       wallet: user ? (val<bigint>(detail, o + 4) ?? 0n) : 0n,
       collateral,
@@ -129,7 +144,7 @@ export function toPortfolio(user: Address | undefined, base: Reads, detail: Read
       value: price ? assetValue(idle + collateral, price, asset.decimals) : 0n,
       putIn: user ? (val<bigint>(detail, o + 12) ?? 0n) + (val<bigint>(detail, o + 13) ?? 0n) : 0n,
       recurring: user && plan && plan[1] > 0n ? { usdcPerBuy: plan[1], interval: plan[2], nextBuyAt: plan[3], slippageBps: plan[4] } : undefined,
-      known: vaultKnown && price !== undefined && idleKnown && lendKnown && walletKnown && (!user || (ok(detail, o + 12) && ok(detail, o + 13))),
+      known: vaultKnown && price !== undefined && idleKnown && lendKnown && walletKnown && (!user || ((!routerDeployed || ok(detail, o + 12)) && ok(detail, o + 13))),
       planKnown,
     };
   });
