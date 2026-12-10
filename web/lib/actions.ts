@@ -22,7 +22,6 @@ export const PLAN_SLIPPAGE_BPS = 100;
  * testnet SipRouter plan, the chat card, Themes plans (each asset leg) and the mainnet CoW Protocol plan.
  */
 export const MIN_RECURRING_USDC = 5_000_000n;
-export const MAX_APPROVAL = 2n ** 256n - 1n;
 
 /** The least an order may return: the oracle quote less the allowed slippage. */
 export const minOutAfterSlippage = (quote: bigint, slippageBps: bigint) => (quote * (10_000n - slippageBps)) / 10_000n;
