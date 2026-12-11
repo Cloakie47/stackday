@@ -11,7 +11,8 @@ import { BRAND } from "@/lib/brand";
 import { GIFT_BOX, assetByToken, type Asset } from "@/lib/contracts";
 import { fmtUsdc } from "@/lib/format";
 import { buildDeclineCall, buildRevokeCall } from "@/lib/gifts/calls";
-import { BOX_LABEL, KIND, giftLinkPrefill, type BoxType } from "@/lib/gifts/mix";
+import { BOX_LABEL, KIND, MESSAGE_MAX, giftLinkPrefill, type BoxType } from "@/lib/gifts/mix";
+import { useQueryClient } from "@tanstack/react-query";
 import { STATE_LABEL, expiresIn, giftState, type GiftState } from "@/lib/gifts/status";
 import { useGifts, useNowSeconds, type Gift } from "@/lib/gifts/useGifts";
 import { useNames, useSession } from "@/lib/useAccount";
@@ -85,8 +86,66 @@ function GiftRow({
           {message && <p className="mt-1 truncate text-xs italic text-ink-soft">&ldquo;{message}&rdquo;</p>}
         </div>
       </div>
-      {actions && <div className="flex gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-start justify-end gap-2">{actions}</div>}
     </li>
+  );
+}
+
+/**
+ * Adds the note to a gift that was sent without one (or whose note failed to save). The server only accepts it from
+ * the signed-in sender while the gift is unopened, once (app/api/gifts/route.ts).
+ */
+function AddMessage({ id, onSaved }: { id: bigint; onSaved: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!open) {
+    return (
+      <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>
+        Add a message
+      </Button>
+    );
+  }
+  const trimmed = text.trim();
+  async function save() {
+    setBusy(true);
+    setError(null);
+    const res = await fetch("/api/gifts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: id.toString(), message: trimmed }) }).catch(() => null);
+    const body = res ? ((await res.json().catch(() => ({}))) as { error?: string }) : {};
+    setBusy(false);
+    if (res?.ok) {
+      setOpen(false);
+      onSaved();
+    } else {
+      setError(body.error ?? "Network error. Try again.");
+    }
+  }
+  return (
+    <div className="flex w-full flex-col gap-1.5 sm:w-72">
+      <input
+        aria-label="Gift message"
+        maxLength={MESSAGE_MAX}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder="Happy birthday!"
+        className="min-h-9 w-full rounded-lg border border-line bg-transparent px-2.5 text-sm text-ink outline-none focus:border-ink-soft"
+      />
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] text-muted tabular-nums">
+          {trimmed.length}/{MESSAGE_MAX}
+        </span>
+        <span className="flex gap-2">
+          <Button size="sm" variant="ghost" onClick={() => setOpen(false)} disabled={busy}>
+            Cancel
+          </Button>
+          <Button size="sm" onClick={save} disabled={busy || trimmed.length === 0}>
+            {busy ? "Saving" : "Save"}
+          </Button>
+        </span>
+      </div>
+      {error && <p className="text-xs text-danger">{error}</p>}
+    </div>
   );
 }
 
@@ -116,6 +175,7 @@ function Gifts({ prefill }: { prefill: Prefill }) {
   const session = useSession();
   const now = useNowSeconds();
   const tx = useTx();
+  const queryClient = useQueryClient();
   const names = useNames([...gifts.received.map((g) => g.sender), ...gifts.sent.map((g) => g.recipient)]);
   const [tab, setTab] = useState<Tab>(fromLink ? "send" : "received");
   // The gift being opened is kept here, outside the list, so the sheet stays while the list refreshes.
@@ -149,9 +209,14 @@ function Gifts({ prefill }: { prefill: Prefill }) {
                 hideMix={state === "pending"}
                 actions={
                   (state === "pending" || state === "expired") && canAct ? (
-                    <Button size="sm" variant="secondary" disabled={tx.state.busy} onClick={() => tx.run([buildRevokeCall(GIFT_BOX!, g.id)], "Taken back. The USDC is in your wallet again.")}>
-                      {state === "expired" ? "Refund now" : "Revoke"}
-                    </Button>
+                    <>
+                      {state === "pending" && session.signedIn && !gifts.messages[g.id.toString()] && (
+                        <AddMessage id={g.id} onSaved={() => queryClient.invalidateQueries({ queryKey: ["gift-messages"] })} />
+                      )}
+                      <Button size="sm" variant="secondary" disabled={tx.state.busy} onClick={() => tx.run([buildRevokeCall(GIFT_BOX!, g.id)], "Taken back. The USDC is in your wallet again.")}>
+                        {state === "expired" ? "Refund now" : "Revoke"}
+                      </Button>
+                    </>
                   ) : undefined
                 }
               />

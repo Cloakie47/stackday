@@ -36,7 +36,10 @@ export async function GET(request: Request) {
     .select("gift_id, message")
     .in("gift_id", ids)
     .or(`sender.eq.${me},recipient.eq.${me}`);
-  if (error) return json({ error: "Could not load messages." }, 500);
+  if (error) {
+    console.error("gift messages read failed", error.code, error.message);
+    return json({ error: "Could not load messages." }, 500);
+  }
   const messages: Record<string, string> = {};
   for (const row of data ?? []) messages[String(row.gift_id)] = row.message as string;
   return json({ messages });
@@ -65,6 +68,10 @@ export async function POST(request: Request) {
 
   const { error } = await db().from("gifts").insert({ ...d.row, chain_id: CHAIN.id });
   if (error?.code === "23505") return json({ error: "This gift already has a message." }, 409);
-  if (error) return json({ error: "Could not save the message." }, 500);
+  if (error) {
+    // The database's own code and text (no data from the request), so a failure shows in the server log.
+    console.error("gift message insert failed", error.code, error.message);
+    return json({ error: "Could not save the message." }, 500);
+  }
   return json({ ok: true });
 }
