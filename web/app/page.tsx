@@ -40,7 +40,7 @@ const STRIP = [
   { title: "A share of every salary", text: "You pick the percentage" },
   { title: "One vault per person", text: "Only you can move it" },
   { title: "Borrow instead of selling", text: "Loans via existing Morpho markets" },
-  { title: "Fees only on recurring buys", text: "0.1%, never on salary" },
+  { title: "Small, clear fees", text: "0.1% on recurring buys and private payroll, never on salary" },
 ];
 
 const SAMPLE = [
