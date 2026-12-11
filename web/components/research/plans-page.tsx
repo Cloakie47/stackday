@@ -3,6 +3,7 @@
 import { Badge, Card, Notice, PageHeader, Skeleton, cx } from "@/components/ui";
 import { getAccess, type AccessInfo } from "./api";
 import { Disclaimer, LoadError, ResearchTabs, SampleBanner, fmtDate, useLoad } from "./bits";
+import { NETWORK } from "@/lib/network";
 
 const PLAN_CARDS: { key: keyof AccessInfo["prices"]; label: string; period: string; features: string[] }[] = [
   {
@@ -45,7 +46,7 @@ export function PlansPage() {
       ) : (
         <>
           <SampleBanner show={access.from === "sample"}>The plans service is not live, so no proposed amounts are shown. {access.why}</SampleBanner>
-          {access.data.paywallEnabled && <Notice tone="warn">Payments are switched on in this environment. They use test USDC on Base Sepolia only, with no real value.</Notice>}
+          {access.data.paywallEnabled && !NETWORK.isMainnet && <Notice tone="warn">Payments are switched on in this environment. They use test USDC on Base Sepolia only, with no real value.</Notice>}
 
           {access.data.entitlement && (
             <Card title="Your plan">
@@ -90,8 +91,7 @@ export function PlansPage() {
             })}
           </ul>
           <p className="text-xs leading-relaxed text-muted">
-            When payments are switched on, a plan is paid with a small USDC transfer from your own wallet and checked on the server. Testnet only until
-            mainnet.
+            When payments are switched on, a plan is paid with a small USDC transfer from your own wallet and checked on the server.
           </p>
         </>
       )}

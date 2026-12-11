@@ -5,6 +5,7 @@ import { Badge, Card, SplitBar, Stat, cx, splitColor } from "@/components/ui";
 import type { AllocationSlice, PortfolioAnalysis } from "@/lib/research/types";
 import { universeAsset } from "@/lib/research/universe";
 import { AsOf, DataLabel, NotCoveredBadge, ReasonList, ResearchAssetIcon, SubHead, ViewBadge, assetName, fmtPct, fmtUsd } from "./bits";
+import { NETWORK } from "@/lib/network";
 
 function Allocation({ title, slices }: { title: string; slices: AllocationSlice[] }) {
   return (
@@ -33,7 +34,7 @@ export function PortfolioAnalysisView({ a, preview = false }: { a: PortfolioAnal
     <>
       <Card title="Allocation" badge={preview ? <Badge tone="warn">Preview, sample method</Badge> : <DataLabel />} action={<AsOf at={a.asOf} />}>
         <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3">
-          <Stat label="Value" value={fmtUsd(a.totalUsd)} hint="At testnet mock prices" />
+          <Stat label="Value" value={fmtUsd(a.totalUsd)} hint={NETWORK.isMainnet ? "At reference prices" : "At testnet mock prices"} />
           <Stat label="Spread" value={`${Math.round(a.diversification * 100)}%`} hint="0% one asset, 100% even" />
           <Stat
             label="Borrowed"

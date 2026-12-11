@@ -35,6 +35,7 @@ import {
   useWeekly,
 } from "./bits";
 import { BrierLine, Calibration, ScorecardTable } from "./weekly-report";
+import { NETWORK } from "@/lib/network";
 
 const TREND: Record<TrendStructure, { label: string; cls: string }> = {
   "higher-highs-higher-lows": { label: "Higher highs and higher lows", cls: "text-grow" },
@@ -463,7 +464,7 @@ export function AssetResearch({ assetId }: { assetId: string }) {
             {u.name}
           </span>
         }
-        lead={`${u.underlying} · ${u.sector} · borrowable at ${fmtPct(u.lltv)} · testnet token ${u.assetId} (mock)`}
+        lead={`${u.underlying} · ${u.sector} · borrowable at ${fmtPct(u.lltv)} · ${NETWORK.isMainnet ? `token ${u.assetId}` : `testnet token ${u.assetId} (mock)`}`}
         aside={ok ? <ViewChip view={s.view.view} conviction={s.view.conviction} withTip /> : undefined}
       />
       <ResearchTabs />

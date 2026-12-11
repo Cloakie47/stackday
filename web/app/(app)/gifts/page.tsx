@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { USDC_LABEL } from "@/lib/network";
+import { FEATURES, USDC_LABEL } from "@/lib/network";
 import { Suspense, useState, type ReactNode } from "react";
 import { GiftBoxArt, OpenGiftSheet, boxTypeOf, GiftNotices } from "@/components/gifts/gift-box";
 import { SendGift } from "@/components/gifts/send-gift";
@@ -198,7 +198,7 @@ function Gifts({ prefill }: { prefill: Prefill }) {
       )}
 
       {tab === "sent" && (
-        <Card title="Sent" tip="Until a gift is opened you can take it back. Unopened gifts come back to you on their own after they expire (the keeper refunds them daily on weekdays).">
+        <Card title="Sent" tip={FEATURES.keeper ? "Until a gift is opened you can take it back. Unopened gifts come back to you on their own after they expire (the keeper refunds them daily on weekdays)." : "Until a gift is opened you can take it back. After it expires, take it back here: refunds are not automatic on this network."}>
           {gifts.loading ? (
             <Skeleton className="h-16" />
           ) : gifts.sent.length === 0 && gifts.failed ? (

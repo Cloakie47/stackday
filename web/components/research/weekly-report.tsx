@@ -27,6 +27,7 @@ import {
   fmtUsd,
   useWeekly,
 } from "./bits";
+import { NETWORK } from "@/lib/network";
 
 const REFUSAL: Record<string, string> = {
   "sign-in": "Sign in with your wallet to open this week's report.",
@@ -246,7 +247,7 @@ function Report({ r, sample }: { r: WeeklyReport; sample: boolean }) {
         )}
       </Card>
 
-      <Card title="The six assets" tip="Research covers borrowable assets only. It is done on the real market each token stands in for; the tokens you can buy here are testnet mocks.">
+      <Card title="The six assets" tip={NETWORK.isMainnet ? "Research covers borrowable assets only, on the real market each token tracks." : "Research covers borrowable assets only. It is done on the real market each token stands in for; the tokens you can buy here are testnet mocks."}>
         <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {UNIVERSE.map((u) => (
             <li key={u.assetId} className="min-w-0">
@@ -372,11 +373,11 @@ function Report({ r, sample }: { r: WeeklyReport; sample: boolean }) {
         )}
       </Card>
 
-      <p className="text-xs text-muted">
+      {!NETWORK.isMainnet && <p className="text-xs text-muted">
         Written by {r.model.editor}, analysis by {r.model.analysts}. Risk review: {r.review.removedClaims} unsupported claims removed, {r.review.sentBack} sections sent
         back. Run {r.runId}
         {sample ? " (sample)" : ""}.
-      </p>
+      </p>}
     </>
   );
 }
@@ -411,9 +412,11 @@ export function WeeklyReportPage() {
       ) : null}
 
       <Disclaimer />
-      <p className="text-xs text-muted">
-        Reviewers: <Link href="/research/review" className="underline underline-offset-2 hover:text-ink">daily notes and grading</Link> (internal while testing).
-      </p>
+      {!NETWORK.isMainnet && (
+        <p className="text-xs text-muted">
+          Reviewers: <Link href="/research/review" className="underline underline-offset-2 hover:text-ink">daily notes and grading</Link> (internal while testing).
+        </p>
+      )}
     </>
   );
 }

@@ -6,9 +6,12 @@ import { factoryAbi, lendingAdapterAbi, mockFeedAbi, mockStockAbi, payrollAbi, r
 import { ADDR, ASSETS, ZERO, type Address } from "./contracts";
 import { FEATURES } from "./network";
 import { BASE_INDEX, PER_ASSET, baseKeys, toPortfolio, type Reads } from "./portfolioData";
+import { mergeRecent, type CallKeyInput, type ReadRow, type StickyMemory } from "./stickyReads";
 
 type Calls = readonly ContractFunctionParameters[];
 const REFRESH = 10_000;
+// Last good answer per call (address, function, arguments), for one failed poll at most 30 s later (lib/stickyReads.ts).
+const MEMORY: StickyMemory = new Map();
 
 export type { Position, Schedule } from "./portfolioData";
 
@@ -18,24 +21,24 @@ export type Portfolio = ReturnType<typeof usePortfolio>;
 export function usePortfolio(user: Address | undefined) {
   const who = user ?? ZERO;
 
-  const base = useReadContracts({
-    contracts: [
-      { address: ADDR.factory, abi: factoryAbi, functionName: "vaultOf", args: [who] },
-      { address: ADDR.factory, abi: factoryAbi, functionName: "predictVault", args: [who] },
-      { address: ADDR.payroll, abi: payrollAbi, functionName: "runIdsOf", args: [who] },
-      { address: ADDR.payroll, abi: payrollAbi, functionName: "sipPlan", args: [who] },
-      { address: ADDR.payroll, abi: payrollAbi, functionName: "emergencyRuleOf", args: [who] },
-      { address: ADDR.payroll, abi: payrollAbi, functionName: "emergencyActive", args: [who] },
-      { address: ADDR.usdc, abi: erc20Abi, functionName: "balanceOf", args: [who] },
-      { address: ADDR.payroll, abi: payrollAbi, functionName: "employerBalance", args: [who] },
-      { address: ADDR.payroll, abi: payrollAbi, functionName: "schedulesOfEmployee", args: [who] },
-      { address: ADDR.payroll, abi: payrollAbi, functionName: "schedulesOfEmployer", args: [who] },
-      { address: ADDR.usdc, abi: erc20Abi, functionName: "allowance", args: [who, ADDR.router] },
-    ] as unknown as Calls,
-    query: { refetchInterval: REFRESH },
-  });
+  const baseCalls = [
+    { address: ADDR.factory, abi: factoryAbi, functionName: "vaultOf", args: [who] },
+    { address: ADDR.factory, abi: factoryAbi, functionName: "predictVault", args: [who] },
+    { address: ADDR.payroll, abi: payrollAbi, functionName: "runIdsOf", args: [who] },
+    { address: ADDR.payroll, abi: payrollAbi, functionName: "sipPlan", args: [who] },
+    { address: ADDR.payroll, abi: payrollAbi, functionName: "emergencyRuleOf", args: [who] },
+    { address: ADDR.payroll, abi: payrollAbi, functionName: "emergencyActive", args: [who] },
+    { address: ADDR.usdc, abi: erc20Abi, functionName: "balanceOf", args: [who] },
+    { address: ADDR.payroll, abi: payrollAbi, functionName: "employerBalance", args: [who] },
+    { address: ADDR.payroll, abi: payrollAbi, functionName: "schedulesOfEmployee", args: [who] },
+    { address: ADDR.payroll, abi: payrollAbi, functionName: "schedulesOfEmployer", args: [who] },
+    { address: ADDR.usdc, abi: erc20Abi, functionName: "allowance", args: [who, ADDR.router] },
+  ] as unknown as Calls;
+  const base = useReadContracts({ contracts: baseCalls, query: { refetchInterval: REFRESH } });
+  // One failed poll reuses the same call's answer from the last 30 seconds (lib/stickyReads.ts).
+  const baseData = mergeRecent(MEMORY, baseCalls as readonly CallKeyInput[], base.data as readonly ReadRow[] | undefined, base.dataUpdatedAt) as Reads;
 
-  const { vault: v, hasVault, runIds, scheduleIds } = baseKeys(user, base.data as Reads);
+  const { vault: v, hasVault, runIds, scheduleIds } = baseKeys(user, baseData);
 
   const assetCalls = ASSETS.flatMap((a) => [
     { address: a.feed, abi: mockFeedAbi, functionName: "latestRoundData" },
@@ -80,20 +83,22 @@ export function usePortfolio(user: Address | undefined) {
     args: [id],
   }));
 
+  const detailCalls = [...assetCalls, ...vaultCalls, ...claimCalls, ...scheduleCalls] as unknown as Calls;
   const detail = useReadContracts({
-    contracts: [...assetCalls, ...vaultCalls, ...claimCalls, ...scheduleCalls] as unknown as Calls,
+    contracts: detailCalls,
     query: { refetchInterval: REFRESH, enabled: base.isSuccess },
   });
+  const detailData = mergeRecent(MEMORY, detailCalls as readonly CallKeyInput[], detail.data as readonly ReadRow[] | undefined, detail.dataUpdatedAt) as Reads;
 
   // Market-closed on mainnet is judged by the price age at the time the data was read, not Date.now() in render.
-  const data = toPortfolio(user, base.data as Reads, detail.data as Reads, ASSETS, Math.floor(detail.dataUpdatedAt / 1000));
+  const data = toPortfolio(user, baseData, detailData, ASSETS, Math.floor(detail.dataUpdatedAt / 1000));
   const loading = !!(base.isLoading || detail.isLoading || (base.isSuccess && detail.isPending));
   const allKnown = Object.values(data.known).every(Boolean);
   // Reads that failed, by name, for the chat: only the cards that depend on one of them are refused
   // (lib/chat/buildCalls.ts). Balances themselves are covered by `failed` and `known`.
   const bad = (d: Reads, i: number) => d?.[i]?.status === "failure";
-  const b = base.data as Reads;
-  const dd = detail.data as Reads;
+  const b = baseData;
+  const dd = detailData;
   const vo = ASSETS.length * PER_ASSET;
   const unread = new Set<string>();
   if (bad(b, BASE_INDEX.predictVault)) unread.add("vault");

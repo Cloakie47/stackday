@@ -11,6 +11,7 @@ import { previewPortfolio } from "./api";
 import { BetaBanner, Disclaimer, LoadError, NOT_COVERED, NotCoveredBadge, ResearchAssetIcon, ResearchTabs, SampleBanner, assetName, fmtUsd, useWeekly } from "./bits";
 import { PortfolioAnalysisView } from "./portfolio-analysis";
 import { previewAnalysis } from "./portfolio-preview";
+import { NETWORK } from "@/lib/network";
 
 export function PortfolioPage() {
   const viewer = useViewer();
@@ -91,7 +92,7 @@ export function PortfolioPage() {
         nothing is saved.
       </Notice>
 
-      <Card title="Your holdings" tip="Vault holdings and loans are read from your own vault on Base Sepolia. You can add anything else by hand. Values use testnet mock prices.">
+      <Card title="Your holdings" tip={`Vault holdings and loans are read from your own vault on ${NETWORK.name}. You can add anything else by hand.${NETWORK.isMainnet ? "" : " Values use testnet mock prices."}`}>
         {!viewer.address ? (
           <Notice>Connect a wallet to include your vault, or add holdings by hand below.</Notice>
         ) : p.loading ? (

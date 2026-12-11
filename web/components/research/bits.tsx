@@ -156,7 +156,7 @@ export function SampleBanner({
       ) : (
         <span>
           This {what} is hand-made demo data, not a real report. Prices in it
-          are testnet mock prices, not market prices, and every level, pattern
+          are sample prices, not market prices, and every level, pattern
           and event is made up for the demo.{why ? ` ${why}` : ""}
         </span>
       )}

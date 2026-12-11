@@ -37,3 +37,13 @@ test("parseUsdc and parseAmount never throw on bad input", () => {
   assert.equal(parseUsdc(""), 0n);
   assert.equal(parseAmount("abc", 6), 0n);
 });
+
+test("parseAmount refuses negative and non-decimal input (audit Dec 11: -5 kept buttons enabled)", () => {
+  assert.equal(parseAmount("-5", 6), 0n);
+  assert.equal(parseUsdc("-0.01"), 0n);
+  assert.equal(parseUsdc("1e3"), 0n);
+  assert.equal(parseUsdc("abc"), 0n);
+  assert.equal(parseUsdc("."), 0n);
+  assert.equal(parseUsdc(".5"), 500_000n);
+  assert.equal(parseUsdc("12."), 12_000_000n);
+});

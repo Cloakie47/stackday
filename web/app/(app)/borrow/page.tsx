@@ -48,7 +48,8 @@ function BorrowPage() {
   const rule = p.emergencyRule;
   const ruleAsset = assetByToken(rule?.asset);
   const ruleToken = (BORROWABLE.find((a) => a.symbol === ruleSymbol) ?? BORROWABLE[0]).token;
-  const ruleBps = Math.round(Number(share || "0") * 100);
+  // Whole or decimal percent only; anything else (letters, "-5") is 0 and keeps Save disabled.
+  const ruleBps = /^\d{1,3}(\.\d{1,2})?$/.test(share.trim()) ? Math.round(Number(share.trim()) * 100) : 0;
 
   async function doWithdraw() {
     if (!vault || !me) return;
@@ -136,7 +137,7 @@ function BorrowPage() {
               value={withdrawAmt}
               onChange={(e) => setWithdrawAmt(e.target.value)}
             />
-            <Button variant="ghost" disabled={!pos.known || totalHeld === 0n} onClick={() => setWithdrawAmt(fmtAsset(totalHeld, asset.decimals, asset.decimals).replace(/,/g, ""))}>
+            <Button variant="ghost" disabled={!pos.known || (pos.debt > 0n ? pos.idle : totalHeld) === 0n} onClick={() => setWithdrawAmt(fmtAsset(pos.debt > 0n ? pos.idle : totalHeld, asset.decimals, asset.decimals).replace(/,/g, ""))}>
               Max
             </Button>
             <Button variant="secondary" disabled={!viewer.canAct || !pos.known || !vault || withdraw === 0n || withdraw > totalHeld || tx.state.busy} onClick={doWithdraw}>

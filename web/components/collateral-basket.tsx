@@ -46,19 +46,21 @@ import { useTx, type Call } from "@/lib/useTx";
  * Approximate yearly dividend of the real share each token tracks, in basis points (gross). Tokenized stocks
  * reinvest dividends into the token through an on-chain multiplier, so locked tokens keep earning them.
  * cbBTC and Ether pay none. What reaches holders is less: see NET_DIVIDEND_SHARE.
- * The testnet mock tokens pay no dividends at all; the UI says so.
+ * The testnet mock tokens pay no dividends at all; the UI says so. Keyed by the real token (realTicker), so the
+ * same table serves testnet (mAAPL tracks AAPLc) and mainnet (AAPLc).
  */
 const DIVIDEND_BPS: Record<string, number> = {
-  mAAPL: 40,
-  mNVDA: 2,
-  mGOOGL: 30,
-  mMETA: 30,
-  mSPCX: 0,
-  mPAXG: 0,
-  mMSFT: 70,
-  mAMD: 0,
-  mcbBTC: 0,
-  mWETH: 0,
+  AAPLc: 40,
+  NVDAc: 2,
+  GOOGLc: 30,
+  METAc: 30,
+  AMZNc: 0,
+  SPCXc: 0,
+  PAXG: 0,
+  MSFTc: 70,
+  AMDc: 0,
+  cbBTC: 0,
+  WETH: 0,
 };
 
 /**
@@ -142,6 +144,8 @@ export function CollateralBasket({
   const [borrowAmt, setBorrowAmt] = useState("");
   const [level, setLevel] = useState<Level | null>(null);
   const [repayAmt, setRepayAmt] = useState("");
+  // MAX means "repay everything": the field shows owed cut to cents, but the transaction repays it all (no dust).
+  const [repayMax, setRepayMax] = useState(false);
 
   // Only assets with a lending market can be locked and borrowed against (issue #60).
   const positions = p.positions.filter((x) => x.asset.borrowable);
@@ -149,7 +153,8 @@ export function CollateralBasket({
   // Mainnet pilot (lib/pilot.ts): never offer more than the markets' free cash, the per-wallet total or the
   // pilot's share of the liquidation line, and nothing while the price is stale or the kill switch is on.
   // On testnet `pilot.room` is null and nothing changes.
-  const [clock, setClock] = useState(0);
+  // Starts at the current time, not 0: a 0 clock made every load flash "price stale" and a $0 borrow limit.
+  const [clock, setClock] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
     if (!NETWORK.pilot) return;
     const tick = () => setClock(Math.floor(Date.now() / 1000));
@@ -172,7 +177,7 @@ export function CollateralBasket({
   // Market cash is judged before the pilot limit, so a pilot cap is never shown as "limited by market cash".
   const cashLimited = raw.locked > 0n && raw.available < (raw.limit > raw.debt ? raw.limit - raw.debt : 0n);
   const pilotLimited = pilot.room !== null && pilot.room < raw.available;
-  const earnings = yearly(positions.map((x, i) => ({ ...legs[i], dividendBps: ((DIVIDEND_BPS[x.asset.symbol] ?? 0) * NET_DIVIDEND_PER_MILLE) / 1000, ratePerSecond: x.ratePerSecond })), BORROW_FEE_BPS);
+  const earnings = yearly(positions.map((x, i) => ({ ...legs[i], dividendBps: ((DIVIDEND_BPS[x.asset.realTicker] ?? 0) * NET_DIVIDEND_PER_MILLE) / 1000, ratePerSecond: x.ratePerSecond })), BORROW_FEE_BPS);
   const feesOwed = p.totalBorrowFees;
   const owedTotal = now.debt + feesOwed;
 
@@ -226,7 +231,7 @@ export function CollateralBasket({
   const upTo = level === "high" ? highRoom : now.available;
   const borrowSplit = splitBorrow(borrow, legs, borrowCap);
   const afterBorrow = borrowSplit ? summarize(positions.map((x, i) => legOf(x, 0n, borrowSplit[i])), borrowCap) : undefined;
-  const repayAll = repayAmt.trim() === "" ? false : parseUsdc(repayAmt) >= owedTotal;
+  const repayAll = repayAmt.trim() === "" ? false : repayMax || parseUsdc(repayAmt) >= owedTotal;
   const repay = parseUsdc(repayAmt);
   const repaySplit = splitRepay(repay, legs, cap);
 
@@ -287,7 +292,10 @@ export function CollateralBasket({
       ...(await tx.withApproval(ADDR.usdc, vault, approve, "Allow your vault to take the USDC")),
       ...repayCalls(vault, positions.map((x, i) => ({ asset: x.asset, usdc: amounts[i] })), all),
     ];
-    if (await tx.run(vaultBatch(vault, calls, all ? "Repay every loan" : "Repay your loans"), all ? "Loan fully repaid." : "Repayment made.")) setRepayAmt("");
+    if (await tx.run(vaultBatch(vault, calls, all ? "Repay every loan" : "Repay your loans"), all ? "Loan fully repaid." : "Repayment made.")) {
+      setRepayAmt("");
+      setRepayMax(false);
+    }
   }
 
   const busy = tx.state.busy;
@@ -655,7 +663,10 @@ export function CollateralBasket({
                 placeholder="0.00"
                 autoComplete="off"
                 value={repayAmt}
-                onChange={(e) => setRepayAmt(e.target.value)}
+                onChange={(e) => {
+                  setRepayAmt(e.target.value);
+                  setRepayMax(false);
+                }}
                 className="mt-2 w-full bg-transparent font-display text-[32px] leading-[1.15] tracking-[-0.02em] text-ink tabular-nums outline-none placeholder:text-faint"
               />
               <span className="mt-1.5 flex items-center justify-between text-xs text-muted">
@@ -664,7 +675,10 @@ export function CollateralBasket({
                   <span className="tabular-nums">{fmtUsdc(owedTotal)} USDC owed</span>
                   <button
                     type="button"
-                    onClick={() => setRepayAmt(usdcInput(owedTotal))}
+                    onClick={() => {
+                      setRepayAmt(usdcInput(owedTotal));
+                      setRepayMax(true);
+                    }}
                     disabled={now.debt === 0n}
                     aria-label="Use the maximum"
                     className="hit rounded-[6px] bg-press px-[7px] py-[3px] text-[11px] font-semibold tracking-[0.02em] text-ink hover:bg-line disabled:opacity-50"
