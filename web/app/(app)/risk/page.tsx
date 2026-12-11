@@ -25,7 +25,7 @@ import {
 } from "@/components/ui";
 import { apyPpm } from "@/lib/basket";
 import { ADDR, BORROWABLE, EXPLORER, feeLabel } from "@/lib/contracts";
-import { FEATURES } from "@/lib/network";
+import { FEATURES, NETWORK } from "@/lib/network";
 import { useFees } from "@/lib/useFees";
 import { WAD, ago, assetValue, fmtAsset, fmtPct, fmtPrice, fmtUsdc, parseUsdc } from "@/lib/format";
 import { usePortfolio } from "@/lib/usePortfolio";
@@ -321,25 +321,27 @@ function RiskPage() {
 
         <Card
           title="Market"
-          tip="Your vault borrows directly from this Morpho market. Its price comes from a mock feed."
+          tip={FEATURES.mocks ? "Your vault borrows directly from this Morpho market. Its price comes from a mock feed." : "Your vault borrows directly from this Morpho market."}
           badge={<RealBadge>Real Morpho contracts</RealBadge>}
         >
           <Row label="Lending protocol">
-            Morpho on Base Sepolia <AddressLink address={ADDR.morpho} />
+            Morpho on {NETWORK.name} <AddressLink address={ADDR.morpho} />
           </Row>
           <Row label="Market">
             <span className="inline-flex items-center gap-2">
               <AssetIcon asset={asset} size={16} />
-              {asset.symbol} / USDC <MockBadge>mock collateral token</MockBadge>
+              {asset.symbol} / USDC {FEATURES.mocks && <MockBadge>mock collateral token</MockBadge>}
             </span>
           </Row>
-          <Row label="Market id">
-            <span className="break-all font-mono text-xs">{asset.marketId}</span>
-          </Row>
+          {FEATURES.mocks && (
+            <Row label="Market id">
+              <span className="break-all font-mono text-xs">{asset.marketId}</span>
+            </Row>
+          )}
           <Row label="Liquidation LTV" tip="The loan to value at which liquidation starts.">
             {(lltv * 100).toFixed(1)}%
           </Row>
-          <Row label="Interest rate model">Morpho adaptive curve</Row>
+          {FEATURES.mocks && <Row label="Interest rate model">Morpho adaptive curve</Row>}
           <Row label="Collateral token">
             <AddressLink address={asset.token} />
           </Row>

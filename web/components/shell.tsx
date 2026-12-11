@@ -159,7 +159,7 @@ function WrongModeNotice({ pathname }: { pathname: string }) {
   if (NAVS[role].some((i) => pathname === i.href || pathname.startsWith(i.href + "/"))) return null;
   const other: Mode = mode === "personal" ? "business" : "personal";
   return (
-    <div className="mx-auto max-w-[1120px] px-4 pt-4 sm:px-7">
+    <div className="mx-auto max-w-[1200px] px-4 pt-4 sm:px-7">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-2.5">
         <p className="text-[13px] text-ink-soft">
           This page is part of the {MODE_LABEL[other]} interface. You are in {MODE_LABEL[mode]}.
@@ -544,17 +544,6 @@ export const NETWORK_NOTICE = NETWORK.isMainnet
   ? "Base mainnet: real USDC and real tokens. Not audited by a security firm yet, so start small."
   : "Testnet. Mock tokens and prices, no real money.";
 
-/** Older full-width testnet strip. Pages now show the network chip and the footer line instead. */
-export function TestnetBanner() {
-  const viewer = useViewer();
-  return (
-    <div className="border-b border-line-soft bg-warn-soft px-4 py-1.5 text-center text-xs font-medium text-warn">
-      {NETWORK_NOTICE}
-      {viewer.readOnly && <strong> Read-only view of {shortAddr(viewer.address)}.</strong>}
-    </div>
-  );
-}
-
 /** Required notices, compact: testnet, not investment advice, who tokenized stocks are for. */
 export function SiteNotices({ className = "" }: { className?: string }) {
   return (
@@ -666,7 +655,7 @@ export function Shell({ children }: { children: ReactNode }) {
     <div className="flex min-h-dvh flex-col">
       <header className={cx("glass sticky top-0 z-30 border-b transition-colors duration-150", scrolled ? "border-line-soft" : "border-transparent")}>
         {/* Desktop and tablet bar */}
-        <div className="mx-auto hidden h-16 max-w-[1280px] items-center gap-5 px-7 lg:flex xl:gap-7">
+        <div className="mx-auto hidden h-16 max-w-[1200px] items-center gap-5 px-7 lg:flex xl:gap-7">
           <Logo />
           <DesktopNav items={items} />
           <div className="ml-auto flex items-center gap-2.5">
@@ -712,11 +701,11 @@ export function Shell({ children }: { children: ReactNode }) {
 
       <WrongModeNotice pathname={pathname} />
 
-      <main id="main" key={pathname} className="stagger mx-auto w-full max-w-[1120px] flex-1 space-y-6 px-4 pb-10 pt-3 sm:px-7 sm:pt-5">
+      <main id="main" key={pathname} className="stagger mx-auto w-full max-w-[1200px] flex-1 space-y-6 px-4 pb-10 pt-3 sm:px-7 sm:pt-5">
         {children}
       </main>
 
-      <footer className="site-footer mx-auto w-full max-w-[1120px] px-4 pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))] pt-2 sm:px-7 sm:pb-8">
+      <footer className="site-footer mx-auto w-full max-w-[1200px] px-4 pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))] pt-2 sm:px-7 sm:pb-8">
         <SiteNotices />
       </footer>
     </div>

@@ -231,10 +231,10 @@ export function PageHeader({
   crumb?: ReactNode;
 }) {
   return (
-    <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 pt-1 sm:pt-3">
+    <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
       <div className="min-w-0">
         {crumb && <div className="mb-3 flex items-center gap-2 text-xs text-muted">{crumb}</div>}
-        <h1 className="font-display text-[34px] font-light leading-none tracking-[-0.025em] text-ink sm:text-[44px]">{title}</h1>
+        <h1 className="font-display text-[30px] font-light leading-none tracking-[-0.025em] text-ink sm:text-[36px]">{title}</h1>
         {lead && <p className="mt-2.5 max-w-xl text-sm text-muted">{lead}</p>}
       </div>
       {aside && <div className="flex flex-wrap items-center gap-2">{aside}</div>}

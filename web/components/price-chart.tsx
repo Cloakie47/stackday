@@ -73,8 +73,15 @@ export function PriceChart({ asset, testnetPrice }: { asset: Asset; testnetPrice
   if (!symbol)
     return NO_PUBLIC_CHART.has(asset.symbol) ? (
       <p className="mt-5 rounded-2xl border border-line bg-popover px-4 py-3 text-[13px] leading-relaxed text-muted">
-        {asset.name} is a private company, so there is no public market price to chart. On testnet the price is a placeholder
-        {testnetPrice ? ` ($${fmtPrice(testnetPrice)})` : ""}; on Base mainnet {asset.realTicker} has its own market and Morpho price feed.
+        {asset.name} is a private company, so there is no public market price to chart.
+        {NETWORK.isMainnet ? (
+          <> {asset.realTicker} has its own market and Morpho price feed on Base.</>
+        ) : (
+          <>
+            {" "}On testnet the price is a placeholder
+            {testnetPrice ? ` ($${fmtPrice(testnetPrice)})` : ""}; on Base mainnet {asset.realTicker} has its own market and Morpho price feed.
+          </>
+        )}
       </p>
     ) : null;
   const t = timeframe(tf);

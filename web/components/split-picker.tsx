@@ -11,6 +11,9 @@ const SHARES = [
   { pct: 20, label: "20%", hint: "Builds faster" },
 ];
 
+/** A custom share as typed: up to 100, with at most 2 decimals. "", "12." and ".5" are allowed while typing. */
+const SHARE_TEXT = /^\d{0,3}(\.\d{0,2})?$/;
+
 const KIND_LABEL: Record<Asset["kind"], string> = { stock: "Stock", fund: "Fund", commodity: "Gold", crypto: "Crypto" };
 
 /**
@@ -32,6 +35,15 @@ export function SplitPicker({
 }) {
   const [custom, setCustom] = useState(!SHARES.some((s) => s.pct === value.pct));
   const [adjust, setAdjust] = useState(!!value.weights);
+  // The custom field keeps its own text, so "12." and an empty field can be typed. The share only changes on a
+  // valid number; an empty field keeps the last share (and the section below) until the field loses focus.
+  const [text, setText] = useState(value.pct ? String(value.pct) : "");
+  const [seenPct, setSeenPct] = useState(value.pct);
+  if (value.pct !== seenPct) {
+    // Changed from outside (a chip, a saved split): follow it, unless it is what is being typed ("12." is 12).
+    setSeenPct(value.pct);
+    if (Number(text) !== value.pct) setText(value.pct ? String(value.pct) : "");
+  }
   const weights = weightsOf(value);
   const chosen = value.symbols.map((s) => assets.find((a) => a.symbol === s)).filter((a): a is Asset => !!a);
 
@@ -63,10 +75,18 @@ export function SplitPicker({
                 inputMode="decimal"
                 placeholder="15"
                 suffix="%"
-                value={value.pct ? String(value.pct) : ""}
+                value={text}
                 onChange={(e) => {
-                  const pct = Math.max(0, Math.min(100, Number(e.target.value) || 0));
-                  onChange({ ...value, pct, symbols: pct > 0 && value.symbols.length === 0 ? [assets[0].symbol] : value.symbols });
+                  const raw = e.target.value.trim().replace(",", ".");
+                  if (!SHARE_TEXT.test(raw)) return;
+                  const n = Number(raw);
+                  if (n > 100) return;
+                  setText(raw);
+                  if (raw === "" || raw === "." || !Number.isFinite(n) || n === value.pct) return;
+                  onChange({ ...value, pct: n, symbols: n > 0 && value.symbols.length === 0 ? [assets[0].symbol] : value.symbols });
+                }}
+                onBlur={() => {
+                  if ((text === "" || text === "." ? NaN : Number(text)) !== value.pct) setText(value.pct ? String(value.pct) : "");
                 }}
               />
             </div>
@@ -74,7 +94,8 @@ export function SplitPicker({
         </div>
       </div>
 
-      {value.pct > 0 && (
+      {/* Kept while Custom is open, so typing through "" or "0" does not make the page jump. */}
+      {(value.pct > 0 || custom) && (
         <div>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="text-sm font-semibold">Spread it across</h3>

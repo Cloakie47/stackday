@@ -78,7 +78,8 @@ export function parseUsdc(s: string): bigint {
 export function parseAmount(s: string, decimals: number): bigint {
   try {
     const clean = s.trim().replace(/,/g, "");
-    if (!clean) return 0n;
+    // Plain positive decimals only: "-5", "1e3" or "abc" are not amounts (they used to slip through as -5 USDC).
+    if (!clean || !/^\d*\.?\d*$/.test(clean) || clean === ".") return 0n;
     return parseUnits(clean as `${number}`, decimals);
   } catch {
     return 0n;

@@ -271,6 +271,8 @@ export default function EmployerPage() {
   const useDatabase = session.configured && session.signedIn;
   const { team, save, remove, saved } = useTeam(me, useDatabase);
   const attendance = useAttendance(useDatabase);
+  // Attendance only shows once signed in with team members: before that it was a card of empty states.
+  const showAttendance = session.configured && session.signedIn && team.length > 0;
   const names = useNames(team.map((m) => m.wallet));
   const [treasuryAmt, setTreasuryAmt] = useState("");
   const [draft, setDraft] = useState<TeamMember>({ wallet: "", name: "", role: "", salary: "" });
@@ -636,80 +638,75 @@ export default function EmployerPage() {
         <TxStatus state={tx.state} />
       </Card>
 
-      {/* Schedules */}
-      <Card title="Your schedules">
-        {!treasuryKnown ? (
-          <Empty>{p.loading ? "Loading your schedules…" : `Could not load your schedules.`}</Empty>
-        ) : p.schedulesIRun.length === 0 ? (
-          <Empty>No recurring payroll yet.</Empty>
-        ) : (
-          <div className="divide-y divide-line-soft">
-            {p.schedulesIRun.map((s) => {
-              const due = s.active && now > 0 && s.nextPayAt <= now;
-              const funded = !shortOf(s);
-              return (
-                <div key={s.id.toString()} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-[13px] font-medium">
-                      {intervalLabel(s.interval)} · {s.employees.length} {s.employees.length === 1 ? "person" : "people"} ·{" "}
-                      <span className="tabular-nums">{fmtUsdc(s.total)} USDC</span>
-                      {!s.active && <Badge>Paused</Badge>}
-                    </div>
-                    {s.active && (
-                      <div className={`mt-0.5 text-xs ${due && !funded ? "text-danger" : "text-muted"}`}>
-                        {due ? (funded ? "A payday is due now" : "A payday is due, but the treasury is short. Top up to pay it.") : `Next payday ${until(s.nextPayAt, now)}`}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex gap-2">
-                    <Button size="sm" disabled={!viewer.canAct || !due || !funded || tx.state.busy} onClick={() => runSchedule(s.id)}>
-                      Pay now
-                    </Button>
-                    <Button size="sm" variant="secondary" disabled={!viewer.canAct || tx.state.busy} onClick={() => setActive(s.id, !s.active)}>
-                      {s.active ? "Pause" : "Resume"}
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </Card>
-
-      {/* Attendance */}
-      <Card title="Attendance, last 14 days" tip="A record only. It does not change pay.">
-        {!session.configured ? (
-          <Empty>Attendance is not available right now.</Empty>
-        ) : !session.signedIn ? (
-          <Empty>Sign in (in the Team section above) to see your team&apos;s check-ins.</Empty>
-        ) : team.length === 0 ? (
-          <Empty>Add team members to see their check-ins.</Empty>
-        ) : (
-          <div className="space-y-3">
-            {pending > 0 && (
-              <p className="text-xs text-muted">
-                {pending} invited {pending === 1 ? "person has" : "people have"} not accepted yet, so their check-ins are not shown.
-              </p>
-            )}
-            {team
-              .filter((m) => m.status === "accepted")
-              .map((m) => {
-                const checked = attendance.data?.team[m.wallet.toLowerCase()] ?? [];
+      {/* Schedules, and attendance beside them once there is a signed-in team to show. */}
+      <div className={showAttendance ? "grid items-start gap-6 lg:grid-cols-2" : undefined}>
+        <Card title="Your schedules">
+          {!treasuryKnown ? (
+            <Empty>{p.loading ? "Loading your schedules…" : `Could not load your schedules.`}</Empty>
+          ) : p.schedulesIRun.length === 0 ? (
+            <Empty>No recurring payroll yet.</Empty>
+          ) : (
+            <div className="divide-y divide-line-soft">
+              {p.schedulesIRun.map((s) => {
+                const due = s.active && now > 0 && s.nextPayAt <= now;
+                const funded = !shortOf(s);
                 return (
-                  <div key={m.wallet} className="grid items-center gap-2 sm:grid-cols-[10rem_1fr_3rem] sm:gap-3">
-                    <div className="truncate text-[13px] font-medium">{m.name}</div>
-                    <div className="flex gap-1" role="img" aria-label={`${m.name}: ${checked.length} of 14 days`}>
-                      {days.map((d) => (
-                        <span key={d} className={`h-6 flex-1 rounded-[4px] ${checked.includes(d) ? "bg-grow" : "bg-press"}`} />
-                      ))}
+                  <div key={s.id.toString()} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-[13px] font-medium">
+                        {intervalLabel(s.interval)} · {s.employees.length} {s.employees.length === 1 ? "person" : "people"} ·{" "}
+                        <span className="tabular-nums">{fmtUsdc(s.total)} USDC</span>
+                        {!s.active && <Badge>Paused</Badge>}
+                      </div>
+                      {s.active && (
+                        <div className={`mt-0.5 text-xs ${due && !funded ? "text-danger" : "text-muted"}`}>
+                          {due ? (funded ? "A payday is due now" : "A payday is due, but the treasury is short. Top up to pay it.") : `Next payday ${until(s.nextPayAt, now)}`}
+                        </div>
+                      )}
                     </div>
-                    <div className="text-right text-xs tabular-nums text-muted">{checked.length}/14</div>
+                    <div className="flex gap-2">
+                      <Button size="sm" disabled={!viewer.canAct || !due || !funded || tx.state.busy} onClick={() => runSchedule(s.id)}>
+                        Pay now
+                      </Button>
+                      <Button size="sm" variant="secondary" disabled={!viewer.canAct || tx.state.busy} onClick={() => setActive(s.id, !s.active)}>
+                        {s.active ? "Pause" : "Resume"}
+                      </Button>
+                    </div>
                   </div>
                 );
               })}
-          </div>
+            </div>
+          )}
+        </Card>
+
+        {showAttendance && (
+          <Card title="Attendance, last 14 days" tip="A record only. It does not change pay.">
+            <div className="space-y-3">
+              {pending > 0 && (
+                <p className="text-xs text-muted">
+                  {pending} invited {pending === 1 ? "person has" : "people have"} not accepted yet, so their check-ins are not shown.
+                </p>
+              )}
+              {team
+                .filter((m) => m.status === "accepted")
+                .map((m) => {
+                  const checked = attendance.data?.team[m.wallet.toLowerCase()] ?? [];
+                  return (
+                    <div key={m.wallet} className="grid items-center gap-2 sm:grid-cols-[8rem_1fr_3rem] sm:gap-3">
+                      <div className="truncate text-[13px] font-medium">{m.name}</div>
+                      <div className="flex gap-1" role="img" aria-label={`${m.name}: ${checked.length} of 14 days`}>
+                        {days.map((d) => (
+                          <span key={d} className={`h-6 flex-1 rounded-[4px] ${checked.includes(d) ? "bg-grow" : "bg-press"}`} />
+                        ))}
+                      </div>
+                      <div className="text-right text-xs tabular-nums text-muted">{checked.length}/14</div>
+                    </div>
+                  );
+                })}
+            </div>
+          </Card>
         )}
-      </Card>
+      </div>
 
       {FEATURES.privatePay && <PaydayLog address={me} />}
 

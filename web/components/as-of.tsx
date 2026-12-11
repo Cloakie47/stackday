@@ -9,7 +9,7 @@ export function AsOf({ at }: { at: number }) {
   if (!at || !now) return null;
   const time = new Date(at).toISOString().slice(11, 19);
   return (
-    <span className="text-muted" title="Read from the chain. It refreshes every 10 seconds and moves with the market.">
+    <span className="whitespace-nowrap tabular-nums text-muted" title="Read from the chain. It refreshes every 10 seconds and moves with the market.">
       {" "}
       as of {time} UTC, {ageText(quoteAgeS(at, now))}
     </span>
