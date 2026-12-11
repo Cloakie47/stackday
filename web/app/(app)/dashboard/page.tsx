@@ -34,6 +34,7 @@ import {
   buttonClass,
   cx,
   splitColor,
+  TextLink,
   NotLoaded,
   Known,
 } from "@/components/ui";
@@ -130,6 +131,7 @@ function Account({ canAct, wallet }: { canAct: boolean; wallet?: string }) {
   const [message, setMessage] = useState<{ ok: boolean; text: string }>();
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [editing, setEditing] = useState(false);
   const current = names.nameOf(wallet);
   const days = useLastDays(14);
   const checkedToday = attendance.data?.mine.includes(attendance.data.today) ?? false;
@@ -164,100 +166,93 @@ function Account({ canAct, wallet }: { canAct: boolean; wallet?: string }) {
     setTimeout(() => setCopied(false), 1500);
   }
 
-  const idRow = uid && (
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line-soft bg-popover px-4 py-3">
-      <div>
-        <div className="text-xs text-muted">
-          <LabelTip
-            label={`Your ${BRAND.name} ID`}
-            tip={account.mode === "personal" ? `Your unique ${BRAND.name} ID.` : "Share it with a business so it can add you to its team."}
-          />
-        </div>
-        <div className="mt-0.5 font-mono text-[15px] font-medium tracking-wide">{uid}</div>
-      </div>
-      <Button size="sm" variant="secondary" onClick={copyId}>
-        {copied ? "Copied" : "Copy ID"}
-      </Button>
-    </div>
-  );
+  const roleLabel = account.role ? (account.role === "individual" ? "Personal" : account.role === "owner" ? "Business owner" : "Team member") : undefined;
 
   return (
     <Card
       title="Your account"
       action={
-        account.role ? (
-          <Link href="/start" className="text-xs font-semibold text-ink hover:text-brand-ink">
-            {account.role === "individual" ? "Personal" : account.role === "owner" ? "Business owner" : "Team member"} · change
+        roleLabel ? (
+          <Link href="/start">
+            <TextLink>{roleLabel} · change</TextLink>
           </Link>
         ) : undefined
       }
     >
-      {idRow}
-      {!session.signedIn ? (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="max-w-md text-[13px] text-muted">
-            {current ? (
-              <>
-                This wallet is <strong className="font-medium text-ink">@{current}</strong>. Sign in to change it or check in.
-              </>
-            ) : (
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+        {uid && (
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted">
               <LabelTip
-                label={account.mode === "personal" ? "Sign in to pick a name." : "Sign in to pick a name and check in."}
-                tip="Signing proves you own this wallet. It is free and sends no transaction."
+                label={`${BRAND.name} ID`}
+                tip={account.mode === "personal" ? `Your unique ${BRAND.name} ID.` : "Share it with a business so it can add you to its team."}
               />
-            )}
-          </p>
-          <Button variant="secondary" disabled={!canAct || session.busy} onClick={session.signIn}>
-            {session.busy ? "Check your wallet…" : "Sign in with wallet"}
-          </Button>
-          {session.error && <p className="w-full text-[13px] text-danger">{session.error}</p>}
-        </div>
-      ) : (
-        <div className="grid gap-6 sm:grid-cols-2">
-          <div>
-            {current && (
-              <p className="text-[13px] text-muted">
-                You are <strong className="font-medium text-ink">@{current}</strong>.
-              </p>
-            )}
-            <div className="mt-2 flex items-end gap-2">
-              <div className="flex-1">
-                <Field
-                  label={current ? "Change name" : "Name"}
-                  placeholder="Pick a unique name, for example maya_k"
-                  value={name}
-                  onChange={(e) => setName(e.target.value.toLowerCase())}
-                  maxLength={20}
-                />
-              </div>
-              <Button variant="secondary" disabled={saving || name.length < 3} onClick={save}>
-                Save
-              </Button>
-            </div>
-            {message && <p className={`mt-2 text-[13px] ${message.ok ? "text-grow" : "text-danger"}`}>{message.text}</p>}
+            </span>
+            <span className="font-mono text-[13px] font-medium tracking-wide">{uid}</span>
+            <Button size="sm" variant="ghost" onClick={copyId}>
+              {copied ? "Copied" : "Copy"}
+            </Button>
           </div>
-          {account.mode !== "personal" && (
-            <div>
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-[13px] text-muted">
-                  <LabelTip label="Check in, last 14 days" tip="Only teams you accept can see your check-ins. It does not change your pay." />
-                </p>
-                <Button size="sm" variant={checkedToday ? "secondary" : "primary"} disabled={checkedToday} onClick={attendance.checkIn}>
-                  {checkedToday ? "Checked in today" : "Check in for today"}
-                </Button>
-              </div>
-              <div className="mt-3 flex gap-1" role="img" aria-label="Attendance for the last 14 days">
-                {days.map((d) => (
-                  <span
-                    key={d}
-                    className={`h-6 flex-1 rounded-[4px] transition-colors duration-300 ${attendance.data?.mine.includes(d) ? "bg-grow" : "bg-press"}`}
-                  />
-                ))}
-              </div>
-            </div>
+        )}
+        <div className="flex min-w-0 items-center gap-2 text-[13px] text-muted">
+          {current ? (
+            <span>
+              Name <strong className="font-medium text-ink">@{current}</strong>
+            </span>
+          ) : (
+            <span>No name yet</span>
+          )}
+          {session.signedIn && !editing && (
+            <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
+              {current ? "Change" : "Pick a name"}
+            </Button>
           )}
         </div>
+        {session.signedIn && account.mode !== "personal" && (
+          <div className="flex items-center gap-3">
+            <div className="flex w-28 gap-0.5" role="img" aria-label="Attendance for the last 14 days">
+              {days.map((d) => (
+                <span key={d} className={`h-4 flex-1 rounded-[3px] transition-colors duration-300 ${attendance.data?.mine.includes(d) ? "bg-grow" : "bg-press"}`} />
+              ))}
+            </div>
+            <InfoTip label="Check in">Your check-ins for the last 14 days. Only teams you accept can see them. It does not change your pay.</InfoTip>
+            <Button size="sm" variant={checkedToday ? "secondary" : "primary"} disabled={checkedToday} onClick={attendance.checkIn}>
+              {checkedToday ? "Checked in today" : "Check in"}
+            </Button>
+          </div>
+        )}
+        {!session.signedIn && (
+          <div className="ml-auto flex items-center gap-2">
+            <InfoTip label="Sign in">
+              {account.mode === "personal" ? "Sign in to pick a name." : "Sign in to pick a name and check in."} Signing proves you own this wallet. It is free and sends no transaction.
+            </InfoTip>
+            <Button size="sm" variant="secondary" disabled={!canAct || session.busy} onClick={session.signIn}>
+              {session.busy ? "Check your wallet…" : "Sign in with wallet"}
+            </Button>
+          </div>
+        )}
+      </div>
+      {session.error && !session.signedIn && <p className="mt-2 text-[13px] text-danger">{session.error}</p>}
+      {session.signedIn && editing && (
+        <div className="mt-3 flex max-w-md items-end gap-2">
+          <div className="flex-1">
+            <Field
+              label={current ? "Change name" : "Name"}
+              placeholder="Pick a unique name, for example maya_k"
+              value={name}
+              onChange={(e) => setName(e.target.value.toLowerCase())}
+              maxLength={20}
+            />
+          </div>
+          <Button variant="secondary" disabled={saving || name.length < 3} onClick={save}>
+            Save
+          </Button>
+          <Button variant="ghost" onClick={() => setEditing(false)}>
+            Cancel
+          </Button>
+        </div>
       )}
+      {message && <p className={`mt-2 text-[13px] ${message.ok ? "text-grow" : "text-danger"}`}>{message.text}</p>}
     </Card>
   );
 }
@@ -310,8 +305,8 @@ function PaydayPlanCard({ p, now }: { p: Portfolio; now: number }) {
     <Card
       title="Payday plan"
       action={
-        <Link href="/pay" className="text-xs font-semibold text-ink hover:text-brand-ink">
-          {legs.length ? "Edit plan" : "Set a plan"}
+        <Link href="/pay">
+          <TextLink>{legs.length ? "Edit plan" : "Set a plan"}</TextLink>
         </Link>
       }
     >
@@ -372,8 +367,8 @@ function RecurringCard({ p, now }: { p: Portfolio; now: number }) {
       title="Recurring buys"
       action={
         INVEST ? (
-          <Link href="/invest" className="text-xs font-semibold text-ink hover:text-brand-ink">
-            {recurring.length ? "Manage" : "Start one"}
+          <Link href="/invest">
+            <TextLink>{recurring.length ? "Manage" : "Start one"}</TextLink>
           </Link>
         ) : undefined
       }
@@ -413,53 +408,51 @@ function LoanCard({ p, health, available, rate, known }: { p: Portfolio; health:
     );
   const loans = p.positions.filter((x) => x.debt > 0n).sort((a, b) => (b.debt > a.debt ? 1 : -1));
   const backing = p.positions.filter((x) => x.collateral > 0n).sort((a, b) => (b.value > a.value ? 1 : -1));
+  // The loan amount, health and available-to-borrow figures are in the summary row above; this card
+  // shows the health meter, what backs the loan and the actions. Phones do not show "Available" up top.
+  const availableRow = (
+    <div className="lg:hidden">
+      <Row label="Available to borrow" tip="How much USDC you can borrow now against what you locked, within your borrow limit.">
+        <span className="text-brand-ink">${fmtUsdc(available)}</span>
+      </Row>
+    </div>
+  );
   return (
     <Card
       title="Loan"
       action={
         <span className="flex items-center gap-4">
           {loans.length > 0 && (
-            <Link href="/risk" className="hit text-xs font-semibold text-muted hover:text-ink">
-              Stress test
+            <Link href="/risk" className="hit">
+              <TextLink className="text-muted hover:text-ink">Stress test</TextLink>
             </Link>
           )}
-          <Link href={loans.length ? "/borrow?tab=repay" : "/borrow"} className="text-xs font-semibold text-ink hover:text-brand-ink">
-            {loans.length ? "Repay" : "Borrow"}
+          <Link href={loans.length ? "/borrow?tab=repay" : "/borrow"}>
+            <TextLink>{loans.length ? "Repay" : "Borrow"}</TextLink>
           </Link>
         </span>
       }
     >
       {loans.length === 0 ? (
         <>
-          <div className="flex items-baseline gap-3">
-            <span className="font-display text-[28px] leading-none tracking-[-0.02em]">No loan</span>
-          </div>
-          <div className="mt-4">
-            <Row label="Available to borrow" tip="How much USDC you can borrow now against what you locked, within your borrow limit.">
-              <span className="text-brand-ink">${fmtUsdc(available)}</span>
-            </Row>
-          </div>
+          <p className="text-[13px] text-muted">No loan open. Lock assets and borrow USDC against them instead of selling.</p>
+          <div className="mt-3">{availableRow}</div>
         </>
       ) : (
         <>
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span className="font-display text-[28px] leading-none tracking-[-0.02em] tabular-nums">{fmtUsdc(p.totalDebt)}</span>
-            <span className="inline-flex items-center gap-2 text-[13px] text-muted">
-              USDC borrowed against
-              {backing.length > 0 && <AssetStack assets={backing.map((x) => x.asset)} size={20} />}
-              <span className="hidden sm:inline">{backing.map((x) => x.asset.name).slice(0, 2).join(" and ")}{backing.length > 2 ? " and more" : ""}</span>
-            </span>
-          </div>
-          <div className="mt-5">
+          <p className="inline-flex flex-wrap items-center gap-2 text-[13px] text-muted">
+            Borrowed against
+            {backing.length > 0 && <AssetStack assets={backing.map((x) => x.asset)} size={20} />}
+            <span>{backing.map((x) => x.asset.name).slice(0, 2).join(" and ")}{backing.length > 2 ? " and more" : ""}</span>
+          </p>
+          <div className="mt-4">
             <HealthMeter health={health} />
           </div>
           <div className="mt-3">
             <Row label="Borrow rate" tip={`Morpho interest${BORROW_FEE_BPS > 0n ? ` plus the ${BRAND.name} fee of ${Number(BORROW_FEE_BPS) / 100}% a year` : ""}. It moves with how much of the market is lent out.`}>
               {rate.toFixed(2)}% a year, variable
             </Row>
-            <Row label="Available to borrow">
-              <span className="text-brand-ink">${fmtUsdc(available)}</span>
-            </Row>
+            {availableRow}
           </div>
         </>
       )}

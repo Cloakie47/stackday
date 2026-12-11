@@ -126,6 +126,42 @@ function Gifts({ prefill }: { prefill: Prefill }) {
   const canAct = viewer.canAct && !!GIFT_BOX;
   const signInForMessages = session.configured && !session.signedIn && (gifts.received.length > 0 || gifts.sent.length > 0);
 
+  const sentTip = FEATURES.keeper ? "Until a gift is opened you can take it back. Unopened gifts come back to you on their own after they expire (the keeper refunds them daily on weekdays)." : "Until a gift is opened you can take it back. After it expires, take it back here: refunds are not automatic on this network.";
+  const sentList = (
+    <>
+      {gifts.loading ? (
+        <Skeleton className="h-16" />
+      ) : gifts.sent.length === 0 && gifts.failed ? (
+        <Empty>Could not load your gifts.</Empty>
+      ) : gifts.sent.length === 0 ? (
+        <Empty>You have not sent a gift yet.</Empty>
+      ) : (
+        <ul className="divide-y divide-line-soft">
+          {gifts.sent.map((g) => {
+            const state = giftState(g, now);
+            return (
+              <GiftRow
+                key={g.id.toString()}
+                g={g}
+                who={`to ${names.display(g.recipient)}`}
+                now={now}
+                message={gifts.messages[g.id.toString()]}
+                hideMix={state === "pending"}
+                actions={
+                  (state === "pending" || state === "expired") && canAct ? (
+                    <Button size="sm" variant="secondary" disabled={tx.state.busy} onClick={() => tx.run([buildRevokeCall(GIFT_BOX!, g.id)], "Taken back. The USDC is in your wallet again.")}>
+                      {state === "expired" ? "Refund now" : "Revoke"}
+                    </Button>
+                  ) : undefined
+                }
+              />
+            );
+          })}
+        </ul>
+      )}
+    </>
+  );
+
   return (
     <>
       <PageHeader title="Gifts" lead={`Send someone a box of stocks worth an amount of ${USDC_LABEL}. They open it into their own vault.`} />
@@ -198,50 +234,30 @@ function Gifts({ prefill }: { prefill: Prefill }) {
       )}
 
       {tab === "sent" && (
-        <Card title="Sent" tip={FEATURES.keeper ? "Until a gift is opened you can take it back. Unopened gifts come back to you on their own after they expire (the keeper refunds them daily on weekdays)." : "Until a gift is opened you can take it back. After it expires, take it back here: refunds are not automatic on this network."}>
-          {gifts.loading ? (
-            <Skeleton className="h-16" />
-          ) : gifts.sent.length === 0 && gifts.failed ? (
-            <Empty>Could not load your gifts.</Empty>
-          ) : gifts.sent.length === 0 ? (
-            <Empty>You have not sent a gift yet.</Empty>
-          ) : (
-            <ul className="divide-y divide-line-soft">
-              {gifts.sent.map((g) => {
-                const state = giftState(g, now);
-                return (
-                  <GiftRow
-                    key={g.id.toString()}
-                    g={g}
-                    who={`to ${names.display(g.recipient)}`}
-                    now={now}
-                    message={gifts.messages[g.id.toString()]}
-                    hideMix={state === "pending"}
-                    actions={
-                      (state === "pending" || state === "expired") && canAct ? (
-                        <Button size="sm" variant="secondary" disabled={tx.state.busy} onClick={() => tx.run([buildRevokeCall(GIFT_BOX!, g.id)], "Taken back. The USDC is in your wallet again.")}>
-                          {state === "expired" ? "Refund now" : "Revoke"}
-                        </Button>
-                      ) : undefined
-                    }
-                  />
-                );
-              })}
-            </ul>
-          )}
+        <Card title="Sent" tip={sentTip}>
+          {sentList}
           <TxStatus state={tx.state} />
         </Card>
       )}
 
       {tab === "send" && (
-        <div className="mx-auto w-full max-w-xl">
-          {fromLink && (
-            <Notice>
-              Filled in from the chat: {[prefill.usdc && `${prefill.usdc} ${USDC_LABEL}`, prefill.box && BOX_LABEL[prefill.box]].filter(Boolean).join(", ")}. Choose who the gift is for, then
-              check and send.
-            </Notice>
-          )}
-          <SendGift me={viewer.canAct ? me : undefined} walletUsdc={portfolio.known.wallet ? portfolio.walletUsdc : undefined} onSent={() => gifts.refetch()} initial={prefill} />
+        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)]">
+          <div className="min-w-0">
+            {fromLink && (
+              <Notice>
+                Filled in from the chat: {[prefill.usdc && `${prefill.usdc} ${USDC_LABEL}`, prefill.box && BOX_LABEL[prefill.box]].filter(Boolean).join(", ")}. Choose who the gift is for, then
+                check and send.
+              </Notice>
+            )}
+            <SendGift me={viewer.canAct ? me : undefined} walletUsdc={portfolio.known.wallet ? portfolio.walletUsdc : undefined} onSent={() => gifts.refetch()} initial={prefill} />
+          </div>
+          {/* Desktop only: the Sent list beside the form, so the wide screen is not empty. Phones use the Sent tab. */}
+          <div className="hidden lg:sticky lg:top-24 lg:block">
+            <Card title="Sent" tip={sentTip}>
+              {sentList}
+              <TxStatus state={tx.state} />
+            </Card>
+          </div>
         </div>
       )}
 

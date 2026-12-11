@@ -1,7 +1,7 @@
 "use client";
 
 import { PrivateCollect, PrivateRecords } from "@/components/private-collect";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { isAddress } from "viem";
 import { useViewer } from "@/components/providers";
 import {
@@ -20,6 +20,7 @@ import {
   Segmented,
   SplitBar,
   TxStatus,
+  cx,
   splitColor,
 } from "@/components/ui";
 import { factoryAbi, payrollAbi } from "@/lib/abis";
@@ -41,6 +42,7 @@ import { SplitPicker } from "@/components/split-picker";
 import { RoutePicker } from "@/components/route-picker";
 import type { Asset } from "@/lib/contracts";
 import { splitToBps, type Split } from "@/lib/split";
+import { buyGuardBps, guardLine, guardSkips, listNames, marketClosed, noPriceLine, weekendLine } from "@/lib/paydayNotices";
 
 
 /** The fee only applies to the "every payday" plan; a one-time choice is free (Payroll.sol). */
@@ -120,6 +122,26 @@ export default function PayPage() {
     stale.push({ pos: rulePos } as (typeof legs)[number]);
   const feeUsdc = legs.reduce((a, l) => a + l.fee, 0n);
 
+  // Payday warnings, merged into one box above the Claim button (lib/paydayNotices.ts holds the rules).
+  // Buys inside the claim only: the aggregator route claims in USDC and buys afterwards; a paused pilot buys nothing.
+  const buysAtClaim = !viaAggregator && !NETWORK.pilot?.paused;
+  const closed = buysAtClaim ? stale.filter((l) => marketClosed(l.pos.priceUpdatedAt, now)) : [];
+  const noPrice = buysAtClaim ? stale.filter((l) => !closed.includes(l)) : [];
+  // Price guard (mainnet Payroll): a quote reloads whenever the amount changes, so keep the last answer per asset
+  // while the new one loads. Otherwise the warning would blink and move the Claim button while someone types.
+  const guard = buyGuardBps();
+  const guardNow: Record<string, boolean> = {};
+  legs.forEach((l, i) => {
+    if (marketQuotes[i]) guardNow[l.pos.asset.symbol] = guardSkips(marketQuotes[i], l.pos.asset.decimals, guard);
+  });
+  const [guardSeen, setGuardSeen] = useState<Record<string, boolean>>({});
+  if (Object.entries(guardNow).some(([k, v]) => guardSeen[k] !== v)) setGuardSeen({ ...guardSeen, ...guardNow });
+  const guarded =
+    buysAtClaim && !p.emergencyActive && guard !== null
+      ? legs.filter((l) => l.usdc > 0n && !stale.includes(l) && (guardNow[l.pos.asset.symbol] ?? guardSeen[l.pos.asset.symbol] ?? false))
+      : [];
+  const pausedLegs = legs.filter((l) => l.pos.transfersPaused);
+
 
   async function submit() {
     if (!claim) return;
@@ -195,6 +217,9 @@ export default function PayPage() {
   const ruleAsset = assetByToken(p.emergencyRule?.asset);
   // Issue #108: a claim's minimum outputs come from prices, the saved plan and the emergency rule. All must
   // be read first; a failed read is not "no plan" or "no rule".
+  // The plan gets its own card only when there is one; otherwise it is a line in the Claim card.
+  const showPlanCard = !!me && p.known.sipPlan && p.sipPlan.length > 0;
+  const showRecurring = p.schedulesPayingMe.length > 0;
   const claimReady = !me || (p.known.claims && p.known.positions && p.known.sipPlan && p.known.emergency);
 
   return (
@@ -205,7 +230,8 @@ export default function PayPage() {
         aside={<a href={guideHref("employees")} className="text-xs font-semibold text-ink hover:text-brand-ink">How payday works</a>}
       />
 
-      {!me && <Notice>Connect a wallet to see your salary.</Notice>}
+      {/* One connect prompt: without a wallet the salary, plan and private pay cards would each repeat it. */}
+      {!me && <Notice>Connect a wallet to see your salary, your payday plan and private pay.</Notice>}
       <LoadError show={!!me && p.failed} onRetry={p.retry} what="your salary, plan or prices" />
 
       {due.map((s) => (
@@ -228,15 +254,12 @@ export default function PayPage() {
         </div>
       ))}
 
+      {me && (
       <Card title="Claim your salary">
-        {me && !p.known.claims ? (
+        {!p.known.claims ? (
           <Empty>{p.loading ? "Loading your salary…" : `Could not load your salary.`}</Empty>
         ) : p.claims.length === 0 ? (
-          <Empty>
-            {me
-              ? "Nothing to claim yet."
-              : "Connect a wallet to see your salary."}
-          </Empty>
+          <Empty>Nothing to claim yet.</Empty>
         ) : (
           <div className="space-y-6">
             <div className="flex flex-wrap items-end justify-between gap-4">
@@ -322,7 +345,7 @@ export default function PayPage() {
                       {l.pos.asset.symbol}
                       {NETWORK.isMainnet && (
                         <span className="text-muted">
-                          {fromMarket ? (mq && mq.ok && mq.stale ? " at the last market price" : " at the market price") : " at the oracle price"}
+                          {fromMarket ? (mq && mq.ok && mq.stale ? " at the last market price" : " at the market price") : " at the reference price"}
                         </span>
                       )}
                     </Row>
@@ -346,42 +369,64 @@ export default function PayPage() {
               </div>
             </div>
 
-            {p.emergencyActive && p.emergencyRule && ruleAsset && (
-              <Notice tone="warn">
-                <strong className="font-semibold">Emergency rule active.</strong> At least {fmtPct(p.emergencyRule.bps)} of this salary buys{" "}
-                {ruleAsset.name} for that loan&apos;s collateral (health at or below {fmtHealth(p.emergencyRule.threshold)}), so other
-                choices are skipped.
-              </Notice>
-            )}
-            {legs
-              .filter((l) => l.pos.transfersPaused)
-              .map((l) => (
-                <Notice key={l.pos.asset.symbol} tone="warn">
-                  {l.pos.asset.symbol} transfers are paused. That part is paid to you in USDC.
-                </Notice>
-              ))}
-
             {NETWORK.isMainnet && sipUsdc > 0n && legs[0] && legs[0].usdc > 0n && (
               <OtherAppsQuotes want={{ symbol: legs[0].pos.asset.symbol, usdc: legs[0].usdc - legs[0].fee }} nowMs={nowMs} />
             )}
+            {(() => {
+              const items: { key: string; body: ReactNode }[] = [];
+              if (p.emergencyActive && p.emergencyRule && ruleAsset)
+                items.push({
+                  key: "rule",
+                  body: (
+                    <>
+                      <strong className="font-semibold">Emergency rule active.</strong> At least {fmtPct(p.emergencyRule.bps)} of this salary buys{" "}
+                      {ruleAsset.name} for that loan&apos;s collateral (health at or below {fmtHealth(p.emergencyRule.threshold)}), so other choices are
+                      skipped.
+                    </>
+                  ),
+                });
+              if (NETWORK.pilot?.paused && sipUsdc > 0n)
+                items.push({ key: "pilot", body: "New buys are paused on this pilot. Your whole salary is paid in USDC; nothing is bought." });
+              if (pausedLegs.length > 0)
+                items.push({
+                  key: "paused",
+                  body: `${listNames(pausedLegs.map((l) => l.pos.asset.symbol))} transfers are paused. ${pausedLegs.length > 1 ? "Those parts are" : "That part is"} paid to you in USDC.`,
+                });
+              if (closed.length > 0) items.push({ key: "closed", body: weekendLine(closed.map((l) => l.pos.asset.name)) });
+              if (noPrice.length > 0) items.push({ key: "noprice", body: noPriceLine(noPrice.map((l) => l.pos.asset.name)) });
+              if (guard !== null) for (const l of guarded) items.push({ key: `guard-${l.pos.asset.symbol}`, body: guardLine(l.pos.asset.name, guard) });
+              if (items.length === 0) return null;
+              return (
+                <Notice tone="warn">
+                  {items.length === 1 ? (
+                    items[0].body
+                  ) : (
+                    <ul className="list-disc space-y-1 pl-4">
+                      {items.map((it) => (
+                        <li key={it.key}>{it.body}</li>
+                      ))}
+                    </ul>
+                  )}
+                </Notice>
+              );
+            })()}
             {NETWORK.isMainnet && sipUsdc > 0n && <IssuerNotice />}
-            {NETWORK.pilot?.paused && sipUsdc > 0n && (
-              <Notice tone="warn">New buys are paused on this pilot. Your whole salary is paid in USDC; nothing is bought.</Notice>
-            )}
-            {!viaAggregator && stale.map((l) => (
-              <Notice key={`stale-${l.pos.asset.symbol}`} tone="warn">
-                The {l.pos.asset.name} price is older than 26 hours (the stock market is closed) or missing, so that buy is
-                skipped and its share is paid to you in USDC. Claim when the market is open to buy.
-              </Notice>
-            ))}
 
             <Button size="lg" className="w-full sm:w-auto" disabled={!viewer.canAct || !claimReady || tx.state.busy || !isAddress(to)} onClick={submit}>
               Claim {fmtUsdc(amount)} USDC
             </Button>
           </div>
         )}
+        {/* No saved plan: one line here instead of a card of its own. */}
+        {!p.known.sipPlan ? (
+          !p.loading && <p className="mt-4 text-xs text-muted">Could not load your payday plan.</p>
+        ) : (
+          p.sipPlan.length === 0 &&
+          FEATURES.recurringBuys && <p className="mt-4 text-xs text-muted">No payday plan yet. Choose &quot;Every payday&quot; when you claim to set one.</p>
+        )}
         <TxStatus state={tx.state} />
       </Card>
+      )}
 
       {toBuy.length > 0 && (
         <Card title="Buy with your salary" tip="Routes from LI.FI, KyberSwap, Velora and others, compared for you. The bought asset goes straight into your vault. No Stackday fee.">
@@ -398,50 +443,49 @@ export default function PayPage() {
         </Card>
       )}
 
-      <Card title="Your payday plan">
-        {me && !p.known.sipPlan ? (
-          <Empty>{p.loading ? "Loading your payday plan…" : `Could not load your payday plan.`}</Empty>
-        ) : p.sipPlan.length === 0 ? (
-          <Empty>No payday plan yet. Choose &quot;Every payday&quot; when you claim to set one.</Empty>
-        ) : (
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex flex-wrap gap-2">
-              {p.sipPlan.map((leg) => {
-                const a = assetByToken(leg.asset);
-                return a ? (
-                  <span key={a.symbol} className="inline-flex h-[30px] items-center gap-[7px] rounded-full bg-hover pl-1 pr-3 text-[12.5px] font-medium">
-                    <AssetIcon asset={a} size={20} /> {fmtPct(leg.bps)} into {a.name}
-                  </span>
-                ) : null;
-              })}
-            </div>
-            <Button variant="secondary" size="sm" disabled={!viewer.canAct || tx.state.busy} onClick={turnOffPlan}>
-              Turn off
-            </Button>
-          </div>
-        )}
-      </Card>
-
-      {p.schedulesPayingMe.length > 0 && (
-        <Card title="Your recurring salary">
-          <div className="divide-y divide-line-soft">
-            {p.schedulesPayingMe.map((s) => (
-              <div key={s.id.toString()} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                <div>
-                  <div className="text-[13px] font-medium">
-                    {names.display(s.employer)} · {intervalLabel(s.interval)}
-                  </div>
-                  <div className="text-xs text-muted">
-                    {s.active ? `Next payday ${until(s.nextPayAt, now)}` : <span className="text-warn">Paused by the employer</span>}
-                  </div>
+      {(showPlanCard || showRecurring) && (
+        <div className={cx("grid items-start gap-6", showPlanCard && showRecurring && "lg:grid-cols-2")}>
+          {showPlanCard && (
+            <Card title="Your payday plan">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex flex-wrap gap-2">
+                  {p.sipPlan.map((leg) => {
+                    const a = assetByToken(leg.asset);
+                    return a ? (
+                      <span key={a.symbol} className="inline-flex h-[30px] items-center gap-[7px] rounded-full bg-hover pl-1 pr-3 text-[12.5px] font-medium">
+                        <AssetIcon asset={a} size={20} /> {fmtPct(leg.bps)} into {a.name}
+                      </span>
+                    ) : null;
+                  })}
                 </div>
-                <div className="text-[13px] tabular-nums">{fmtUsdc(s.mine)} USDC</div>
+                <Button variant="secondary" size="sm" disabled={!viewer.canAct || tx.state.busy} onClick={turnOffPlan}>
+                  Turn off
+                </Button>
               </div>
-            ))}
-          </div>
-        </Card>
+            </Card>
+          )}
+          {showRecurring && (
+            <Card title="Your recurring salary">
+              <div className="divide-y divide-line-soft">
+                {p.schedulesPayingMe.map((s) => (
+                  <div key={s.id.toString()} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                    <div>
+                      <div className="text-[13px] font-medium">
+                        {names.display(s.employer)} · {intervalLabel(s.interval)}
+                      </div>
+                      <div className="text-xs text-muted">
+                        {s.active ? `Next payday ${until(s.nextPayAt, now)}` : <span className="text-warn">Paused by the employer</span>}
+                      </div>
+                    </div>
+                    <div className="text-[13px] tabular-nums">{fmtUsdc(s.mine)} USDC</div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+        </div>
       )}
-      {FEATURES.privatePay && <PrivateCollect p={p} address={me} canAct={viewer.canAct} />}
+      {FEATURES.privatePay && me && <PrivateCollect p={p} address={me} canAct={viewer.canAct} />}
       {FEATURES.privatePay && <PrivateRecords address={me} role="member" />}
     </>
   );

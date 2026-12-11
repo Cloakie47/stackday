@@ -123,7 +123,7 @@ export function PrivateCollect({ p, address, canAct }: { p: Portfolio; address: 
       tip="Your employer can pay you without the amount showing on chain. Only you can read it: it is decrypted in your browser. Collect it here and invest a share in the same step. Whatever you do not withdraw stays private."
       badge={<Badge tone="grow">Real on {NETWORK.name}</Badge>}
     >
-      <p className="text-xs text-muted">Confidential transfers by Fairblock. {NETWORK.isMainnet ? "Real USDC." : "Test USDC."}</p>
+      <p className="text-xs text-muted">Private pay by Fairblock. {NETWORK.isMainnet ? "Real USDC." : "Test USDC."}</p>
 
       {waiting.data && step === "idle" && (
         <div className="mt-4">
@@ -139,7 +139,7 @@ export function PrivateCollect({ p, address, canAct }: { p: Portfolio; address: 
           <p className="text-[13px] text-muted">
             <LabelTip
               label="Turn it on once, before your first private payday."
-              tip="One signature makes your private keys (kept in your browser), then one transaction opens your account. Fairblock confirms it in about a minute."
+              tip="One signature makes your private keys (kept in your browser), then one transaction opens your account. It is confirmed in about a minute."
             />
           </p>
           <Button className="mt-3" disabled={busy} onClick={pp.turnOn}>
@@ -150,7 +150,7 @@ export function PrivateCollect({ p, address, canAct }: { p: Portfolio; address: 
         <div className="mt-5">
           <Notice>
             <span className="inline-flex items-center gap-2">
-              <Spinner /> Fairblock is confirming your private account. You can already tell your employer you are ready.
+              <Spinner /> Confirming your private account (about a minute). You can already tell your employer you are ready.
             </span>
           </Notice>
         </div>
@@ -220,7 +220,7 @@ export function PrivateCollect({ p, address, canAct }: { p: Portfolio; address: 
                     />
                   </p>
                 )}
-                <p>Fairblock takes a small fee on each withdrawal. Amounts that leave the private balance are visible on chain.</p>
+                <p>The private pay network (not Stackday) takes a small fee on each withdrawal. Amounts that leave the private balance are visible on chain.</p>
               </div>
 
               <Button
@@ -271,7 +271,7 @@ export function PrivatePaySetup({ address, canAct }: { address: string | undefin
   const pp = usePrivatePay(address);
   if (!address || !pp.status) return null;
   if (pp.status !== "off")
-    return <p className="mt-3 text-xs text-grow">{pp.status === "confirming" ? "Private pay: Fairblock is confirming your account." : "Private pay is on: your employer can pay you privately."}</p>;
+    return <p className="mt-3 text-xs text-grow">{pp.status === "confirming" ? "Private pay: confirming your account." : "Private pay is on: your employer can pay you privately."}</p>;
   return (
     <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-popover px-4 py-3">
       <p className="max-w-md text-xs text-muted">
@@ -314,7 +314,7 @@ export function PrivateRecords({ address, role }: { address: string | undefined;
       <p className="text-xs text-muted">
         Kept in this browser only.{" "}
         <a className="font-semibold text-brand-ink underline-offset-4 hover:underline" href="https://docs.fairblock.network/ct/how-it-works/compliance" target="_blank" rel="noreferrer">
-          Fairblock compliance
+          Compliance details
         </a>
       </p>
       <div className="mt-3 divide-y divide-line-soft">

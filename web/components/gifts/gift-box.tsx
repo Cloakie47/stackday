@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { NETWORK, USDC_LABEL } from "@/lib/network";
+import { USDC_LABEL } from "@/lib/network";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { usePublicClient } from "wagmi";
 import { AssetIcon, Button, Notice, Spinner, cx } from "@/components/ui";
@@ -14,15 +14,9 @@ import type { Gift } from "@/lib/gifts/useGifts";
 import { useTx } from "@/lib/useTx";
 import { GiftBurst } from "./gift-burst";
 
-/** The three notices every gift screen carries. */
+/** The gift-specific notice. The network and "outside the US" lines are in the site footer on every page. */
 export function GiftNotices({ className = "" }: { className?: string }) {
-  return (
-    <ul className={cx("flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] leading-4 text-muted", className)}>
-      <li>{NETWORK.isMainnet ? "Base mainnet, real USDC and real tokens" : "Base Sepolia testnet, test tokens"}</li>
-      <li>Only for people in eligible places outside the US</li>
-      <li>Gifts may have tax rules where you live</li>
-    </ul>
-  );
+  return <p className={cx("flex flex-wrap text-[11.5px] leading-4 text-muted", className)}>Gifts may have tax rules where you live.</p>;
 }
 
 /**

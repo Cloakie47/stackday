@@ -6,16 +6,18 @@ import { CollateralBasket, type Tab } from "@/components/collateral-basket";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState, type ReactNode } from "react";
 import { useViewer } from "@/components/providers";
-import { ReadFailed } from "@/components/read-failed";
 import { useAccountState } from "@/lib/useAccount";
-import { Badge, Button, Card, Field, Notice, Row, Select, TxStatus } from "@/components/ui";
+import { Badge, Button, Card, Field, NotLoaded, PageHeader, Row, Select, TxStatus, cx } from "@/components/ui";
 import { payrollAbi, vaultAbi } from "@/lib/abis";
 import { ADDR, ASSETS, BORROWABLE, ZERO, assetByToken } from "@/lib/contracts";
 import { fmtAsset, fmtHealth, fmtPct, fmtUsdc, parseAmount } from "@/lib/format";
 import { usePortfolio, type Portfolio } from "@/lib/usePortfolio";
 import { useTx } from "@/lib/useTx";
 
-/** Reads ?tab=repay or ?tab=collateral so links can open the panel on that action. */
+/**
+ * Reads ?tab=repay or ?tab=collateral so links can open the panel on that action. Until the link is read (the
+ * Suspense fallback), the panel shows a placeholder instead of the Borrow tab, so ?tab=repay does not jump.
+ */
 function BasketFromUrl({ p, head }: { p: Portfolio; head: ReactNode }) {
   const q = useSearchParams().get("tab");
   const tab: Tab = q === "repay" ? "repay" : q === "collateral" || q === "lock" ? "lock" : "borrow";
@@ -74,39 +76,18 @@ function BorrowPage() {
       off ? "Emergency rule turned off." : "Emergency rule saved.",
     );
 
-  const head = (
-    <div>
-      <div className="mb-3 flex items-center gap-2 pt-1 text-xs text-muted sm:pt-3">
-        Borrow <span aria-hidden>/</span> <b className="font-medium text-ink">USDC against your vault</b>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
-        <h1 className="flex items-center gap-3.5 font-display text-[34px] font-light leading-none tracking-[-0.025em] sm:text-[44px]">
-          USDC
-          <span className="h-[30px] w-px bg-line sm:h-[34px]" aria-hidden />
-          <span className="text-cents">Your vault</span>
-        </h1>
-        <Badge>Variable rate</Badge>
-      </div>
-    </div>
-  );
+  const head = <PageHeader title="Borrow" lead="USDC against your vault." aside={<Badge>Variable rate</Badge>} />;
 
   return (
     <>
-      <ReadFailed failed={p.failed} />
-      {!me && (
-        <>
-          {head}
-          <Notice>Connect a wallet to borrow.</Notice>
-        </>
-      )}
+      {/* One error banner for the page: the basket's LoadError (it also covers the Withdraw card's numbers). */}
+      {/* Without a wallet the panel still shows, turned off, so people can see how borrowing works. */}
+      <Suspense fallback={<CollateralBasket p={p} head={head} tabPending />}>
+        <BasketFromUrl p={p} head={head} />
+      </Suspense>
 
-      {me && (
-        <Suspense fallback={<CollateralBasket p={p} head={head} />}>
-          <BasketFromUrl p={p} head={head} />
-        </Suspense>
-      )}
-
-      <div className="grid gap-6 lg:grid-cols-2">
+      {/* Personal accounts show only Take assets out: keep it in the left column, in line with the figures above. */}
+      <div className={cx("grid gap-6", personal ? "lg:grid-cols-[minmax(0,1fr)_384px] lg:gap-x-8" : "lg:grid-cols-2")}>
         <Card title="Take assets out" tip="Sends assets to your wallet. Locked assets are released only as far as your loan allows.">
           <AssetSelect
             label="Asset"
@@ -120,7 +101,7 @@ function BorrowPage() {
           />
           <div className="mt-3">
             <Row label="In your vault">
-              {pos.known ? `${fmtAsset(pos.idle, asset.decimals)} free, ${fmtAsset(pos.collateral, asset.decimals)} locked` : "Could not load"}
+              {pos.known && me ? `${fmtAsset(pos.idle, asset.decimals)} free, ${fmtAsset(pos.collateral, asset.decimals)} locked` : <NotLoaded />}
             </Row>
             {pos.debt > 0n && (
               <Row label={`Loan against ${asset.name}`}>
@@ -156,12 +137,20 @@ function BorrowPage() {
             tip="On payday, if this loan's health is at or below your threshold, this share of the salary buys its collateral. It acts only when a salary is claimed."
             badge={rule && ruleAsset ? <Badge tone={p.emergencyActive ? "warn" : "neutral"}>{p.emergencyActive ? "Active" : "Not triggered"}</Badge> : undefined}
           >
-            {!p.known.emergency && <p className="mb-3 text-[13px] text-muted">Could not load your current rule.</p>}
-            {rule && ruleAsset && (
-              <p className="mb-3 text-[13px] text-ink-soft">
-                Rule: {ruleAsset.name} health ≤ {fmtHealth(rule.threshold)} → {fmtPct(rule.bps)} of salary
-              </p>
-            )}
+            {/* One reserved line, so the form below does not move when the rule loads or fails to. */}
+            <p className={cx("mb-3 min-h-5 text-[13px]", rule && ruleAsset ? "text-ink-soft" : "text-muted")}>
+              {rule && ruleAsset ? (
+                <>
+                  Rule: {ruleAsset.name} health ≤ {fmtHealth(rule.threshold)} → {fmtPct(rule.bps)} of salary
+                </>
+              ) : !me ? (
+                "Connect a wallet to see your rule."
+              ) : !p.known.emergency ? (
+                "Could not load your current rule."
+              ) : (
+                "No rule set."
+              )}
+            </p>
             <div className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_96px]">
               <Select
                 label="Protect the loan on"

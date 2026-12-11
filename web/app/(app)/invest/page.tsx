@@ -1,12 +1,13 @@
 "use client";
 
 import { PriceChart } from "@/components/price-chart";
+import { WalletButton } from "@/components/shell";
 import { AssetSelect } from "@/components/asset-select";
 import { OrdersSection } from "@/components/orders";
 import { useEffect, useState } from "react";
 import { useReadContracts } from "wagmi";
 import { useViewer } from "@/components/providers";
-import { AssetIcon, Badge, Button, Card, Empty, Field, FillAmount, InfoTip, LabelTip, LoadError, MockBadge, RealBadge, Notice, PageHeader, Segmented, Select, Stat, TxStatus, NotLoaded, Known } from "@/components/ui";
+import { AssetIcon, Badge, Button, Card, Empty, Field, FillAmount, InfoTip, LabelTip, LoadError, MockBadge, RealBadge, Notice, PageHeader, Segmented, Select, Stat, TxStatus, NotLoaded, Known, TextLink } from "@/components/ui";
 import { factoryAbi, mockSwapAbi, routerAbi, vaultAbi } from "@/lib/abis";
 import { MAX_BUY_SLIPPAGE_BPS, MIN_RECURRING_USDC, PLAN_SLIPPAGE_BPS, activePlans, buysFor as plannedBuys, cancelPlanCall, investCall, minOutAfterSlippage, routerApproveCall, setPlanCall } from "@/lib/actions";
 import { useRouterApproval } from "@/lib/useRouterApproval";
@@ -205,7 +206,7 @@ export default function InvestPage() {
       <PageHeader
         title="Invest"
         lead="Buy into your own vault, once or on a schedule."
-        aside={<a href={guideHref("individuals")} className="text-xs font-semibold text-ink hover:text-brand-ink">How investing works</a>}
+        aside={<a href={guideHref("individuals")}><TextLink>How investing works</TextLink></a>}
       />
 
       {!me && <Notice>Connect a wallet to invest.</Notice>}
@@ -310,7 +311,11 @@ export default function InvestPage() {
               />
             </div>
             {AGGREGATOR ? (
-              p.vault ? (
+              !me ? (
+                <div className="mt-3">
+                  <WalletButton block />
+                </div>
+              ) : p.vault ? (
                 <p className="mt-3 text-xs text-muted">Enter an amount, then pick a route below. The {asset.name} goes straight into your vault.</p>
               ) : (
                 <Button className="mt-3 w-full" disabled={!viewer.canAct || !me || tx.state.busy} onClick={createVault}>
@@ -523,16 +528,14 @@ export default function InvestPage() {
 
       {(FEATURES.mocks || REAL_EARN) && <Card
         title="Earn interest on idle USDC"
-        tip={`${REAL_EARN ? "Lends idle vault USDC in Gauntlet USDC Prime, the largest Morpho USDC vault on Base. Variable rate, set by Morpho borrowers." : "Lends idle vault USDC to a mock interest venue."}${EARN_FEE_BPS > 0n ? ` ${BRAND.name} fee: ${feeLabel(EARN_FEE_BPS)} a year, taken only from the interest.` : ""}`}
+        tip={REAL_EARN ? "Lends idle vault USDC in a Morpho USDC vault on Base. The rate is set by borrowers." : "Lends idle vault USDC to a mock interest venue."}
         badge={REAL_EARN ? <RealBadge>Morpho</RealBadge> : <MockBadge>Mock interest venue</MockBadge>}
       >
         <p className="text-[13px] text-muted">
           Variable, not guaranteed.{EARN_FEE_BPS > 0n ? ` ${BRAND.name} fee ${feeLabel(EARN_FEE_BPS)} a year, only from interest.` : ""}
         </p>
-        <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
+        <div className="mt-4">
           <Stat label="Earning now" value={p.known.vault ? `$${fmtUsdc(p.earning, 4)}` : <NotLoaded />} />
-          <Stat label="Idle in your vault" value={p.known.vault ? `$${fmtUsdc(p.vaultUsdc)}` : <NotLoaded />} />
-          <Stat label="In your wallet" value={p.known.wallet ? `$${fmtUsdc(p.walletUsdc)}` : <NotLoaded />} />
         </div>
         <div className="mt-5 grid gap-2 sm:grid-cols-[1fr_auto_auto] sm:items-end">
           <Field

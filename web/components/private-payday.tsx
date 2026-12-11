@@ -53,7 +53,8 @@ export function PrivateBalancePanel({ address, canAct, walletUsdc }: { address: 
   return (
     <div>
       <div className="text-[13px] text-muted">
-        <LabelTip label="Private balance" tip="USDC at Fairblock for private pay. Amounts are encrypted on chain; only you can read this balance, in your browser." />
+        <LabelTip label="Private balance" tip="USDC held for private pay. Amounts are encrypted on chain; only you can read this balance, in your browser." />
+        <span className="ml-1.5 text-xs">· Private pay by Fairblock</span>
       </div>
       <div className="mt-2 font-display text-[34px] font-normal leading-[1.1] tracking-[-0.02em] sm:text-[40px]">
         {!address ? (
@@ -66,10 +67,10 @@ export function PrivateBalancePanel({ address, canAct, walletUsdc }: { address: 
           <span className="text-muted">Hidden</span>
         )}
       </div>
-      {bal && bal.pending > 0n && <p className="mt-1.5 text-xs text-muted">Plus ${fmtUsdc(bal.pending)} arriving, usable once Fairblock applies it.</p>}
+      {bal && bal.pending > 0n && <p className="mt-1.5 text-xs text-muted">Plus ${fmtUsdc(bal.pending)} arriving, usable in about a minute.</p>}
 
       {!address || pp.status === undefined ? (
-        <p className="mt-3 text-xs text-muted">{address ? "Checking with Fairblock…" : "Connect a wallet to see it."}</p>
+        <p className="mt-3 text-xs text-muted">{address ? "Checking private pay…" : "Connect a wallet to see it."}</p>
       ) : pp.status === "off" ? (
         <div className="mt-3">
           <Button variant="secondary" disabled={busy || pp.statusLoading} onClick={pp.turnOn}>
@@ -116,12 +117,12 @@ export function PrivateBalancePanel({ address, canAct, walletUsdc }: { address: 
               Withdraw
             </Button>
           </div>
-          <p className="mt-2 text-xs text-muted">Whole cents only. Each step waits for Fairblock, usually about a minute.</p>
+          <p className="mt-2 text-xs text-muted">Whole cents only. Each step takes about a minute.</p>
         </div>
       )}
       {pp.busy && (
         <p className="mt-3 flex items-center gap-2 text-[13px] text-muted">
-          <Spinner /> {pp.busy}… check your wallet, then Fairblock confirms.
+          <Spinner /> {pp.busy}… check your wallet, then wait about a minute.
         </p>
       )}
       {pp.done && !pp.busy && <p className="mt-3 text-[13px] text-grow">{pp.done}</p>}
@@ -697,7 +698,7 @@ export function PayNow({
               </Row>
               <Row label="Total from your private balance">{fmtUsdc(privateTotal + feeProjected)} USDC</Row>
               {feeRoundedUp && (
-                <p className="pb-1.5 text-xs text-muted">The fee is rounded up to a whole cent because Fairblock moves whole cents, so a small private payday pays a little more than 0.1%.</p>
+                <p className="pb-1.5 text-xs text-muted">Rounded up to a whole cent.</p>
               )}
               <Row label="Private balance">
                 {privateSpendable === undefined ? (
@@ -757,7 +758,7 @@ export function PayNow({
           </Button>
           <span className="inline-flex items-center gap-1 text-xs text-muted">
             About {signatures} {signatures === 1 ? "signature" : "signatures"}
-            {privateList.length > 0 && <InfoTip label="Signatures">Fairblock sends one private payment at a time, each signed, then one more for Stackday&apos;s fee.</InfoTip>}
+            {privateList.length > 0 && <InfoTip label="Signatures">Private pay sends one payment at a time, each signed, then one more for Stackday&apos;s fee.</InfoTip>}
           </span>
         </div>
       )}
@@ -766,7 +767,7 @@ export function PayNow({
 
       {progress && (
         <p className="mt-3 flex items-center gap-2 text-[13px] text-muted">
-          <Spinner /> {progress.note}…{privateList.length > 0 ? " private steps wait for Fairblock (about a minute each). Keep this page open." : ""}
+          <Spinner /> {progress.note}…{privateList.length > 0 ? " private steps take about a minute each. Keep this page open." : ""}
         </p>
       )}
       {pp.busy && !progress && (

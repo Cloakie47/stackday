@@ -33,18 +33,14 @@ const TRUST = [
   { title: "One vault per person", text: "Only your wallet can move funds out." },
   { title: "No lending pool of ours", text: "Loans come from an existing Morpho market." },
   { title: "Tiny fees, fixed", text: "0.2% at most, set in the contracts. One-time buys are free. Never on salary." },
-  NETWORK.isMainnet
-    ? { title: "Not audited yet", text: "Real money on Base mainnet. Start small." }
-    : { title: "Testnet, not audited", text: "Mock tokens and prices are labelled everywhere." },
+  { title: "Withdraw any time", text: "Repay any loan against a holding, then move it out whenever you want." },
 ];
 
 const STRIP = [
   { title: "A share of every salary", text: "You pick the percentage" },
   { title: "One vault per person", text: "Only you can move it" },
   { title: "Borrow instead of selling", text: "Loans via existing Morpho markets" },
-  NETWORK.isMainnet
-    ? { title: "Live on Base mainnet", text: "Real money, start small" }
-    : { title: "Testnet only", text: "Mock tokens, not audited" },
+  { title: "Fees only on recurring buys", text: "0.1%, never on salary" },
 ];
 
 const SAMPLE = [
@@ -89,7 +85,7 @@ function AppPreview() {
         </div>
         <div>
           <div className="text-[11.5px] text-muted">Next payday</div>
-          <div className="mt-1 font-display text-[17px] leading-none tracking-[-0.02em] sm:text-[26px]">Fri 20 Nov</div>
+          <div className="mt-1 font-display text-[17px] leading-none tracking-[-0.02em] sm:text-[26px]">Friday</div>
           <div className="mt-1.5 text-[11px] text-muted">15% of salary</div>
         </div>
         <div>
@@ -149,7 +145,7 @@ export default function Home() {
   return (
     <div className="min-h-dvh overflow-x-clip">
       <header className="glass sticky top-0 z-20">
-        <div className="mx-auto flex h-[52px] max-w-[1280px] items-center justify-between gap-3 px-4 sm:h-16 sm:px-7">
+        <div className="mx-auto flex h-[52px] max-w-[1200px] items-center justify-between gap-3 px-4 sm:h-16 sm:px-7">
           <div className="flex items-center gap-6">
             <Logo />
             <nav aria-label="Sections" className="hidden items-center gap-1 md:flex">
@@ -185,7 +181,7 @@ export default function Home() {
 
       <main id="main">
         {/* Hero */}
-        <section className="mx-auto max-w-[1280px] px-4 pt-2 sm:px-7 sm:pt-4">
+        <section className="mx-auto max-w-[1200px] px-4 pt-2 sm:px-7 sm:pt-4">
           <div className="hero-grid overflow-hidden rounded-[22px] border border-line">
             <div className="grid gap-10 px-5 pb-10 pt-8 sm:px-10 sm:pt-12 lg:grid-cols-[1.1fr_0.9fr] lg:items-center lg:gap-12 lg:px-12 lg:pb-12">
               <div className="animate-[var(--animate-fade)]">
@@ -232,7 +228,7 @@ export default function Home() {
         </section>
 
         {/* How it works */}
-        <section className="mx-auto max-w-[1120px] px-4 pt-20 sm:px-7 sm:pt-24">
+        <section className="mx-auto max-w-[1200px] px-4 pt-14 sm:px-7 sm:pt-16">
           <SectionHead id="how" title="How it works" link={{ href: "/docs#how-it-works", label: "Read the details" }} />
           <ol className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {STEPS.map((s, i) => (
@@ -251,7 +247,7 @@ export default function Home() {
         </section>
 
         {/* For teams */}
-        <section className="mx-auto max-w-[1120px] px-4 pt-20 sm:px-7 sm:pt-24">
+        <section className="mx-auto max-w-[1200px] px-4 pt-14 sm:px-7 sm:pt-16">
           <SectionHead id="teams" title="Payroll that invests" />
           <div className="mt-8 grid gap-3 md:grid-cols-2">
             {TEAMS.map((t) => (
@@ -273,7 +269,7 @@ export default function Home() {
         </section>
 
         {/* Trust and safety */}
-        <section className="mx-auto max-w-[1120px] px-4 pt-20 sm:px-7 sm:pt-24">
+        <section className="mx-auto max-w-[1200px] px-4 pt-14 sm:px-7 sm:pt-16">
           <SectionHead id="safety" title={`Built so ${BRAND.name} can't move your money`} link={{ href: "/docs#security", label: "Security and risks" }} />
           <ul className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {TRUST.map((t) => (
@@ -295,14 +291,12 @@ export default function Home() {
         </section>
 
         {/* Closing call to action */}
-        <section className="mx-auto max-w-[1120px] px-4 py-20 sm:px-7 sm:py-24">
+        <section className="mx-auto max-w-[1200px] px-4 py-14 sm:px-7 sm:py-16">
           <div className="flex flex-col items-start gap-6 rounded-[18px] border border-line bg-surface p-6 shadow-card sm:p-8 md:flex-row md:items-center md:justify-between">
             <div>
               <h2 className="font-display text-[28px] font-light leading-tight tracking-[-0.02em] sm:text-[32px]">{NETWORK.isMainnet ? "Start with a small amount" : "Try it with test USDC"}</h2>
               <p className="mt-1.5 text-[13px] text-muted">
-                {NETWORK.isMainnet
-                  ? "Connect a wallet on Base mainnet. This uses real USDC: start small."
-                  : "Connect a wallet on Base Sepolia. Nothing here is real money."}
+                {NETWORK.isMainnet ? "Connect a wallet on Base mainnet to begin." : "Connect a wallet on Base Sepolia. Nothing here is real money."}
               </p>
             </div>
             <div className="flex flex-wrap gap-2.5">
@@ -318,11 +312,11 @@ export default function Home() {
       </main>
 
       <footer className="border-t border-line-soft">
-        <div className="mx-auto flex max-w-[1120px] flex-col gap-5 px-4 py-8 sm:px-7">
+        <div className="mx-auto flex max-w-[1200px] flex-col gap-5 px-4 py-8 sm:px-7">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-4">
               <Logo />
-              <span className="text-xs text-muted">Built on Base. {NETWORK.isMainnet ? "Base mainnet, not audited by a security firm yet." : "Testnet demo, not audited."}</span>
+              <span className="text-xs text-muted">Built on Base.</span>
             </div>
             <ThemeToggle />
           </div>

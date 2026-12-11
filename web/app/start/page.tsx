@@ -150,7 +150,7 @@ export default function StartPage() {
 
       <main id="main" className="stagger mx-auto max-w-3xl space-y-3 px-4 pb-12 pt-4 sm:px-7">
         <div className="pb-2">
-          <h1 className="font-display text-[34px] font-light leading-none tracking-[-0.025em] sm:text-[44px]">Let&apos;s set you up</h1>
+          <h1 className="font-display text-[30px] font-light leading-none tracking-[-0.025em] sm:text-[36px]">Let&apos;s set you up</h1>
           <p className="mt-2.5 max-w-xl text-sm text-muted">Three short steps. Nothing here costs anything or moves any money.</p>
         </div>
 
