@@ -107,3 +107,10 @@ test("useTx adds the suffix to the simulation, the gas estimate, the send and th
   assert.match(src, /writeContractAsync\([\s\S]*?\.\.\.withSuffix\(\),[\s\S]*?gas: \(gas \* 16n\) \/ 10n/);
   assert.match(src, /walletClient\.sendCalls\(\{[\s\S]*?\.\.\.suffixCapability\(\),[\s\S]*?\}\)\)/);
 });
+
+test("the aggregator route picker attributes its batch, vault move and approval (not the router's own calldata)", () => {
+  const src = readFileSync(new URL("../components/route-picker.tsx", import.meta.url), "utf8");
+  assert.match(src, /walletClient\.sendCalls\(\{[^}]*calls, \.\.\.suffixCapability\(\) \}\)/);
+  assert.equal((src.match(/walletClient\.writeContract\(\{[^}]*\.\.\.withSuffix\(\) \}\)/g) ?? []).length, 2);
+  assert.doesNotMatch(src, /sendTransaction\(\{[^}]*withSuffix/);
+});
