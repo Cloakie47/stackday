@@ -32,7 +32,7 @@ const TEAMS = [
 const TRUST = [
   { title: "One vault per person", text: "Only your wallet can move funds out." },
   { title: "No lending pool of ours", text: "Loans come from an existing Morpho market." },
-  { title: "Tiny fees, fixed", text: "0.2% at most, set in the contracts. One-time buys are free. Never on salary." },
+  { title: "Tiny fees, fixed", text: "0.1% on recurring buys and private payroll, capped at 0.2% in the contracts. One-time buys are free. Never on salary." },
   { title: "Withdraw any time", text: "Repay any loan against a holding, then move it out whenever you want." },
 ];
 

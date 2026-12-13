@@ -4,6 +4,18 @@
 (function () {
   "use strict";
 
+  /* The web app serves this same file at /guide on testnet and on mainnet. On the mainnet site
+     (host name contains "mainnet") say plainly that the guide describes the testnet demo. */
+  if (/mainnet/i.test(window.location.hostname)) {
+    var netBadge = document.getElementById("net-badge");
+    if (netBadge) {
+      netBadge.textContent = "Guide shows the testnet demo";
+      netBadge.title = "The app runs on Base mainnet. Addresses, test tokens and faucets in this guide are the Base Sepolia testnet version.";
+    }
+    var netNote = document.getElementById("net-note");
+    if (netNote) netNote.hidden = false;
+  }
+
   var pages = Array.prototype.slice.call(document.querySelectorAll("article.page"));
   if (!pages.length) return;
   var pageById = {};

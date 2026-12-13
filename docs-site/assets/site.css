@@ -164,6 +164,9 @@ button { font: inherit; color: inherit; }
   font: 500 12px/1 var(--font-body); color: var(--warn); background: var(--warn-soft);
   padding: 6px 9px; border-radius: 999px; white-space: nowrap;
 }
+.net-note { padding: 10px 20px; background: var(--warn-soft); color: var(--warn); font: 500 14px/1.5 var(--font-body); }
+.net-note p { margin: 0 auto; max-width: 1100px; }
+.net-note[hidden] { display: none; }
 .net-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .app-link {
   font: 500 14px/1 var(--font-body); color: var(--on-accent); background: var(--accent);
