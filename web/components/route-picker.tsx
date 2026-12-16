@@ -28,6 +28,8 @@ import { Badge, Button, Card, Empty, Notice, Row, Skeleton, TxStatus, cx } from 
  */
 
 type Props = { asset: Asset; amount: bigint; vault: Address | undefined; account: Address | undefined; onDone?: () => void; side?: Side };
+/** `enabled: false` keeps the hook idle (no quotes asked for, no routes shown), for a box that is always on screen. */
+type HookArgs = Props & { enabled?: boolean };
 
 /**
  * `at`: when the build reached this browser (browser clock), so a skewed clock cannot make every build look stale.
@@ -51,7 +53,12 @@ const usd = (v: bigint) => `$${fmtUsdc(v)}`;
 const gasLabel = (g: number | null) => (g === null ? "n/a" : g < 0.01 ? "under $0.01" : `$${g.toFixed(2)}`);
 const filler = (r: { toolName: string; via: string | null }) => (r.via ? `Route by ${r.toolName}, via ${r.via}` : `Route by ${r.toolName}`);
 
-export function RoutePicker({ asset, amount, vault, account, onDone, side = "buy" }: Props) {
+/**
+ * The routes for one buy or sale: quotes, the picked route, the built and checked review, and signing. Shared by the
+ * Pay page's route card (RoutePicker) and the Invest trade box. `select` only marks a route; `check` builds, checks and
+ * simulates it (a server call), so a person can look through routes without using up the services' free limits.
+ */
+export function useRoutes({ asset, amount, vault, account, onDone, side = "buy", enabled = true }: HookArgs) {
   const selling = side === "sell";
   /** Who receives what the route buys: the vault on a buy, the wallet on a sell. */
   const receiver = selling ? account : vault;
@@ -70,11 +77,19 @@ export function RoutePicker({ asset, amount, vault, account, onDone, side = "buy
   const [checking, setChecking] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [tx, setTx] = useState<TxState>({ busy: false });
-  const [now, setNow] = useState(() => Date.now());
+  // Read in the browser only (the box is on screen from the first render).
+  const [now, setNow] = useState(0);
   const seq = useRef(0);
+  // Read inside `load`, so a refresh can tell whether the route being reviewed is still offered.
+  const pickedRef = useRef<string | null>(null);
+  const reviewRef = useRef<Review | null>(null);
+  useEffect(() => {
+    pickedRef.current = picked;
+    reviewRef.current = rawReview;
+  }, [picked, rawReview]);
 
   // Only answers for the amount and asset on screen now.
-  const list = rawList && rawList.asset === asset.symbol && rawList.amount === amount.toString() && (rawList.side ?? "buy") === side ? rawList : null;
+  const list = enabled && rawList && rawList.asset === asset.symbol && rawList.amount === amount.toString() && (rawList.side ?? "buy") === side ? rawList : null;
   const review =
     rawReview &&
     rawReview.route.amountIn === amount.toString() &&
@@ -92,12 +107,14 @@ export function RoutePicker({ asset, amount, vault, account, onDone, side = "buy
       : null;
 
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1_000);
+    const tick = () => setNow(Date.now());
+    tick();
+    const t = setInterval(tick, 1_000);
     return () => clearInterval(t);
   }, []);
 
   // A sale's dollar limits are checked on the server at the market price.
-  const valid = selling ? amount > 0n : amount >= 1_000_000n && amount <= 10_000_000_000n;
+  const valid = enabled && (selling ? amount > 0n : amount >= 1_000_000n && amount <= 10_000_000_000n);
 
   const load = useCallback(async () => {
     if (!valid) return;
@@ -114,6 +131,15 @@ export function RoutePicker({ asset, amount, vault, account, onDone, side = "buy
     }
     // Ages on screen are measured with this browser's clock.
     setList({ ...r, quotedAt: Date.now() });
+    // A refresh that no longer offers the picked route: never switch to another one quietly.
+    const was = pickedRef.current;
+    if (was && !r.routes.some((x) => x.id === was)) {
+      setPicked(null);
+      if (reviewRef.current) {
+        setReview(null);
+        setNote("That route is no longer offered. Pick another.");
+      }
+    }
   }, [asset.symbol, amount, valid, selling]);
 
   // New amount or asset: drop the old routes and the picked one, then ask again after a short pause.
@@ -191,7 +217,23 @@ export function RoutePicker({ asset, amount, vault, account, onDone, side = "buy
     [account, vault, publicClient, asset.symbol, amount, chainId, preSign, side, selling, neededFromVault],
   );
 
-  const pick = useCallback(
+  /** Marks a route as the chosen one without building it. */
+  const select = useCallback((id: string) => {
+    setPicked(id);
+    setReview(null);
+    setNote(null);
+    setTx({ busy: false });
+  }, []);
+
+  /** Leaves the review, keeping the chosen route. */
+  const back = useCallback(() => {
+    setReview(null);
+    setNote(null);
+    setTx({ busy: false });
+  }, []);
+
+  /** Picks a route, then builds, checks and simulates it for this wallet and vault. */
+  const check = useCallback(
     async (r: RankedRoute) => {
       if (!account || !vault) {
         setNote("Connect your wallet and open your Stackday vault first.");
@@ -325,19 +367,187 @@ export function RoutePicker({ asset, amount, vault, account, onDone, side = "buy
     }
   }, [review, pickedRoute, account, vault, receiver, publicClient, chainId, address, walletClient, buildAndCheck, preSign, neededFromVault, queryClient, amount, asset.decimals, asset.symbol, asset.token, onDone, selling]);
 
-  if (!FEATURES.aggregatorBuys) return null;
-
   const age = list ? Math.max(0, Math.floor((now - list.quotedAt) / 1000)) : 0;
   const reviewAge = review ? Math.max(0, Math.floor((now - review.at) / 1000)) : 0;
+
+  return { selling, valid, list, listError, loading, picked, pickedRoute, review, checking, note, tx, age, reviewAge, fmtIn, fmtOut, load, select, check, back, buy };
+}
+
+export type RoutesState = ReturnType<typeof useRoutes>;
+
+/** The routes as buttons: a grid of tiles (Pay page), or a single-choice list with arrow keys (Invest trade box). */
+export function RouteRows({ rt, asset, selectedId, onSelect, layout = "grid" }: { rt: RoutesState; asset: Asset; selectedId: string | null | undefined; onSelect: (r: RankedRoute) => void; layout?: "grid" | "list" }) {
+  const group = useRef<HTMLUListElement>(null);
+  const { list, selling, fmtOut, tx, checking } = rt;
+  if (!list) return null;
+  const disabled = tx.busy || checking;
+
+  if (layout === "grid")
+    return (
+      <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3" aria-label="Routes">
+        {list.routes.map((r) => {
+          const out = BigInt(r.out);
+          const selected = r.id === selectedId;
+          return (
+            <li key={r.id}>
+              <button
+                type="button"
+                onClick={() => onSelect(r)}
+                disabled={disabled}
+                aria-pressed={selected}
+                className={cx("h-full w-full rounded-xl border px-3 py-2.5 text-left transition-colors", selected ? "border-brand bg-brand-soft" : "border-line hover:border-ink-soft")}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 truncate text-[13px] font-semibold text-ink">
+                    {r.toolName}
+                    {r.via && <span className="font-normal text-muted"> via {r.via}</span>}
+                  </span>
+                  {r.best && <Badge tone="grow">Best</Badge>}
+                </div>
+                <div className="mt-1 text-[15px] font-semibold tabular-nums text-ink">{fmtOut(out)}</div>
+                <div className="mt-1 grid gap-0.5 text-[11px] tabular-nums text-muted">
+                  <span>
+                    {selling ? "" : r.valueUsdc ? `Worth about ${usd(BigInt(r.valueUsdc))} · ` : "Value not available · "}
+                    {usd(BigInt(r.rateUsdc))} per {asset.symbol}
+                  </span>
+                  <span>
+                    Network cost {gasLabel(r.gasUsd)}
+                    {r.feeLabel ? ` · ${r.feeLabel} included` : ""}
+                  </span>
+                </div>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    );
+
+  // Arrow keys move the choice, as in any radio group; Tab enters at the chosen route.
+  const ids = list.routes.map((r) => r.id);
+  const current = Math.max(0, ids.indexOf(selectedId ?? ""));
+  function onKey(e: React.KeyboardEvent) {
+    const step = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;
+    if (!step || disabled || !list) return;
+    e.preventDefault();
+    const next = (current + step + ids.length) % ids.length;
+    onSelect(list.routes[next]);
+    group.current?.querySelectorAll<HTMLButtonElement>("[role=radio]")[next]?.focus();
+  }
+
+  return (
+    <ul ref={group} role="radiogroup" aria-label="Routes" className="divide-y divide-line-soft" onKeyDown={onKey}>
+      {list.routes.map((r, i) => {
+        const out = BigInt(r.out);
+        const selected = i === current;
+        return (
+          <li key={r.id} className="py-1 first:pt-0 last:pb-0">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => onSelect(r)}
+              disabled={disabled}
+              className={cx(
+                "w-full rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40",
+                selected ? "border-brand bg-brand-soft" : "border-transparent hover:bg-hover",
+              )}
+            >
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="truncate text-[15px] font-semibold tabular-nums text-ink">{fmtOut(out)}</span>
+                  {r.best && <Badge tone="grow">Best</Badge>}
+                </span>
+                {!selling && <span className="shrink-0 text-[13px] tabular-nums text-muted">{r.valueUsdc ? `≈ ${usd(BigInt(r.valueUsdc))}` : "Value not available"}</span>}
+              </div>
+              <div className="mt-0.5 truncate text-[13px] text-ink-soft">
+                {r.toolName}
+                {r.via && <span className="text-muted"> via {r.via}</span>}
+              </div>
+              <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] tabular-nums text-muted">
+                <span>
+                  {usd(BigInt(r.rateUsdc))} per {asset.symbol}
+                </span>
+                <span>Network {gasLabel(r.gasUsd)}</span>
+                {r.feeLabel && <span>{r.feeLabel} included</span>}
+              </div>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** "Skipped to stay within its free limit", when a service was left out of this list. */
+export function LimitedSources({ rt }: { rt: RoutesState }) {
+  const limited = rt.list?.sources.filter((s) => s.status === "limited") ?? [];
+  if (limited.length === 0) return null;
+  return <p className="mt-2 text-xs text-muted">{limited.map((s) => s.name).join(", ")} skipped to stay within its free limit.</p>;
+}
+
+/** What the built and checked route will do, before the person signs. */
+export function RouteReviewRows({ rt, asset, amount }: { rt: RoutesState; asset: Asset; amount: bigint }) {
+  const { review, selling, fmtIn, fmtOut, reviewAge } = rt;
+  if (!review) return null;
+  return (
+    <>
+      <Row label="Who fills it">{filler(review.route)}</Row>
+      <Row label="Estimated">{fmtOut(BigInt(review.route.out))}</Row>
+      <Row
+        label="You get at least"
+        tip={selling ? "If the price moves more than this allows, the trade fails and your stock stays put." : "If the price moves more than this allows, the trade fails and your USDC stays in your wallet."}
+      >
+        {fmtOut(BigInt(review.route.minOut))}
+      </Row>
+      <Row label={selling ? "You sell" : "You pay"}>{fmtIn(amount)}</Row>
+      {review.route.feeLabel && (
+        <Row label="Service fee">
+          {review.route.feeLabel}
+          {review.route.feeUsdc ? `: ${fmtUsdc(BigInt(review.route.feeUsdc))} USDC` : ""}, in the estimate
+        </Row>
+      )}
+      <Row label="Stackday fee">None</Row>
+      <Row label="Goes to">{selling ? "Your wallet, as USDC" : "Your Stackday vault"}</Row>
+      {selling && <Row label="From">Your Stackday vault first, then your wallet</Row>}
+      <Row label="Approval">Exactly {fmtIn(amount)}, to this route only</Row>
+      {review.check.ok ? (
+        <p className="mt-2 text-xs text-grow">
+          Checked before signing: {selling ? `your wallet would receive ${fmtUsdc(review.check.received)} USDC.` : `your vault would receive ${fmtAsset(review.check.received, asset.decimals)} ${asset.symbol}.`}
+        </p>
+      ) : (
+        <div className="mt-2">
+          <Notice tone="danger">{review.check.reason}</Notice>
+        </div>
+      )}
+      {review.oracle === "stale" && (
+        <p className="mt-2 text-xs text-warn">
+          The market is closed, so the last market price was used: the minimum must be worth at least 90% of what you {selling ? "sell" : "pay"} at that price.
+        </p>
+      )}
+      <p className="mt-2 text-xs text-muted">
+        Price from {reviewAge} s ago.{reviewAge > 30 ? " It will be refreshed before you sign." : ""} Stackday takes no fee on this {selling ? "sale" : "buy"}.
+      </p>
+    </>
+  );
+}
+
+export const routesTip = (selling: boolean) =>
+  selling
+    ? "Several trading services quote your sale. You pick one and sign in your own wallet. The stock leaves your vault and the USDC goes to your wallet. Stackday takes no fee on these sales."
+    : "Several trading services quote your buy. You pick one and sign in your own wallet. The stock goes straight into your Stackday vault. Stackday takes no fee on these buys.";
+
+/** The Pay page's route card: picking a route builds and checks it straight away, as before. */
+export function RoutePicker(props: Props) {
+  const { asset, amount, vault, account } = props;
+  const rt = useRoutes(props);
+  const { selling, valid, list, listError, loading, picked, pickedRoute, review, checking, note, tx, age, fmtIn, load, check, buy } = rt;
+  if (!FEATURES.aggregatorBuys) return null;
 
   return (
     <Card
       title="Pick a route"
-      tip={
-        selling
-          ? "Several trading services quote your sale. You pick one and sign in your own wallet. The stock leaves your vault and the USDC goes to your wallet. Stackday takes no fee on these sales."
-          : "Several trading services quote your buy. You pick one and sign in your own wallet. The stock goes straight into your Stackday vault. Stackday takes no fee on these buys."
-      }
+      tip={routesTip(selling)}
       action={
         <Button variant="secondary" size="sm" onClick={load} disabled={loading || !valid || tx.busy}>
           {loading ? "Loading" : "Refresh"}
@@ -359,54 +569,8 @@ export function RoutePicker({ asset, amount, vault, account, onDone, side = "buy
           <p className="mb-2 text-xs text-muted">
             {list.routes.length} routes for {fmtIn(amount)}, quoted {age} s ago. Estimates include each service&apos;s own fees.
           </p>
-          <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3" aria-label="Routes">
-            {list.routes.map((r) => {
-              const out = BigInt(r.out);
-              const selected = r.id === picked;
-              return (
-                <li key={r.id}>
-                  <button
-                    type="button"
-                    onClick={() => pick(r)}
-                    disabled={tx.busy || checking}
-                    aria-pressed={selected}
-                    className={cx(
-                      "h-full w-full rounded-xl border px-3 py-2.5 text-left transition-colors",
-                      selected ? "border-brand bg-brand-soft" : "border-line hover:border-ink-soft",
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="min-w-0 truncate text-[13px] font-semibold text-ink">
-                        {r.toolName}
-                        {r.via && <span className="font-normal text-muted"> via {r.via}</span>}
-                      </span>
-                      {r.best && <Badge tone="grow">Best</Badge>}
-                    </div>
-                    <div className="mt-1 text-[15px] font-semibold tabular-nums text-ink">{fmtOut(out)}</div>
-                    <div className="mt-1 grid gap-0.5 text-[11px] tabular-nums text-muted">
-                      <span>
-                        {selling ? "" : r.valueUsdc ? `Worth about ${usd(BigInt(r.valueUsdc))} · ` : "Value not available · "}
-                        {usd(BigInt(r.rateUsdc))} per {asset.symbol}
-                      </span>
-                      <span>
-                        Network cost {gasLabel(r.gasUsd)}
-                        {r.feeLabel ? ` · ${r.feeLabel} included` : ""}
-                      </span>
-                    </div>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          {list.sources.some((s) => s.status === "limited") && (
-            <p className="mt-2 text-xs text-muted">
-              {list.sources
-                .filter((s) => s.status === "limited")
-                .map((s) => s.name)
-                .join(", ")}{" "}
-              skipped to stay within its free limit.
-            </p>
-          )}
+          <RouteRows rt={rt} asset={asset} selectedId={picked} onSelect={check} />
+          <LimitedSources rt={rt} />
         </>
       )}
 
@@ -419,42 +583,7 @@ export function RoutePicker({ asset, amount, vault, account, onDone, side = "buy
 
       {review && pickedRoute && (
         <div className="mt-4 border-t border-line-soft pt-3">
-          <Row label="Who fills it">{filler(review.route)}</Row>
-          <Row label="Estimated">{fmtOut(BigInt(review.route.out))}</Row>
-          <Row
-            label="You get at least"
-            tip={selling ? "If the price moves more than this allows, the trade fails and your stock stays put." : "If the price moves more than this allows, the trade fails and your USDC stays in your wallet."}
-          >
-            {fmtOut(BigInt(review.route.minOut))}
-          </Row>
-          <Row label={selling ? "You sell" : "You pay"}>{fmtIn(amount)}</Row>
-          {review.route.feeLabel && (
-            <Row label="Service fee">
-              {review.route.feeLabel}
-              {review.route.feeUsdc ? `: ${fmtUsdc(BigInt(review.route.feeUsdc))} USDC` : ""}, in the estimate
-            </Row>
-          )}
-          <Row label="Stackday fee">None</Row>
-          <Row label="Goes to">{selling ? "Your wallet, as USDC" : "Your Stackday vault"}</Row>
-          {selling && <Row label="From">Your Stackday vault first, then your wallet</Row>}
-          <Row label="Approval">Exactly {fmtIn(amount)}, to this route only</Row>
-          {review.check.ok ? (
-            <p className="mt-2 text-xs text-grow">
-              Checked before signing: {selling ? `your wallet would receive ${fmtUsdc(review.check.received)} USDC.` : `your vault would receive ${fmtAsset(review.check.received, asset.decimals)} ${asset.symbol}.`}
-            </p>
-          ) : (
-            <div className="mt-2">
-              <Notice tone="danger">{review.check.reason}</Notice>
-            </div>
-          )}
-          {review.oracle === "stale" && (
-            <p className="mt-2 text-xs text-warn">
-              The market is closed, so the last market price was used: the minimum must be worth at least 90% of what you {selling ? "sell" : "pay"} at that price.
-            </p>
-          )}
-          <p className="mt-2 text-xs text-muted">
-            Price from {reviewAge} s ago.{reviewAge > 30 ? " It will be refreshed before you sign." : ""} Stackday takes no fee on this {selling ? "sale" : "buy"}.
-          </p>
+          <RouteReviewRows rt={rt} asset={asset} amount={amount} />
           <Button className="mt-3 w-full" onClick={buy} disabled={tx.busy || checking || !review.check.ok}>
             {selling ? "Sell in my wallet" : "Buy in my wallet"}
           </Button>

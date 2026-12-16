@@ -22,7 +22,8 @@ import { BRAND } from "@/lib/brand";
 import { guideHref } from "@/lib/guide";
 import { DEFAULT_SLOT, SLOT_DAYS, nextSlotFromNow, slotLabel } from "@/lib/slots";
 import { FEATURES, NETWORK } from "@/lib/network";
-import { RoutePicker } from "@/components/route-picker";
+import { TradeBox } from "@/components/trade-box";
+import { NO_PUBLIC_CHART, tvSymbol } from "@/lib/charts";
 import { CowRecurring } from "@/components/cow-recurring";
 import { CowLimitSection } from "@/components/cow-limit";
 
@@ -201,6 +202,84 @@ export default function InvestPage() {
     );
   }
 
+  // Recurring buys through SipRouter (testnet, or wherever CoW recurring is off).
+  const scheduleBox = (
+    <div className="rounded-2xl border border-line bg-popover p-4">
+            <h3 className="text-sm font-semibold">
+              <LabelTip label="Buy on a schedule" tip="Scheduled buys run while the US market is open, when prices move least." />
+            </h3>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <Field
+                label="Each time"
+                inputMode="decimal"
+                placeholder="0.00"
+                suffix="USDC"
+                value={perBuy}
+                onChange={(e) => setPerBuy(e.target.value)}
+                hint={
+                  <>
+                    Quick:{" "}
+                    {["5", "10", "25", "50"].map((v, i) => (
+                      <span key={v}>
+                        {i > 0 && " · "}
+                        <FillAmount onFill={() => setPerBuy(v)}>${v}</FillAmount>
+                      </span>
+                    ))}
+                  </>
+                }
+              />
+              <Select
+                label="How often"
+                value={interval}
+                onChange={setIntervalDays}
+                options={[
+                  { value: "7", label: "Weekly" },
+                  { value: "14", label: "Every 2 weeks" },
+                  { value: "28", label: "Every 4 weeks" },
+                ]}
+              />
+              <Select
+                label="How long"
+                value={weeks}
+                onChange={setWeeks}
+                options={[
+                  { value: "4", label: "4 weeks" },
+                  { value: "12", label: "12 weeks" },
+                  { value: "26", label: "26 weeks" },
+                  { value: "52", label: "1 year" },
+                ]}
+              />
+              <Select
+                label="Day (11:00 am New York)"
+                value={slotDay}
+                onChange={setSlotDay}
+                options={SLOT_DAYS.map((d) => ({ value: String(d.value), label: d.label }))}
+              />
+            </div>
+            {recurringAmount > 0n && recurringAmount < MIN_RECURRING_USDC && (
+              <p className="mt-2 text-xs text-danger">A recurring buy needs at least $5 each time.</p>
+            )}
+            {recurringAmount >= MIN_RECURRING_USDC && (
+              <p className="mt-2 text-xs text-muted">
+                {buyCount} buys, ${fmtUsdc(recurringAmount * BigInt(buyCount))} in total. It stops on its own after the last one.
+                {otherPlans.length > 0 &&
+                  approvalAfterSave !== undefined &&
+                  ` Your plans share one approval, so your ${otherPlans.length === 1 ? "other plan also runs" : `${otherPlans.length} other plans also run`} ${weeks} more weeks: the approval for all recurring buys becomes $${fmtUsdc(approvalAfterSave)} in total.`}
+              </p>
+            )}
+            <Button className="mt-3 w-full" disabled={!viewer.canAct || !plansReady || recurringAmount < MIN_RECURRING_USDC || tx.state.busy} onClick={savePlan}>
+              {pos.recurring ? "Replace the recurring buy" : "Start a recurring buy"}
+            </Button>
+            <p className="mt-2 text-xs text-muted">{fmtPct(SIP_FEE_BPS)} fee on each recurring buy.</p>
+            {txFor === "plan" && (
+              <>
+                {prepError && <p className="mt-2 text-xs text-danger">{prepError}</p>}
+                <TxStatus state={tx.state} />
+              </>
+            )}
+          </div>
+  );
+
   return (
     <>
       <PageHeader
@@ -212,7 +291,37 @@ export default function InvestPage() {
       {!me && <Notice>Connect a wallet to invest.</Notice>}
       <LoadError show={!!me && p.failed} onRetry={p.retry} />
 
-      <Card title={AGGREGATOR ? "Choose an asset" : "Choose what to buy"}>
+      {AGGREGATOR ? (
+        <>
+          {/* Only where a chart exists for this asset (none yet for the mainnet tokens), so no empty card. */}
+          {(tvSymbol(asset.symbol) || NO_PUBLIC_CHART.has(asset.symbol)) && (
+            <Card title={asset.name}>
+              <PriceChart key={asset.symbol} asset={asset} testnetPrice={pos.price} />
+            </Card>
+          )}
+          <TradeBox
+            positions={p.positions}
+            pos={pos}
+            onSymbol={setSymbol}
+            vault={p.vault}
+            account={me}
+            walletUsdc={p.walletUsdc}
+            walletKnown={p.known.wallet}
+            canAct={viewer.canAct}
+            busy={tx.state.busy}
+            createVault={createVault}
+            side={side}
+            onSide={setSide}
+            amt={amt}
+            onAmt={setAmt}
+            sellAmt={sellAmt}
+            onSellAmt={setSellAmt}
+          />
+          {txFor === "once" && <TxStatus state={tx.state} />}
+          {!COW && <section className="min-w-0 rounded-[18px] border border-line bg-surface p-4 shadow-card sm:p-5">{scheduleBox}</section>}
+        </>
+      ) : (
+      <Card title="Choose what to buy">
         <AssetPicker positions={p.positions} value={symbol} onChange={setSymbol} />
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted">
           <span className="tabular-nums">
@@ -343,89 +452,11 @@ export default function InvestPage() {
             )}
           </div>
 
-          {!COW && <div className="rounded-2xl border border-line bg-popover p-4">
-            <h3 className="text-sm font-semibold">
-              <LabelTip label="Buy on a schedule" tip="Scheduled buys run while the US market is open, when prices move least." />
-            </h3>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <Field
-                label="Each time"
-                inputMode="decimal"
-                placeholder="0.00"
-                suffix="USDC"
-                value={perBuy}
-                onChange={(e) => setPerBuy(e.target.value)}
-                hint={
-                  <>
-                    Quick:{" "}
-                    {["5", "10", "25", "50"].map((v, i) => (
-                      <span key={v}>
-                        {i > 0 && " · "}
-                        <FillAmount onFill={() => setPerBuy(v)}>${v}</FillAmount>
-                      </span>
-                    ))}
-                  </>
-                }
-              />
-              <Select
-                label="How often"
-                value={interval}
-                onChange={setIntervalDays}
-                options={[
-                  { value: "7", label: "Weekly" },
-                  { value: "14", label: "Every 2 weeks" },
-                  { value: "28", label: "Every 4 weeks" },
-                ]}
-              />
-              <Select
-                label="How long"
-                value={weeks}
-                onChange={setWeeks}
-                options={[
-                  { value: "4", label: "4 weeks" },
-                  { value: "12", label: "12 weeks" },
-                  { value: "26", label: "26 weeks" },
-                  { value: "52", label: "1 year" },
-                ]}
-              />
-              <Select
-                label="Day (11:00 am New York)"
-                value={slotDay}
-                onChange={setSlotDay}
-                options={SLOT_DAYS.map((d) => ({ value: String(d.value), label: d.label }))}
-              />
-            </div>
-            {recurringAmount > 0n && recurringAmount < MIN_RECURRING_USDC && (
-              <p className="mt-2 text-xs text-danger">A recurring buy needs at least $5 each time.</p>
-            )}
-            {recurringAmount >= MIN_RECURRING_USDC && (
-              <p className="mt-2 text-xs text-muted">
-                {buyCount} buys, ${fmtUsdc(recurringAmount * BigInt(buyCount))} in total. It stops on its own after the last one.
-                {otherPlans.length > 0 &&
-                  approvalAfterSave !== undefined &&
-                  ` Your plans share one approval, so your ${otherPlans.length === 1 ? "other plan also runs" : `${otherPlans.length} other plans also run`} ${weeks} more weeks: the approval for all recurring buys becomes $${fmtUsdc(approvalAfterSave)} in total.`}
-              </p>
-            )}
-            <Button className="mt-3 w-full" disabled={!viewer.canAct || !plansReady || recurringAmount < MIN_RECURRING_USDC || tx.state.busy} onClick={savePlan}>
-              {pos.recurring ? "Replace the recurring buy" : "Start a recurring buy"}
-            </Button>
-            <p className="mt-2 text-xs text-muted">{fmtPct(SIP_FEE_BPS)} fee on each recurring buy.</p>
-            {txFor === "plan" && (
-              <>
-                {prepError && <p className="mt-2 text-xs text-danger">{prepError}</p>}
-                <TxStatus state={tx.state} />
-              </>
-            )}
-          </div>}
+          {!COW && scheduleBox}
         </div>
       </Card>
+      )}
 
-      {AGGREGATOR && !selling && p.vault && amount > 0n && amount <= p.walletUsdc && (
-        <RoutePicker asset={asset} amount={amount} vault={p.vault} account={me} onDone={() => setAmt("")} />
-      )}
-      {selling && p.vault && sellAmount > 0n && !sellTooMuch && (
-        <RoutePicker side="sell" asset={asset} amount={sellAmount} vault={p.vault} account={me} onDone={() => setSellAmt("")} />
-      )}
 
       {COW && <CowRecurring asset={asset} vault={p.vault} account={me} referencePrice={pos.price} />}
 
