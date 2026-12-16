@@ -26,12 +26,15 @@ export function AssetSelect({
   onChange,
   label,
   detail,
+  variant = "field",
 }: {
   assets: Asset[];
   value: string;
   onChange: (symbol: string) => void;
   label: string;
   detail?: (asset: Asset) => ReactNode;
+  /** "chip": a small token button (icon, symbol, caret) for inside an amount box; the list opens to the right edge. */
+  variant?: "field" | "chip";
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -79,9 +82,28 @@ export function AssetSelect({
   }
 
   if (!selected) return null;
+  const chip = variant === "chip";
 
   return (
-    <div ref={root} className={cx("relative w-full max-w-sm", open && "z-40")} onKeyDown={onKey}>
+    <div ref={root} className={cx("relative", chip ? "shrink-0" : "w-full max-w-sm", open && "z-40")} onKeyDown={onKey}>
+      {chip ? (
+        <button
+          type="button"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-label={`Change asset, now ${selected.name}`}
+          onClick={() => (open ? setOpen(false) : show())}
+          className="flex h-10 items-center gap-2 rounded-full border border-line bg-surface pl-1.5 pr-2.5 text-sm font-semibold transition-[border-color,box-shadow] duration-150 hover:border-ink-soft focus-visible:border-[color-mix(in_srgb,var(--brand)_55%,transparent)] focus-visible:shadow-[0_0_0_3px_color-mix(in_srgb,var(--brand)_12%,transparent)] focus-visible:outline-none"
+        >
+          <AssetIcon asset={selected} size={24} />
+          <span>{selected.symbol}</span>
+          <svg aria-hidden viewBox="0 0 20 20" className={cx("h-4 w-4 shrink-0 text-icon-quiet transition-transform duration-200", open && "rotate-180")}>
+            <path d="M5 7.5l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      ) : (
+      <>
       <span className="text-[13px] text-ink-soft">{label}</span>
       <button
         type="button"
@@ -102,13 +124,15 @@ export function AssetSelect({
           <path d="M5 7.5l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
+      </>
+      )}
 
       {open && (
         <div
           id={listId}
           role="listbox"
           aria-label={label}
-          className="absolute left-0 right-0 z-30 mt-2 max-h-80 overflow-auto rounded-[14px] border border-line bg-popover p-1.5 shadow-pop"
+          className={cx("absolute z-30 mt-2 max-h-80 overflow-auto rounded-[14px] border border-line bg-popover p-1.5 shadow-pop", chip ? "right-0 w-72 max-w-[calc(100vw-2rem)]" : "left-0 right-0")}
         >
           {GROUPS.map((g) => {
             const items = assets.filter((a) => a.kind === g.kind);
