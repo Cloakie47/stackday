@@ -11,6 +11,7 @@ import { checkOracleFloor, checkSellOracleFloor, isStale, oracleRefusal, sameAdd
 import type { ListOk } from "@/lib/routes/service";
 import { approveCall, readOracle, simulateRoute, simulateSell, spentToken, swapCall, withdrawCall } from "@/lib/routes/simulate";
 import { explainTxError } from "@/lib/txError";
+import { suffixCapability, withSuffix } from "@/lib/builderCode";
 import { canBatchAtomically, type TxState } from "@/lib/useTx";
 import { Badge, Button, Card, Empty, Notice, Row, Skeleton, TxStatus, cx } from "./ui";
 
@@ -301,7 +302,7 @@ export function useRoutes({ asset, amount, vault, account, onDone, side = "buy",
       if (await canBatchAtomically(walletClient, account)) {
         setTx({ busy: true, step: selling ? "Move, approve and sell in one signature" : "Approve and buy in one signature" });
         const calls = [...(fromVault > 0n ? [withdrawCall(vault, asset.token, fromVault, account)] : []), approveCall(r), swapCall(r)];
-        const { id } = await walletClient.sendCalls({ account, chain: CHAIN, forceAtomic: true, calls });
+        const { id } = await walletClient.sendCalls({ account, chain: CHAIN, forceAtomic: true, calls, ...suffixCapability() }); // Base Builder Code on the batch
         const result = await walletClient.waitForCallsStatus({ id, timeout: 180_000 });
         for (const x of result.receipts ?? []) if (x.transactionHash) hashes.push(x.transactionHash);
         if (result.status !== "success") throw new Error(`The ${verb} failed on-chain. Nothing in it was applied.`);
@@ -311,7 +312,7 @@ export function useRoutes({ asset, amount, vault, account, onDone, side = "buy",
         if (fromVault > 0n) {
           setTx({ busy: true, step: `Step ${++n} of ${total}: move ${fmtAsset(fromVault, asset.decimals)} ${asset.symbol} from your vault to your wallet` });
           const w = withdrawCall(vault, asset.token, fromVault, account);
-          const hw = await walletClient.writeContract({ account, chain: CHAIN, address: w.to, abi: w.abi, functionName: w.functionName, args: [...w.args] });
+          const hw = await walletClient.writeContract({ account, chain: CHAIN, address: w.to, abi: w.abi, functionName: w.functionName, args: [...w.args], ...withSuffix() });
           hashes.push(hw);
           const rw = await publicClient.waitForTransactionReceipt({ hash: hw });
           if (rw.status !== "success") throw new Error("Moving the stock out of your vault failed on-chain. Nothing was sold.");
@@ -320,7 +321,7 @@ export function useRoutes({ asset, amount, vault, account, onDone, side = "buy",
         if (allowance !== BigInt(r.amountIn)) {
           setTx({ busy: true, step: `Step ${++n} of ${total}: allow exactly ${selling ? `${fmtAsset(amount, asset.decimals)} ${asset.symbol}` : `${fmtUsdc(amount)} USDC`}` });
           const a = approveCall(r);
-          const h = await walletClient.writeContract({ account, chain: CHAIN, address: a.to, abi: a.abi, functionName: a.functionName, args: [...a.args] });
+          const h = await walletClient.writeContract({ account, chain: CHAIN, address: a.to, abi: a.abi, functionName: a.functionName, args: [...a.args], ...withSuffix() });
           hashes.push(h);
           const rc = await publicClient.waitForTransactionReceipt({ hash: h });
           if (rc.status !== "success") throw new Error("The approval failed on-chain.");
@@ -346,6 +347,8 @@ export function useRoutes({ asset, amount, vault, account, onDone, side = "buy",
         await finalCheck(current.route);
         setTx({ busy: true, step: `Step ${total} of ${total}: ${verb}` });
         const s = swapCall(current.route);
+        // No Builder Code on the aggregator's own swap calldata (some routers read their calldata length); the
+        // approval and the vault move in this flow carry it.
         const h2 = await walletClient.sendTransaction({ account, chain: CHAIN, to: s.to, data: s.data, value: 0n });
         hashes.push(h2);
         const rc2 = await publicClient.waitForTransactionReceipt({ hash: h2 });
