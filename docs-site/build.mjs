@@ -198,12 +198,13 @@ ${defs}
   <a class="brand" href="#${pages[0].id}" aria-label="Stackday docs home">${mark}<span class="brand-name">Stackday</span><span class="brand-tag">Docs</span></a>
   <button class="search-trigger" id="search-btn" type="button" aria-label="Search the docs">${icon.search}<span>Search the docs</span><span class="kbd">/</span></button>
   <div class="top-actions">
-    <span class="net-badge" title="Everything here runs on the Base Sepolia test network">Base Sepolia testnet</span>
+    <span class="net-badge" id="net-badge" title="Everything here runs on the Base Sepolia test network">Base Sepolia testnet</span>
     <a class="icon-btn gh-link" href="${REPO_URL}" rel="noopener" target="_blank" aria-label="Source code on GitHub" title="Source code on GitHub">${icon.code}</a>
     <button class="icon-btn theme-btn" id="theme-btn" type="button" aria-label="Switch theme">${icon.sun}${icon.moon}</button>
     <a class="app-link" href="{{APP}}/dashboard">Open app</a>
   </div>
 </header>
+<div class="net-note" id="net-note" hidden><p>You opened this guide from the Base mainnet app. Stackday works the same way there, but the contract addresses, test tokens and faucets in this guide are the Base Sepolia testnet version. On mainnet you use real USDC and real tokenized stocks, so real money is at risk.</p></div>
 <div class="layout">
   <nav class="sidebar" id="sidebar" aria-label="Docs pages">
 ${nav}
